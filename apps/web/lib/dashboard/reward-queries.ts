@@ -27,7 +27,8 @@ export const PAGE_SIZE = 25;
 
 /* Per demo organisation, for this browser session only. Built on first use. */
 let demoStore: Record<string, DemoRewardsState> | null = null;
-function demoState(orgId: string): DemoRewardsState {
+/** Shared with the loyalty and coupon pages, so their numbers agree. */
+export function demoState(orgId: string): DemoRewardsState {
   demoStore ??= buildDemoRewards();
   return (demoStore[orgId] ??= { rewards: [], claims: [], ledger: [] });
 }

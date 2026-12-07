@@ -15,6 +15,8 @@ export const LIVE_WRITES = {
   qr: { live: false, milestone: "M4" },
   hunts: { live: false, milestone: "M4" },
   rewards: { live: false, milestone: "M5" },
+  loyalty: { live: false, milestone: "M5" },
+  coupons: { live: false, milestone: "M5" },
 } as const;
 
 export type WriteCapability = keyof typeof LIVE_WRITES;

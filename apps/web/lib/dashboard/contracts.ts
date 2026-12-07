@@ -884,3 +884,193 @@ export const InventoryAdjustInput = z.object({
   reason: z.string().trim().min(3, "Say why, for the audit log").max(200),
 });
 export type InventoryAdjustInput = z.input<typeof InventoryAdjustInput>;
+
+/* ---------------- Loyalty programme (M5) ----------------
+ * Proposed. Tier changes and points are computed by the API from the immutable ledger;
+ * the dashboard edits programme settings only.
+ */
+
+export type LoyaltyTierId = (typeof LOYALTY_TIERS)[number];
+
+export interface LoyaltyTier {
+  id: LoyaltyTierId;
+  name: string;
+  /** Points earned (not spent) needed to reach the tier. Bronze is always 0. */
+  threshold: number;
+  /** Earning multiplier, e.g. 1.25 = 25% more points on every earning rule. */
+  multiplier: number;
+  benefits: string[];
+  /** Members in the tier right now. null until analytics (M6) in live mode. */
+  members: number | null;
+}
+
+export const EarningEvent = z.enum([
+  "verified_visit",
+  "verified_purchase",
+  "campaign_joined",
+  "checkpoint_verified",
+]);
+export type EarningEvent = z.infer<typeof EarningEvent>;
+
+export interface EarningRule {
+  event: EarningEvent;
+  enabled: boolean;
+  /** Fixed points, or points per ₹100 spent for purchases. */
+  points: number;
+  /** Max points from this rule per customer per day. null = no cap. */
+  dailyCap: number | null;
+}
+
+export interface LoyaltyProgram {
+  name: string;
+  qualifyBy: "lifetime" | "rolling_12m";
+  expiry: { enabled: boolean; months: number };
+  tiers: LoyaltyTier[];
+  rules: EarningRule[];
+  stats: {
+    members: number | null;
+    pointsIssued30d: number | null;
+    pointsSpent30d: number | null;
+    /** Points sitting in wallets, which customers can still spend. */
+    outstanding: number | null;
+  };
+  updatedAt: string;
+}
+
+const int0 = (msg: string) => z.coerce.number({ error: msg }).int(msg).min(0, msg);
+
+export const LoyaltyInput = z
+  .object({
+    name: z.string().trim().min(2, "Name the programme").max(60),
+    qualifyBy: z.enum(["lifetime", "rolling_12m"]),
+    expiryEnabled: z.boolean(),
+    expiryMonths: z.coerce.number().int().min(3, "3 months or more").max(60, "60 months at most"),
+    tiers: z
+      .array(
+        z.object({
+          id: z.enum(LOYALTY_TIERS),
+          name: z.string().trim().min(2, "Name the tier").max(30),
+          threshold: int0("0 or more"),
+          multiplier: z.coerce
+            .number({ error: "Enter a number" })
+            .min(1, "At least 1×")
+            .max(5, "5× at most"),
+          benefits: z.array(z.object({ text: z.string().trim().max(120) })).max(8),
+        }),
+      )
+      .length(3),
+    rules: z.array(
+      z.object({
+        event: EarningEvent,
+        enabled: z.boolean(),
+        points: z.coerce.number().int().min(1, "At least 1").max(10_000),
+        capped: z.boolean(),
+        dailyCap: z.coerce.number().int().min(1, "At least 1"),
+      }),
+    ),
+  })
+  .superRefine((v, ctx) => {
+    v.tiers.forEach((t, i) => {
+      if (i === 0 && t.threshold !== 0)
+        ctx.addIssue({
+          code: "custom",
+          path: ["tiers", 0, "threshold"],
+          message: "The first tier starts at 0",
+        });
+      if (i > 0 && t.threshold <= v.tiers[i - 1].threshold)
+        ctx.addIssue({
+          code: "custom",
+          path: ["tiers", i, "threshold"],
+          message: `Must be more than ${v.tiers[i - 1].name}`,
+        });
+      if (i > 0 && t.multiplier < v.tiers[i - 1].multiplier)
+        ctx.addIssue({
+          code: "custom",
+          path: ["tiers", i, "multiplier"],
+          message: `Can’t be lower than ${v.tiers[i - 1].name}`,
+        });
+    });
+  });
+export type LoyaltyInput = z.input<typeof LoyaltyInput>;
+export type LoyaltyInputParsed = z.output<typeof LoyaltyInput>;
+
+/* ---------------- Coupons (M5) ----------------
+ * Proposed. Codes are generated and validated by the API; a code is redeemed by inserting a
+ * unique redemption row in the same transaction, so a single-use code can't be used twice.
+ */
+
+export const CouponKind = z.enum(["single_use", "shared"]);
+export type CouponKind = z.infer<typeof CouponKind>;
+export const CouponStatus = z.enum(["active", "paused", "ended"]);
+export type CouponStatus = z.infer<typeof CouponStatus>;
+
+export interface CouponSummary {
+  id: string;
+  name: string;
+  kind: CouponKind;
+  /** Shared code, or the prefix of single-use codes. */
+  code: string;
+  source: { kind: "manual" } | { kind: "reward"; id: string; name: string };
+  discount: { kind: "percent" | "amount"; value: number; minSpend: number | null };
+  businesses: { id: string; name: string }[] | "all";
+  campaign: { id: string; name: string } | null;
+  status: CouponStatus;
+  validFrom: string | null;
+  validUntil: string | null;
+  /** Shared codes only. null = unlimited. */
+  usageLimit: number | null;
+  perCustomer: number;
+  stats: { issued: number; redeemed: number; expired: number };
+  createdAt: string;
+}
+
+export interface CouponCode {
+  code: string;
+  status: "issued" | "redeemed" | "expired" | "void";
+  customer: { id: string; label: string } | null;
+  issuedAt: string;
+  redeemedAt: string | null;
+  location: { id: string; name: string } | null;
+  verifiedBy: string | null;
+}
+
+export interface CouponAnalytics {
+  series: { date: string; redeemed: number }[];
+  byLocation: { id: string; name: string; redeemed: number }[];
+}
+
+export const CouponInput = z
+  .object({
+    name: z.string().trim().min(2, "Name the coupon").max(80),
+    kind: CouponKind,
+    code: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9-]{3,20}$/, "3–20 letters, numbers or dashes"),
+    quantity: z.coerce.number().int().min(1, "At least 1").max(5000, "5,000 per batch at most"),
+    discountKind: z.enum(["percent", "amount"]),
+    discountValue: z.coerce.number().min(0),
+    minSpend: z.coerce.number().min(0),
+    scope: z.enum(["all", "some"]),
+    businessIds: z.array(z.string()),
+    campaignId: z.string(),
+    validFrom: z.string(),
+    validUntil: z.string(),
+    limited: z.boolean(),
+    usageLimit: z.coerce.number().int().min(1, "At least 1"),
+    perCustomer: z.coerce.number().int().min(1, "At least 1").max(20),
+  })
+  .superRefine((v, ctx) => {
+    const issue = (path: string, message: string) =>
+      ctx.addIssue({ code: "custom", path: [path], message });
+    if (v.discountValue <= 0) issue("discountValue", "Enter the discount");
+    if (v.discountKind === "percent" && v.discountValue > 100)
+      issue("discountValue", "100% at most");
+    if (v.scope === "some" && v.businessIds.length === 0)
+      issue("businessIds", "Choose at least one business");
+    if (v.validFrom && v.validUntil && v.validUntil < v.validFrom)
+      issue("validUntil", "Ends before it starts");
+  });
+export type CouponInput = z.input<typeof CouponInput>;
+export type CouponInputParsed = z.output<typeof CouponInput>;
