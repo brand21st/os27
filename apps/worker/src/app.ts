@@ -12,6 +12,7 @@ import {
   MAINTENANCE_QUEUE,
 } from "./consumers.js";
 import type { Env } from "./env.js";
+import { FlowEngine } from "./flow-engine.js";
 import { OutboxRelay } from "./relay.js";
 
 export interface WorkerApp {
@@ -93,6 +94,7 @@ export function createWorkerApp(
     log.child({ component: "relay" }),
   );
 
+  const flowEngine = new FlowEngine(db, log.child({ component: "flows" }));
   const workers: Worker[] = [];
   let server: Server | null = null;
 
@@ -146,6 +148,10 @@ export function createWorkerApp(
     const worker = new Worker(
       MAINTENANCE_QUEUE,
       async (job) => {
+        if (job.name === "flow-timers") {
+          const moved = await flowEngine.processDue(env.FLOW_TIMER_BATCH);
+          return { moved };
+        }
         if (job.name !== "refresh-recent-stats") return null;
         const { rows } = await db.query<{ n: number }>(
           "select public.engage_refresh_recent_stats() as n",
@@ -217,6 +223,11 @@ export function createWorkerApp(
         "refresh-recent-stats",
         { every: env.STATS_REFRESH_MS },
         { name: "refresh-recent-stats", data: {} },
+      );
+      await maintenance.upsertJobScheduler(
+        "flow-timers",
+        { every: env.FLOW_TIMER_MS },
+        { name: "flow-timers", data: {} },
       );
       relay.start();
       await startHealth();

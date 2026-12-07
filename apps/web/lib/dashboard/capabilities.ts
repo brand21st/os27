@@ -9,6 +9,7 @@ import { useWorkspace } from "@/components/dashboard/workspace-context";
  */
 export const LIVE_WRITES = {
   campaigns: { live: false, milestone: "M4" },
+  flows: { live: true, milestone: "Flows" },
   recommendations: { live: false, milestone: "Later" },
   businesses: { live: false, milestone: "M3" },
   locations: { live: false, milestone: "M3" },

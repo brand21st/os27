@@ -1,0 +1,167 @@
+import type { z } from "zod";
+import type { ExecContext, NodeResult } from "./runtime.js";
+
+export const nodeCategories = [
+  "trigger",
+  "customer",
+  "engagement",
+  "condition",
+  "reward",
+  "communication",
+  "automation",
+  "ai",
+  "analytics",
+  "end",
+] as const;
+export type NodeCategory = (typeof nodeCategories)[number];
+
+export const categoryLabels: Record<NodeCategory, string> = {
+  trigger: "Triggers",
+  customer: "Customer data",
+  engagement: "Engagement",
+  condition: "Conditions",
+  reward: "Rewards",
+  communication: "Messages",
+  automation: "Automation",
+  ai: "AI",
+  analytics: "Analytics",
+  end: "Endings",
+};
+
+/** A form field the editor renders for a node setting. Kept simple on purpose. */
+export type ConfigField =
+  | { key: string; label: string; kind: "text"; placeholder?: string; help?: string }
+  | { key: string; label: string; kind: "number"; min?: number; max?: number; help?: string }
+  | { key: string; label: string; kind: "boolean"; help?: string }
+  | {
+      key: string;
+      label: string;
+      kind: "select";
+      options: { value: string; label: string }[];
+      help?: string;
+    }
+  | { key: string; label: string; kind: "datetime"; help?: string }
+  | { key: string; label: string; kind: "list"; placeholder?: string; help?: string }
+  | { key: string; label: string; kind: "rules"; help?: string };
+
+export interface PortDefinition {
+  id: string;
+  label: string;
+}
+
+interface BaseDefinition {
+  type: string;
+  category: NodeCategory;
+  /** Short, plain-language name shown in the library and on the node. */
+  title: string;
+  description: string;
+  /** lucide icon name, resolved by the editor. */
+  icon: string;
+}
+
+/** A node the engine can run today. */
+export interface LiveNodeDefinition<S extends z.ZodType = z.ZodType> extends BaseDefinition {
+  availability: "live";
+  version: number;
+  trigger?: { eventTypes: string[] };
+  /** True for nodes that end a journey; they have no outputs. */
+  terminal?: boolean;
+  schema: S;
+  defaults: z.input<S>;
+  fields: ConfigField[];
+  /** Output ports, which may depend on the configuration. */
+  ports: (config: z.output<S>) => PortDefinition[];
+  /** Domain event types this node may wait for (lets the engine route events to runs). */
+  listensTo?: string[];
+  execute: (ctx: ExecContext<z.output<S>>) => NodeResult;
+  /** Extra checks beyond the schema (warnings don't block publishing). */
+  check?: (config: z.output<S>) => { level: "error" | "warning"; message: string }[];
+}
+
+/** A node on the roadmap: visible in the library, never executable. */
+export interface PlannedNodeDefinition extends BaseDefinition {
+  availability: "planned";
+  /** Delivery phase from docs/CAMPAIGN_FLOWS.md. */
+  phase: 2 | 3 | 4 | 5;
+}
+
+export type NodeDefinition = LiveNodeDefinition | PlannedNodeDefinition;
+
+export class NodeRegistry {
+  readonly #defs = new Map<string, NodeDefinition>();
+
+  register(def: NodeDefinition): this {
+    if (this.#defs.has(def.type)) throw new Error(`Node type ${def.type} is already registered`);
+    if (!/^[a-z]+\.[a-z0-9_]+$/.test(def.type)) throw new Error(`Bad node type id ${def.type}`);
+    this.#defs.set(def.type, def);
+    return this;
+  }
+
+  get(type: string): NodeDefinition | undefined {
+    return this.#defs.get(type);
+  }
+
+  live(type: string): LiveNodeDefinition | undefined {
+    const def = this.#defs.get(type);
+    return def?.availability === "live" ? def : undefined;
+  }
+
+  all(): NodeDefinition[] {
+    return [...this.#defs.values()];
+  }
+
+  /** Every domain event type a live node listens to or is triggered by. */
+  eventTypes(): Set<string> {
+    const types = new Set<string>();
+    for (const def of this.#defs.values()) {
+      if (def.availability !== "live") continue;
+      def.trigger?.eventTypes.forEach((t) => types.add(t));
+      def.listensTo?.forEach((t) => types.add(t));
+    }
+    return types;
+  }
+}
+
+/** Plain-data description of a node type, safe to send to the browser or an AI prompt. */
+export interface NodeCatalogueEntry {
+  type: string;
+  category: NodeCategory;
+  title: string;
+  description: string;
+  icon: string;
+  availability: "live" | "planned";
+  phase?: number;
+  version?: number;
+  trigger?: boolean;
+  terminal?: boolean;
+  defaults?: Record<string, unknown>;
+  fields?: ConfigField[];
+}
+
+export function catalogue(registry: NodeRegistry): NodeCatalogueEntry[] {
+  return registry.all().map((def) =>
+    def.availability === "live"
+      ? {
+          type: def.type,
+          category: def.category,
+          title: def.title,
+          description: def.description,
+          icon: def.icon,
+          availability: "live",
+          version: def.version,
+          trigger: !!def.trigger,
+          terminal: !!def.terminal,
+          defaults: def.defaults as Record<string, unknown>,
+          fields: def.fields,
+        }
+      : {
+          type: def.type,
+          category: def.category,
+          title: def.title,
+          description: def.description,
+          icon: def.icon,
+          availability: "planned",
+          phase: def.phase,
+        },
+  );
+}

@@ -82,13 +82,16 @@ export class AllExceptionsFilter implements ExceptionFilter {
       const response = exception.getResponse();
       let message = exception.message;
       let code: string | undefined;
+      let details: unknown;
       if (typeof response === "object" && response !== null) {
-        const r = response as { message?: unknown; errorCode?: unknown };
+        const r = response as { message?: unknown; errorCode?: unknown; details?: unknown };
         if (typeof r.message === "string") message = r.message;
         else if (Array.isArray(r.message)) message = r.message.map(String).join("; ");
         if (typeof r.errorCode === "string") code = r.errorCode;
+        // Client errors may carry structured details (e.g. flow validation issues).
+        if (status < HttpStatus.INTERNAL_SERVER_ERROR && r.details !== undefined) details = r.details;
       }
-      return this.envelope(status, code, message, requestId);
+      return this.envelope(status, code, message, requestId, details);
     }
 
     const pg = asPgError(exception);
@@ -166,7 +169,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
   }
 
-  private envelope(status: number, code: string | undefined, message: string, requestId: string) {
+  private envelope(
+    status: number,
+    code: string | undefined,
+    message: string,
+    requestId: string,
+    details?: unknown,
+  ) {
     const isServerError = status >= HttpStatus.INTERNAL_SERVER_ERROR;
     return {
       status,
@@ -180,6 +189,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
             isServerError && status !== HttpStatus.SERVICE_UNAVAILABLE
               ? GENERIC_SERVER_MESSAGE
               : message,
+          ...(details !== undefined && { details }),
           requestId,
         },
       },

@@ -18,6 +18,7 @@ import {
   QrCode,
   Rocket,
   Ticket,
+  Workflow,
 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { cn } from "@/lib/utils";
@@ -544,6 +545,14 @@ export function CampaignDetail() {
               <Pencil /> Edit
             </Button>
           )}
+          <Button
+            size="sm"
+            variant="outline"
+            nativeButton={false}
+            render={<Link href={`/dashboard/campaigns/${c.id}/flow`} />}
+          >
+            <Workflow /> Journey flow
+          </Button>
           <Button
             size="sm"
             variant="outline"

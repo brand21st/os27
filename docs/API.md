@@ -258,3 +258,18 @@ M7 adds no other endpoints. The visitor, stall and festival screens use the M4â€
 SMTP isn't configured yet (decision D6), so `POST /invitations` returns `acceptUrl`
 (`<WEB_APP_URL>/invite/<token>`) for the inviter to share. The web app's `/invite/[token]` page
 should sign the user in, then call `POST /invitations/accept` with the token.
+
+## Campaign journey flows
+
+Organization header required. Graph format, node catalogue and runtime: [CAMPAIGN_FLOWS.md](CAMPAIGN_FLOWS.md).
+
+| Method and path                             | Who                | Notes                                                                                                                                                                                          |
+| ------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /flow-nodes`                           | Members            | The node catalogue (live and planned steps, config fields, ports).                                                                                                                             |
+| `GET /campaigns/:id/flow`                   | `campaigns.read`   | The draft: `revision` (0 and a starter flow when never saved), `publishedVersion`, `hasUnpublishedChanges`, `graph`, publish-level `issues`, `publishable`.                                    |
+| `PUT /campaigns/:id/flow`                   | `campaigns.manage` | `{ revision, graph }`. Saves drafts with warnings; a malformed graph is 422 `FLOW_INVALID` with `details.issues`. A stale `revision` is 409 `FLOW_REVISION_CONFLICT`. Archived campaigns: 409. |
+| `POST /campaigns/:id/flow/validate`         | `campaigns.read`   | `{ graph, forPublish? }` â†’ `{ ok, issues }`. Saves nothing.                                                                                                                                    |
+| `POST /campaigns/:id/flow/publish`          | `campaigns.manage` | `{ revision }`. Validates for publishing (422 `FLOW_INVALID`), then freezes the draft as the next immutable version. 409 `FLOW_ALREADY_PUBLISHED` when nothing changed.                        |
+| `GET /campaigns/:id/flow/versions`          | `campaigns.read`   | Published versions, newest first.                                                                                                                                                              |
+| `GET /campaigns/:id/flow/versions/:version` | `campaigns.read`   | One version with its graph.                                                                                                                                                                    |
+| `GET /campaigns/:id/flow/stats`             | `campaigns.read`   | Journeys by status and, per node, how many are waiting there or passed through.                                                                                                                |

@@ -165,6 +165,28 @@ publishing to realtime (`engage_refresh_campaign_day`, `engage_refresh_org_day`,
 also inserts the `analytics:%` pattern into `realtime.channels`. The relay, retries and replay
 are described in [EVENTS.md](EVENTS.md).
 
+## Campaign flows (journey builder)
+
+Migration `20261207120000_campaign-flows.sql`. Design and node catalogue: [CAMPAIGN_FLOWS.md](CAMPAIGN_FLOWS.md).
+
+**Tables.** `campaign_flows` (one editable draft per campaign: `graph`, optimistic `revision`,
+`published_version`), `campaign_flow_versions` (immutable published copies; a trigger rejects
+updates and deletes with `FLOW_VERSION_IMMUTABLE`), `flow_runs` (one journey per participation,
+pinned to the version it started on), `flow_run_steps` (append-only step log),
+`flow_run_events` (which events each run has consumed) and `customer_tags`.
+
+**Access.** `engage_app` may read flows and versions of campaigns it can see, and write them with
+`campaigns.manage` (only the `graph`, `revision`, `published_version` and `updated_by` columns;
+`published_version` only moves forward to a version that exists). Runs and steps are readable with
+`campaigns.manage` or `analytics.read`; customers can read their own tags. Nothing grants writes
+on runs, steps or tags to `engage_app` or `engage_api`.
+
+**Worker functions** (granted to `engage_worker` only): `engage_flow_event_context`,
+`engage_flow_run_json`, `engage_flow_claim_due`, `engage_flow_apply`,
+`engage_flow_mark_processed` and `engage_flow_record_error`. `engage_flow_apply` accepts a closed
+list of effects (`award_points`, `add_tag`, `track_conversion`, `goal_reached`); points go through
+`engage_post_points` with the key `flow:<run>:<node>`, so a replayed step never pays twice.
+
 ## Writing migrations
 
 - Additive only on the production database (decision D5).

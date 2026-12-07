@@ -1,0 +1,118 @@
+"use client";
+
+import { Handle, type NodeProps, Position } from "@xyflow/react";
+import { AlertCircle, AlertTriangle, Clock } from "lucide-react";
+import { memo } from "react";
+import { cn } from "@/lib/utils";
+import { StepIcon } from "./flow-icons";
+import { CATEGORY_STYLE, def, isTrigger, portsOf, type StepNode } from "./flow-model";
+
+function StepNodeView({ data, selected }: NodeProps<StepNode>) {
+  const d = def(data.type);
+  const category = d?.category ?? "automation";
+  const style = CATEGORY_STYLE[category];
+  const ports = d ? portsOf(data) : [];
+  const errors = data.issues.filter((i) => i.level === "error").length;
+  const warnings = data.issues.length - errors;
+  const planned = d?.availability === "planned";
+  const terminal = d?.availability === "live" && d.terminal;
+
+  return (
+    <div
+      className={cn(
+        "relative w-56 rounded-xl border bg-card text-card-foreground shadow-sm transition-shadow",
+        selected ? cn("ring-2 shadow-md", style.ring) : "hover:shadow-md",
+        errors > 0 ? "border-destructive/60" : "border-border",
+        planned && "border-dashed",
+      )}
+    >
+      {!isTrigger(data.type) && (
+        <Handle type="target" position={Position.Top} className="!size-2.5 !border-2 !border-background !bg-graphite" />
+      )}
+      <div className="flex items-start gap-2.5 p-3">
+        <span className={cn("mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg", style.chip)}>
+          <StepIcon name={d?.icon ?? ""} category={category} className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[13px] leading-tight font-semibold">{data.label || d?.title || data.type}</p>
+          <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+            {data.label ? d?.title : summary(data)}
+          </p>
+        </div>
+        {errors > 0 ? (
+          <AlertCircle className="size-4 shrink-0 text-destructive" aria-label={`${errors} problem(s)`} />
+        ) : warnings > 0 ? (
+          <AlertTriangle className="size-4 shrink-0 text-amber-500" aria-label={`${warnings} warning(s)`} />
+        ) : null}
+      </div>
+      {(planned || data.stats) && (
+        <div className="flex items-center gap-2 border-t px-3 py-1.5 text-[10px] text-muted-foreground">
+          {planned && d?.availability === "planned" && (
+            <span className="rounded bg-amber-500/10 px-1.5 py-0.5 font-semibold text-amber-700 uppercase">
+              Coming in phase {d.phase}
+            </span>
+          )}
+          {data.stats && (
+            <>
+              <span title="Journeys that went through this step">{data.stats.passed + data.stats.completed} passed</span>
+              {data.stats.waiting > 0 && (
+                <span className="inline-flex items-center gap-0.5 text-violet-deep" title="Journeys waiting here now">
+                  <Clock className="size-3" /> {data.stats.waiting} waiting
+                </span>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {!terminal && ports.length > 1 && (
+        <div className="flex h-4 px-0 pb-1 text-[10px] leading-none text-muted-foreground">
+          {ports.map((p) => (
+            <span key={p.id} className="flex-1 text-center">
+              {p.label}
+            </span>
+          ))}
+        </div>
+      )}
+      {!terminal &&
+        ports.map((p, i) => (
+          <Handle
+            key={p.id}
+            id={p.id}
+            type="source"
+            position={Position.Bottom}
+            // Centre of the i-th equal slot, matching the labels above.
+            style={{ left: `${((i + 0.5) / ports.length) * 100}%` }}
+            className="!size-2.5 !border-2 !border-background !bg-violet"
+            aria-label={`${p.label} path`}
+          />
+        ))}
+    </div>
+  );
+}
+
+function summary(data: StepNode["data"]): string {
+  const c = data.config;
+  switch (data.type) {
+    case "engagement.shop_checkin":
+      return `${c.count ?? 1} shop${c.count === 1 ? "" : "s"}${c.timeoutHours ? ` · within ${c.timeoutHours} h` : ""}`;
+    case "reward.loyalty_points":
+      return `+${c.points ?? 0} points`;
+    case "automation.delay":
+      return `${c.amount ?? 1} ${c.unit ?? "days"}`;
+    case "automation.add_tag":
+      return `#${c.tag ?? ""}`;
+    case "condition.points_threshold":
+      return `≥ ${c.min ?? 0} points`;
+    case "condition.visit_count":
+      return `≥ ${c.min ?? 0} ${c.measure ?? "visits"}`;
+    case "condition.if_else":
+      return `${Array.isArray(c.rules) ? c.rules.length : 0} rule(s), ${c.match === "any" ? "any" : "all"}`;
+    case "analytics.goal":
+    case "analytics.conversion":
+      return String(c.name ?? "");
+    default:
+      return def(data.type)?.description ?? "";
+  }
+}
+
+export const FlowStepNode = memo(StepNodeView);

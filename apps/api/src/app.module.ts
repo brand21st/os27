@@ -8,6 +8,7 @@ import { AuthModule } from "./auth/auth.module.js";
 import { BusinessesModule } from "./businesses/businesses.module.js";
 import { CampaignsModule } from "./campaigns/campaigns.module.js";
 import { DatabaseModule } from "./database/database.module.js";
+import { FlowsModule } from "./flows/flows.module.js";
 import { HealthModule } from "./health/health.module.js";
 import { OrganizationsModule } from "./organizations/organizations.module.js";
 import { QrModule } from "./qr/qr.module.js";
@@ -66,6 +67,7 @@ export class AppModule {
         OrganizationsModule,
         BusinessesModule,
         CampaignsModule,
+        FlowsModule,
         QrModule,
         RewardsModule,
         AnalyticsModule,

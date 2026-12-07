@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@engage/database": "workspace:*",
+    "@engage/flows": "workspace:*",
     "@fastify/helmet": "^13.2.1",
     "@fastify/static": "^10.1.12",
     "@nestjs/common": "^12.6.3",

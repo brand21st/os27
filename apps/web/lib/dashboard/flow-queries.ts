@@ -1,0 +1,166 @@
+"use client";
+
+import { type FlowGraph, type FlowIssue, starterFlow, validateFlow } from "@engage/flows";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { useWorkspace } from "@/components/dashboard/workspace-context";
+import { ApiError, apiFetch } from "./api";
+
+/** Matches `FlowView` in apps/api/src/flows/flows.service.ts. */
+export interface CampaignFlow {
+  campaignId: string;
+  revision: number;
+  publishedVersion: number | null;
+  hasUnpublishedChanges: boolean;
+  graph: FlowGraph;
+  issues: FlowIssue[];
+  publishable: boolean;
+  updatedAt: string | null;
+}
+
+export interface FlowStats {
+  measured: boolean;
+  journeys: { total: number; active: number; completed: number; failed: number };
+  nodes: Record<string, { waiting: number; passed: number; completed: number; failed: number }>;
+}
+
+/* ---------- demo mode: the draft lives in this browser only ---------- */
+
+interface DemoFlow {
+  revision: number;
+  publishedVersion: number | null;
+  publishedRevision: number | null;
+  graph: FlowGraph;
+  updatedAt: string;
+}
+
+const demoKey = (orgId: string, id: string) => `engage-demo-flow:${orgId}:${id}`;
+
+function readDemo(orgId: string, id: string): DemoFlow | null {
+  try {
+    const raw = window.localStorage.getItem(demoKey(orgId, id));
+    return raw ? (JSON.parse(raw) as DemoFlow) : null;
+  } catch {
+    return null;
+  }
+}
+
+function demoView(id: string, d: DemoFlow | null): CampaignFlow {
+  const graph = d?.graph ?? starterFlow();
+  const publish = validateFlow(graph, { forPublish: true });
+  return {
+    campaignId: id,
+    revision: d?.revision ?? 0,
+    publishedVersion: d?.publishedVersion ?? null,
+    hasUnpublishedChanges: !d || d.publishedRevision !== d.revision,
+    graph: validateFlow(graph).graph ?? graph,
+    issues: publish.issues,
+    publishable: publish.ok && !!d,
+    updatedAt: d?.updatedAt ?? null,
+  };
+}
+
+function useMode() {
+  const { demo, org } = useWorkspace();
+  return { demo, orgKey: demo ? (org?.id ?? "demo") : "live", orgId: org?.id ?? "demo" };
+}
+
+/* ---------- hooks ---------- */
+
+export function useCampaignFlow(id: string | undefined) {
+  const { demo, orgKey, orgId } = useMode();
+  return useQuery({
+    queryKey: ["campaign-flow", orgKey, id],
+    enabled: !!id,
+    // The editor owns the draft once loaded; don't refetch under the user's hands.
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    queryFn: () =>
+      demo
+        ? Promise.resolve(demoView(id!, readDemo(orgId, id!)))
+        : apiFetch<CampaignFlow>(`/campaigns/${id}/flow`),
+  });
+}
+
+export function useFlowStats(id: string | undefined, enabled: boolean) {
+  const { demo, orgKey } = useMode();
+  return useQuery({
+    queryKey: ["campaign-flow", orgKey, id, "stats"],
+    enabled: !!id && enabled && !demo,
+    refetchInterval: 30_000,
+    queryFn: () => apiFetch<FlowStats>(`/campaigns/${id}/flow/stats`),
+  });
+}
+
+export function useSaveFlow(id: string) {
+  const { demo, orgKey, orgId } = useMode();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { revision: number; graph: FlowGraph }): Promise<CampaignFlow> => {
+      if (!demo) {
+        return apiFetch<CampaignFlow>(`/campaigns/${id}/flow`, {
+          method: "PUT",
+          body: JSON.stringify(v),
+          headers: { "Idempotency-Key": crypto.randomUUID() },
+        });
+      }
+      const current = readDemo(orgId, id);
+      if ((current?.revision ?? 0) !== v.revision) {
+        throw new ApiError("validation", "This flow was saved in another tab. Reload to see it.", 409, "FLOW_REVISION_CONFLICT");
+      }
+      const next: DemoFlow = {
+        revision: v.revision + 1,
+        publishedVersion: current?.publishedVersion ?? null,
+        publishedRevision: current?.publishedRevision ?? null,
+        graph: v.graph,
+        updatedAt: new Date().toISOString(),
+      };
+      window.localStorage.setItem(demoKey(orgId, id), JSON.stringify(next));
+      return demoView(id, next);
+    },
+    onSuccess: (flow) => qc.setQueryData(["campaign-flow", orgKey, id], flow),
+  });
+}
+
+export function usePublishFlow(id: string) {
+  const { demo, orgKey, orgId } = useMode();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (revision: number): Promise<CampaignFlow & { version: number }> => {
+      if (!demo) {
+        return apiFetch(`/campaigns/${id}/flow/publish`, {
+          method: "POST",
+          body: JSON.stringify({ revision }),
+          headers: { "Idempotency-Key": crypto.randomUUID() },
+        });
+      }
+      const current = readDemo(orgId, id);
+      if (!current || current.revision !== revision) {
+        throw new ApiError("validation", "Save the flow before publishing it.", 409, "FLOW_REVISION_CONFLICT");
+      }
+      const check = validateFlow(current.graph, { forPublish: true });
+      if (!check.ok) {
+        throw new ApiError("validation", "The flow has problems to fix first.", 422, "FLOW_INVALID", undefined, {
+          issues: check.issues,
+        });
+      }
+      const next = { ...current, publishedVersion: (current.publishedVersion ?? 0) + 1, publishedRevision: revision };
+      window.localStorage.setItem(demoKey(orgId, id), JSON.stringify(next));
+      return { ...demoView(id, next), version: next.publishedVersion };
+    },
+    onSuccess: (flow) => {
+      qc.setQueryData(["campaign-flow", orgKey, id], flow);
+      toast.success(`Flow version ${flow.version} is live`, {
+        description: demo
+          ? "Demo mode — saved in this browser only."
+          : "New participants start on this version. Journeys already running keep theirs.",
+      });
+    },
+    onError: (e) => {
+      const issues = e instanceof ApiError ? (e.details as { issues?: FlowIssue[] } | undefined)?.issues : undefined;
+      toast.error("Couldn’t publish the flow", {
+        description: issues?.length ? `${issues.filter((i) => i.level === "error").length} problem(s) to fix.` : e.message,
+      });
+    },
+  });
+}

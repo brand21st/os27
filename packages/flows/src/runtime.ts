@@ -1,0 +1,109 @@
+/**
+ * Types shared by node handlers and the interpreter. Everything here is plain data so run state
+ * can be stored as JSON and replayed.
+ */
+
+/** A domain event as the flow engine sees it (a projection of `domain_events`). */
+export interface FlowEvent {
+  id: string;
+  type: string;
+  occurredAt: string;
+  campaignId: string | null;
+  customerId: string | null;
+  locationId: string | null;
+  metadata: Record<string, unknown>;
+}
+
+/**
+ * Ground truth about the participant, read from the database when the event is processed.
+ * Nodes decide on facts, never on numbers they counted themselves, so a replayed or reordered
+ * event can't inflate them.
+ */
+export interface ParticipantFacts {
+  /** Current points balance in the organization's wallet. */
+  pointsBalance: number;
+  /** Verified visits in this campaign. */
+  verifiedVisits: number;
+  uniqueCheckpoints: number;
+  uniqueBusinesses: number;
+  /** The customer's tags. */
+  tags: string[];
+}
+
+export type WaitState =
+  | {
+      kind: "event";
+      eventTypes: string[];
+      /** ISO time at which the `timeout` port fires, if the node has one. */
+      timeoutAt?: string;
+    }
+  | { kind: "time"; until: string };
+
+export type RunStatus = "active" | "waiting" | "completed" | "failed";
+
+export interface RunState {
+  status: RunStatus;
+  /** The node the run is waiting at (or ended at). */
+  nodeId: string | null;
+  wait: WaitState | null;
+  /** Per-node scratch data, e.g. matching check-ins seen while waiting. */
+  memory: Record<string, Record<string, unknown>>;
+  /** Number of nodes executed over the run's life. */
+  stepCount: number;
+}
+
+export const initialRunState = (): RunState => ({
+  status: "active",
+  nodeId: null,
+  wait: null,
+  memory: {},
+  stepCount: 0,
+});
+
+/** Side effects the database applies, from a closed list. Nothing else can be requested. */
+export type FlowEffect =
+  | { kind: "award_points"; nodeId: string; points: number; label: string }
+  | { kind: "add_tag"; nodeId: string; tag: string }
+  | { kind: "track_conversion"; nodeId: string; name: string; value: number | null }
+  | { kind: "goal_reached"; nodeId: string; name: string };
+
+export type StepOutcome = "entered" | "passed" | "waiting" | "resumed" | "completed" | "failed";
+
+/** One line of the execution log (`flow_run_steps`). */
+export interface FlowStep {
+  nodeId: string;
+  nodeType: string;
+  outcome: StepOutcome;
+  port?: string;
+  detail?: Record<string, unknown>;
+}
+
+/** What a node handler receives. */
+export interface ExecContext<C> {
+  nodeId: string;
+  config: C;
+  facts: ParticipantFacts;
+  /** This node's scratch data (a copy; return changes in `memory`). */
+  memory: Record<string, unknown>;
+  /** `enter`: the run just arrived. `event`/`timer`: the run was waiting here. */
+  input: { kind: "enter" } | { kind: "event"; event: FlowEvent } | { kind: "timer" };
+  /** The event being processed, also when entering a node during that event. */
+  event: FlowEvent | null;
+  now: Date;
+  wait: WaitState | null;
+}
+
+export type NodeResult =
+  | {
+      kind: "next";
+      port: string;
+      effects?: FlowEffect[];
+      detail?: Record<string, unknown>;
+    }
+  | {
+      kind: "wait";
+      wait: WaitState;
+      memory?: Record<string, unknown>;
+      detail?: Record<string, unknown>;
+    }
+  | { kind: "end"; status: "completed" | "failed"; detail?: Record<string, unknown> };

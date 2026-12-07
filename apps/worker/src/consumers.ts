@@ -1,4 +1,7 @@
+import { defaultRegistry } from "@engage/flows";
 import type pg from "pg";
+import { pino } from "pino";
+import { FlowEngine } from "./flow-engine.js";
 
 /** What a consumer job carries. The event itself stays in the database. */
 export interface EventJob {
@@ -40,7 +43,24 @@ export const analyticsConsumer: Consumer = {
   },
 };
 
-export const defaultConsumers: readonly Consumer[] = [analyticsConsumer];
+/**
+ * Runs campaign flows: starts journeys on join and moves waiting journeys on the events their
+ * current step listens to. Idempotent per run (flow_run_events) and per event (processed_events).
+ */
+export function createFlowsConsumer(log = pino({ level: "silent" })): Consumer {
+  return {
+    name: "flows",
+    topics: defaultRegistry.eventTypes(),
+    async handle(db, job) {
+      const result = await new FlowEngine(db, log).handleEvent(job.eventId);
+      return { applied: result.applied };
+    },
+  };
+}
+
+export const flowsConsumer = createFlowsConsumer();
+
+export const defaultConsumers: readonly Consumer[] = [analyticsConsumer, flowsConsumer];
 
 export const consumerQueue = (consumer: Pick<Consumer, "name">) => `events.${consumer.name}`;
 export const MAINTENANCE_QUEUE = "maintenance";

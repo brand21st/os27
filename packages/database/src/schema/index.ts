@@ -3,3 +3,4 @@ export * from "./campaigns.js";
 export * from "./events.js";
 export * from "./rewards.js";
 export * from "./tenancy.js";
+export * from "./flows.js";

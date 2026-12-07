@@ -27,8 +27,21 @@ relay sends the row again. Consumers make that safe.
 
 A consumer's database function inserts `(consumer, event_id)` into `processed_events` in the
 same transaction as its work. If the row already exists it does nothing and returns `false`.
-The only consumer today is `analytics` (`engage_consume_analytics`), for `participation.created`,
-`visit.verified`, `reward.claimed`, `reward.redeemed` and `reward_claim.cancelled`.
+There are two consumers:
+
+- `analytics` (`engage_consume_analytics`), for `participation.created`, `visit.verified`,
+  `reward.claimed`, `reward.redeemed` and `reward_claim.cancelled`.
+- `flows` (the campaign journey engine, [CAMPAIGN_FLOWS.md](CAMPAIGN_FLOWS.md)), for the event
+  types the live flow nodes listen to (`defaultRegistry.eventTypes()`: today
+  `participation.created` and `visit.verified`). The TypeScript interpreter decides each step;
+  `engage_flow_apply` writes it atomically, deduplicated per run by `flow_run_events` and per
+  consumer by `processed_events`. Flows emit `flow.conversion`, `flow.goal_reached`,
+  `flow_run.completed` and `flow_run.failed` through the outbox.
+
+Journey timers (delays, check-in deadlines) don't need an event: the maintenance queue runs a
+`flow-timers` job every `FLOW_TIMER_MS` (default 15 s) that leases up to `FLOW_TIMER_BATCH` due
+runs (`engage_flow_claim_due`, `SKIP LOCKED`) and advances them. Runs of paused or ended
+campaigns are left waiting.
 
 Adding a consumer: write a `SECURITY DEFINER` function that follows the same pattern, grant it to
 `engage_worker` in a migration, and add a `Consumer` to `defaultConsumers` in

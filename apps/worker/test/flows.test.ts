@@ -1,0 +1,505 @@
+import { randomBytes, createHash } from "node:crypto";
+import { createDatabase, type DatabaseHandle, type Transaction, withTenant } from "@engage/database";
+import { type FlowGraph, treasureHuntFlow, validateFlow } from "@engage/flows";
+import { sql } from "drizzle-orm";
+import pg from "pg";
+import { pino } from "pino";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { createWorkerApp, type WorkerApp } from "../src/app.js";
+import { analyticsConsumer, flowsConsumer } from "../src/consumers.js";
+import { loadEnv } from "../src/env.js";
+import { FlowEngine } from "../src/flow-engine.js";
+
+// Campaign flows end to end on the real migrations: journeys start on join, move on verified
+// visits, pay points exactly once, fire timers, stay pinned to their version and stay inside
+// their organization. The Bathery Fest treasure hunt runs from registration to completion.
+
+const log = pino({ level: "silent" });
+let admin: pg.Pool;
+let workerDb: pg.Pool;
+let api: DatabaseHandle;
+let owner: string;
+let otherOwner: string;
+let org: string;
+let otherOrg: string;
+const shops: { business: string; location: string }[] = [];
+let userSeq = 0;
+
+async function createUser(name: string): Promise<string> {
+  userSeq += 1;
+  const { rows } = await admin.query<{ id: string }>(
+    `insert into auth.users (email, email_verified, profile)
+     values ($1, true, jsonb_build_object('name', $2::text)) returning id`,
+    [`flow-${process.pid}-${userSeq}@flows.test`, name],
+  );
+  return rows[0]!.id;
+}
+
+const inOrg = <T>(userId: string, fn: (tx: Transaction) => Promise<T>, organizationId = org) =>
+  withTenant(api.db, { userId, organizationId }, fn);
+const asUser = <T>(userId: string, fn: (tx: Transaction) => Promise<T>) =>
+  withTenant(api.db, { userId }, fn);
+
+interface Hunt {
+  campaignId: string;
+  checkpoints: string[];
+}
+
+/** A published rotating-QR campaign with one checkpoint per shop and a published flow. */
+async function createHunt(name: string, graph: FlowGraph = treasureHuntFlow()): Promise<Hunt> {
+  const { rows } = await admin.query<{ id: string }>(
+    `insert into public.campaigns (organization_id, name, type, lifecycle, published_version,
+       starts_at, ends_at, created_by, published_at)
+     values ($1, $2, 'treasure_hunt', 'published', 1, now() - interval '1 hour',
+       now() + interval '30 days', $3, now()) returning id`,
+    [org, name, owner],
+  );
+  const campaignId = rows[0]!.id;
+  await admin.query(
+    `insert into public.campaign_versions (organization_id, campaign_id, version, config, created_by)
+     values ($1, $2, 1, $3::jsonb, $4)`,
+    [
+      org,
+      campaignId,
+      JSON.stringify({ rules: { verification: "rotating_qr", maxParticipationsPerCustomer: 5 }, audience: {} }),
+      owner,
+    ],
+  );
+  const checkpoints: string[] = [];
+  for (const [i, shop] of shops.entries()) {
+    await admin.query(
+      "insert into public.campaign_locations (organization_id, campaign_id, location_id) values ($1, $2, $3)",
+      [org, campaignId, shop.location],
+    );
+    const cp = await admin.query<{ id: string }>(
+      `insert into public.checkpoints (organization_id, campaign_id, location_id, name, points)
+       values ($1, $2, $3, $4, 5) returning id`,
+      [org, campaignId, shop.location, `Shop ${i + 1}`],
+    );
+    checkpoints.push(cp.rows[0]!.id);
+  }
+  await publishFlow(campaignId, graph);
+  return { campaignId, checkpoints };
+}
+
+/** Saves the graph as the draft and publishes it, through the API role and RLS. */
+async function publishFlow(campaignId: string, graph: FlowGraph): Promise<number> {
+  const valid = validateFlow(graph, { forPublish: true });
+  expect(valid.ok).toBe(true);
+  return inOrg(owner, async (tx) => {
+    const existing = await tx.execute<{ revision: number; published_version: number | null }>(
+      sql`select revision, published_version from public.campaign_flows where campaign_id = ${campaignId}::uuid`,
+    );
+    const current = existing.rows[0];
+    let revision = 1;
+    if (!current) {
+      await tx.execute(sql`insert into public.campaign_flows (organization_id, campaign_id, graph, updated_by)
+        values (${org}::uuid, ${campaignId}::uuid, ${JSON.stringify(valid.graph)}::jsonb, ${owner}::uuid)`);
+    } else {
+      revision = current.revision + 1;
+      await tx.execute(sql`update public.campaign_flows set graph = ${JSON.stringify(valid.graph)}::jsonb,
+        revision = ${revision} where campaign_id = ${campaignId}::uuid`);
+    }
+    const version = (current?.published_version ?? 0) + 1;
+    await tx.execute(sql`insert into public.campaign_flow_versions
+        (organization_id, campaign_id, version, graph, draft_revision, published_by)
+      values (${org}::uuid, ${campaignId}::uuid, ${version}, ${JSON.stringify(valid.graph)}::jsonb, ${revision}, ${owner}::uuid)`);
+    await tx.execute(sql`update public.campaign_flows set published_version = ${version}
+      where campaign_id = ${campaignId}::uuid`);
+    return version;
+  });
+}
+
+async function join(userId: string, campaignId: string) {
+  return asUser(userId, async (tx) => {
+    const r = await tx.execute<{ participation_id: string; customer_id: string }>(
+      sql`select * from public.engage_join_campaign(${campaignId}::uuid, '{}'::text[])`,
+    );
+    return r.rows[0]!;
+  });
+}
+
+async function verifyVisit(userId: string, checkpointId: string) {
+  const token = randomBytes(32).toString("base64url");
+  const hash = createHash("sha256").update(token, "utf8").digest("hex");
+  await inOrg(owner, (tx) =>
+    tx.execute(sql`select public.engage_issue_visit_token(${checkpointId}::uuid, ${hash}, 60)`),
+  );
+  await asUser(userId, (tx) =>
+    tx.execute(sql`select * from public.engage_verify_visit_with_token(${token})`),
+  );
+}
+
+async function lastEvent(type: string, customerId: string): Promise<string> {
+  const { rows } = await admin.query<{ id: string }>(
+    `select id from public.domain_events where type = $1 and customer_id = $2
+     order by recorded_at desc, occurred_at desc limit 1`,
+    [type, customerId],
+  );
+  return rows[0]!.id;
+}
+
+async function runOf(participationId: string) {
+  const { rows } = await admin.query<{
+    id: string;
+    status: string;
+    flow_version: number;
+    revision: number;
+    node: string | null;
+    waiting_for: string[];
+    wait_until: Date | null;
+  }>(
+    `select id, status, flow_version, revision, state ->> 'nodeId' as node, waiting_for, wait_until
+     from public.flow_runs where participation_id = $1`,
+    [participationId],
+  );
+  return rows[0];
+}
+
+async function balance(customerId: string): Promise<number> {
+  const { rows } = await admin.query<{ balance: number }>(
+    "select balance from public.point_wallets where customer_id = $1",
+    [customerId],
+  );
+  return rows[0]?.balance ?? 0;
+}
+
+async function flowLedger(customerId: string) {
+  const { rows } = await admin.query<{ delta: number; key: string }>(
+    `select delta, idempotency_key as key from public.point_ledger
+     where customer_id = $1 and idempotency_key like 'flow:%' order by id`,
+    [customerId],
+  );
+  return rows;
+}
+
+/** The Postgres error message (Drizzle wraps it in `cause`). */
+async function pgMessage(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+  } catch (error) {
+    const e = error as { message?: string; cause?: { message?: string } };
+    return e.cause?.message ?? e.message ?? "";
+  }
+  return "";
+}
+
+const engine = (now?: () => Date) => new FlowEngine(workerDb, log, undefined, now);
+
+beforeAll(async () => {
+  admin = new pg.Pool({ connectionString: inject("adminUrl"), max: 3 });
+  workerDb = new pg.Pool({ connectionString: inject("workerUrl"), max: 6 });
+  api = createDatabase({ url: inject("apiUrl"), max: 6 });
+  owner = await createUser("Fiona Flow");
+  otherOwner = await createUser("Oscar Other");
+  const createOrg = (userId: string, slug: string) =>
+    asUser(userId, async (tx) => {
+      const r = await tx.execute<{ id: string }>(
+        sql`select public.engage_create_organization(${slug}, ${slug}) as id`,
+      );
+      return r.rows[0]!.id;
+    });
+  org = await createOrg(owner, `flows-${process.pid}`);
+  otherOrg = await createOrg(otherOwner, `flows-other-${process.pid}`);
+  for (let i = 1; i <= 5; i++) {
+    const b = await admin.query<{ id: string }>(
+      `insert into public.businesses (organization_id, slug, name, status)
+       values ($1, $2, $3, 'active') returning id`,
+      [org, `flow-shop-${i}`, `Shop ${i}`],
+    );
+    const l = await admin.query<{ id: string }>(
+      `insert into public.locations (organization_id, business_id, name, timezone)
+       values ($1, $2, $3, 'Asia/Kolkata') returning id`,
+      [org, b.rows[0]!.id, `Street ${i}`],
+    );
+    shops.push({ business: b.rows[0]!.id, location: l.rows[0]!.id });
+  }
+});
+
+afterAll(async () => {
+  await api?.close();
+  await workerDb?.end();
+  await admin?.end();
+});
+
+describe("Bathery Fest treasure hunt journey", () => {
+  it("runs from registration through every check-in to completion", async () => {
+    const hunt = await createHunt("Bathery Fest hunt");
+    const visitor = await createUser("Vinay Visitor");
+    const joined = await join(visitor, hunt.campaignId);
+    const e = engine();
+
+    const start = await e.handleEvent(await lastEvent("participation.created", joined.customer_id));
+    expect(start).toEqual({ applied: true, runs: ["applied"] });
+    let run = (await runOf(joined.participation_id))!;
+    expect(run).toMatchObject({ status: "waiting", node: "hunt", flow_version: 1, waiting_for: ["visit.verified"] });
+    expect(run.wait_until).not.toBeNull(); // the 72-hour deadline
+    expect(await flowLedger(joined.customer_id)).toEqual([{ delta: 10, key: `flow:${run.id}:welcome` }]);
+
+    for (const cp of hunt.checkpoints) {
+      await verifyVisit(visitor, cp);
+      await e.handleEvent(await lastEvent("visit.verified", joined.customer_id));
+    }
+
+    run = (await runOf(joined.participation_id))!;
+    expect(run.status).toBe("completed");
+    expect(run.node).toBe("complete");
+    // The hunt finishes at the third shop, when the visitor has explored 3 (< 5) shops: welcome
+    // 10 + finisher 100, no explorer bonus. Later visits still pay their checkpoint points and
+    // don't touch the finished journey.
+    expect((await flowLedger(joined.customer_id)).map((l) => l.delta)).toEqual([10, 100]);
+    expect(await balance(joined.customer_id)).toBe(10 + 100 + 5 * 5);
+    const explorer = await admin.query(
+      "select port from public.flow_run_steps where run_id = $1 and node_id = 'explorer'",
+      [run.id],
+    );
+    expect(explorer.rows).toEqual([{ port: "no" }]);
+
+    const tags = await admin.query("select tag from public.customer_tags where customer_id = $1", [joined.customer_id]);
+    expect(tags.rows).toEqual([{ tag: "festival-finisher" }]);
+    const events = await admin.query<{ type: string }>(
+      `select type from public.domain_events where customer_id = $1 and source = 'flow' order by type`,
+      [joined.customer_id],
+    );
+    expect(events.rows.map((r) => r.type)).toEqual(["flow.goal_reached", "flow_run.completed"]);
+
+    const steps = await admin.query<{ node_id: string; outcome: string }>(
+      "select node_id, outcome from public.flow_run_steps where run_id = $1 order by seq",
+      [run.id],
+    );
+    expect(steps.rows.at(0)).toEqual({ node_id: "join", outcome: "passed" });
+    expect(steps.rows.at(-1)).toEqual({ node_id: "complete", outcome: "completed" });
+  });
+
+  it("takes the timeout path when the deadline passes", async () => {
+    const hunt = await createHunt("Hunt with deadline");
+    const visitor = await createUser("Lata Late");
+    const joined = await join(visitor, hunt.campaignId);
+    await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
+    await verifyVisit(visitor, hunt.checkpoints[0]!);
+    await engine().handleEvent(await lastEvent("visit.verified", joined.customer_id));
+
+    // Not due yet: nothing happens.
+    await admin.query("update public.flow_runs set wait_until = now() + interval '1 hour' where participation_id = $1", [joined.participation_id]);
+    expect(await engine().processDue()).toBe(0);
+
+    // Deadline reached (the interpreter also checks its own clock).
+    await admin.query("update public.flow_runs set wait_until = now() - interval '1 second' where participation_id = $1", [joined.participation_id]);
+    const later = () => new Date(Date.now() + 73 * 3_600_000);
+    expect(await engine(later).processDue()).toBe(1);
+    const run = (await runOf(joined.participation_id))!;
+    expect(run).toMatchObject({ status: "failed", node: "late" });
+    expect(await engine(later).processDue()).toBe(0);
+  });
+});
+
+describe("reliability", () => {
+  it("never applies an event twice, even when delivered concurrently", async () => {
+    const hunt = await createHunt("Duplicate delivery");
+    const visitor = await createUser("Dev Duplicate");
+    const joined = await join(visitor, hunt.campaignId);
+    const eventId = await lastEvent("participation.created", joined.customer_id);
+
+    const results = await Promise.all([1, 2, 3, 4].map(() => engine().handleEvent(eventId)));
+    expect(results.filter((r) => r.applied)).toHaveLength(1);
+    expect(await flowLedger(joined.customer_id)).toHaveLength(1);
+    expect(await engine().handleEvent(eventId)).toEqual({ applied: false, runs: [] });
+
+    // A redelivered visit doesn't count twice either.
+    await verifyVisit(visitor, hunt.checkpoints[0]!);
+    const visitEvent = await lastEvent("visit.verified", joined.customer_id);
+    await Promise.all([engine().handleEvent(visitEvent), engine().handleEvent(visitEvent)]);
+    const { rows } = await admin.query<{ seen: string[] }>(
+      "select state -> 'memory' -> 'hunt' -> 'seen' as seen from public.flow_runs where participation_id = $1",
+      [joined.participation_id],
+    );
+    expect(rows[0]!.seen).toEqual([hunt.checkpoints[0]]);
+  });
+
+  it("refuses stale revisions and unknown effects", async () => {
+    const hunt = await createHunt("Stale writes");
+    const visitor = await createUser("Sara Stale");
+    const joined = await join(visitor, hunt.campaignId);
+    await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
+    const run = (await runOf(joined.participation_id))!;
+    const state = JSON.stringify({ status: "completed", nodeId: "complete", wait: null, memory: {}, stepCount: 9 });
+    const stale = await workerDb.query("select public.engage_flow_apply($1, $2, null, $3, '[]', '[]') as o", [run.id, run.revision - 1, state]);
+    expect(stale.rows[0].o).toBe("stale");
+    await expect(
+      workerDb.query("select public.engage_flow_apply($1, $2, null, $3, '[]', $4)", [
+        run.id,
+        run.revision,
+        state,
+        JSON.stringify([{ kind: "run_sql", nodeId: "x" }]),
+      ]),
+    ).rejects.toThrow(/FLOW_EFFECT_INVALID/);
+    expect((await runOf(joined.participation_id))!.status).toBe("waiting");
+  });
+
+  it("keeps running journeys on their version when a new one is published", async () => {
+    const hunt = await createHunt("Versioned hunt");
+    const early = await createUser("Esha Early");
+    const first = await join(early, hunt.campaignId);
+    await engine().handleEvent(await lastEvent("participation.created", first.customer_id));
+
+    const v2 = treasureHuntFlow();
+    v2.nodes.find((n) => n.id === "welcome")!.config = { points: 25 };
+    expect(await publishFlow(hunt.campaignId, v2)).toBe(2);
+
+    const late = await createUser("Lalit Later");
+    const second = await join(late, hunt.campaignId);
+    await engine().handleEvent(await lastEvent("participation.created", second.customer_id));
+
+    expect((await runOf(first.participation_id))!.flow_version).toBe(1);
+    expect((await runOf(second.participation_id))!.flow_version).toBe(2);
+    expect((await flowLedger(second.customer_id))[0]!.delta).toBe(25);
+    await expect(
+      admin.query("update public.campaign_flow_versions set graph = '{}' where campaign_id = $1", [hunt.campaignId]),
+    ).rejects.toThrow(/FLOW_VERSION_IMMUTABLE/);
+  });
+
+  it("holds timers while the campaign is paused", async () => {
+    const graph: FlowGraph = {
+      schemaVersion: 1,
+      nodes: [
+        { id: "t", type: "trigger.customer_registered", typeVersion: 1, position: { x: 0, y: 0 }, config: {} },
+        { id: "wait", type: "automation.delay", typeVersion: 1, position: { x: 0, y: 1 }, config: { amount: 1, unit: "minutes" } },
+        { id: "pts", type: "reward.loyalty_points", typeVersion: 1, position: { x: 0, y: 2 }, config: { points: 7 } },
+        { id: "end", type: "end.completed", typeVersion: 1, position: { x: 0, y: 3 }, config: {} },
+      ],
+      edges: [
+        { id: "1", source: "t", sourcePort: "out", target: "wait" },
+        { id: "2", source: "wait", sourcePort: "out", target: "pts" },
+        { id: "3", source: "pts", sourcePort: "out", target: "end" },
+      ],
+    };
+    const hunt = await createHunt("Paused delay", graph);
+    const visitor = await createUser("Paula Pause");
+    const joined = await join(visitor, hunt.campaignId);
+    await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
+    await admin.query("update public.flow_runs set wait_until = now() - interval '1 second' where participation_id = $1", [joined.participation_id]);
+    const later = () => new Date(Date.now() + 120_000);
+
+    await admin.query("update public.campaigns set lifecycle = 'paused' where id = $1", [hunt.campaignId]);
+    expect(await engine(later).processDue()).toBe(0);
+    await admin.query("update public.campaigns set lifecycle = 'published' where id = $1", [hunt.campaignId]);
+    expect(await engine(later).processDue()).toBe(1);
+    expect((await runOf(joined.participation_id))!.status).toBe("completed");
+    expect(await flowLedger(joined.customer_id)).toHaveLength(1);
+  });
+
+  it("only starts journeys for campaigns with a published flow", async () => {
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into public.campaigns (organization_id, name, type, lifecycle, published_version,
+         starts_at, ends_at, created_by, published_at)
+       values ($1, 'No flow', 'treasure_hunt', 'published', 1, now() - interval '1 hour',
+         now() + interval '1 day', $2, now()) returning id`,
+      [org, owner],
+    );
+    await admin.query(
+      `insert into public.campaign_versions (organization_id, campaign_id, version, config, created_by)
+       values ($1, $2, 1, '{"rules":{"verification":"rotating_qr"},"audience":{}}', $3)`,
+      [org, rows[0]!.id, owner],
+    );
+    const visitor = await createUser("Nina None");
+    const joined = await join(visitor, rows[0]!.id);
+    const r = await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
+    expect(r).toEqual({ applied: true, runs: [] });
+    expect(await runOf(joined.participation_id)).toBeUndefined();
+  });
+});
+
+describe("access", () => {
+  it("keeps flows and journeys inside the organization", async () => {
+    const hunt = await createHunt("Private hunt");
+    const visitor = await createUser("Priya Private");
+    const joined = await join(visitor, hunt.campaignId);
+    await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
+
+    const mine = await inOrg(owner, (tx) =>
+      tx.execute(sql`select count(*)::int as n from public.flow_runs where campaign_id = ${hunt.campaignId}::uuid`),
+    );
+    expect(mine.rows[0]).toEqual({ n: 1 });
+    for (const table of ["campaign_flows", "campaign_flow_versions", "flow_runs", "flow_run_steps", "customer_tags"]) {
+      const theirs = await inOrg(
+        otherOwner,
+        (tx) => tx.execute(sql`select count(*)::int as n from ${sql.identifier(table)} where organization_id = ${org}::uuid`),
+        otherOrg,
+      );
+      expect(theirs.rows[0], table).toEqual({ n: 0 });
+    }
+    // Writing another organization's flow is refused by RLS.
+    await expect(
+      inOrg(
+        otherOwner,
+        (tx) => tx.execute(sql`insert into public.campaign_flows (organization_id, campaign_id, graph)
+          values (${org}::uuid, ${hunt.campaignId}::uuid, '{}'::jsonb)`),
+        otherOrg,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("doesn't let the API role write journeys, publish an unknown version or touch the worker functions", async () => {
+    const hunt = await createHunt("Locked down");
+    expect(
+      await pgMessage(
+        inOrg(owner, (tx) => tx.execute(sql`update public.flow_runs set status = 'completed' where campaign_id = ${hunt.campaignId}::uuid`)),
+      ),
+    ).toMatch(/permission denied/);
+    expect(
+      await pgMessage(
+        inOrg(owner, (tx) => tx.execute(sql`update public.campaign_flows set published_version = 99 where campaign_id = ${hunt.campaignId}::uuid`)),
+      ),
+    ).toMatch(/FLOW_VERSION_INVALID/);
+    expect(
+      await pgMessage(inOrg(owner, (tx) => tx.execute(sql`select public.engage_flow_claim_due(10, 10)`))),
+    ).toMatch(/permission denied/);
+  });
+
+  it("customers can't read other people's journeys", async () => {
+    const hunt = await createHunt("Customer view");
+    const visitor = await createUser("Cara Customer");
+    await join(visitor, hunt.campaignId);
+    const r = await inOrg(visitor, (tx) => tx.execute(sql`select count(*)::int as n from public.flow_runs`));
+    expect(r.rows[0]).toEqual({ n: 0 });
+  });
+});
+
+describe("worker wiring", () => {
+  let app: WorkerApp | null = null;
+  afterAll(async () => {
+    await app?.stop();
+  });
+
+  it("the relay delivers join events to the flows consumer", async () => {
+    expect(flowsConsumer.topics.has("participation.created")).toBe(true);
+    expect(flowsConsumer.topics.has("visit.verified")).toBe(true);
+    const hunt = await createHunt("Relayed hunt");
+    // Only this test's events should be pending for the relay.
+    await admin.query("update public.outbox set status = 'published' where status = 'pending'");
+    app = createWorkerApp(
+      loadEnv({
+        NODE_ENV: "test",
+        DATABASE_URL: inject("workerUrl"),
+        REDIS_URL: inject("redisUrl"),
+        QUEUE_PREFIX: `flows-${process.pid}`,
+        HEALTH_PORT: "0",
+        RELAY_INTERVAL_MS: "50",
+        JOB_BACKOFF_MS: "10",
+      }),
+      log,
+      [analyticsConsumer, flowsConsumer],
+    );
+    await app.start();
+    const visitor = await createUser("Ravi Relay");
+    const joined = await join(visitor, hunt.campaignId);
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      const run = await runOf(joined.participation_id);
+      if (run?.status === "waiting") break;
+      if (Date.now() > deadline) throw new Error("flow run did not start");
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(await flowLedger(joined.customer_id)).toHaveLength(1);
+  });
+});

@@ -1,0 +1,115 @@
+// Drizzle definitions for campaign flows (insforge/migrations/20261207120000_campaign-flows.sql).
+// The SQL is the source of truth; the schema-drift test compares both.
+import {
+  bigint,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const createdAt = timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+
+/** One editable flow per campaign. `graph` is a FlowGraph from @engage/flows. */
+export const campaignFlows = pgTable("campaign_flows", {
+  organizationId: uuid("organization_id").notNull(),
+  campaignId: uuid("campaign_id").primaryKey(),
+  graph: jsonb("graph").notNull(),
+  revision: integer("revision").notNull().default(1),
+  publishedVersion: integer("published_version"),
+  updatedBy: uuid("updated_by"),
+  createdAt,
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Immutable published snapshots. */
+export const campaignFlowVersions = pgTable(
+  "campaign_flow_versions",
+  {
+    organizationId: uuid("organization_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    version: integer("version").notNull(),
+    graph: jsonb("graph").notNull(),
+    draftRevision: integer("draft_revision").notNull(),
+    publishedBy: uuid("published_by"),
+    createdAt,
+  },
+  (t) => [primaryKey({ columns: [t.campaignId, t.version] })],
+);
+
+export const flowRunStatuses = ["active", "waiting", "completed", "failed", "cancelled"] as const;
+export type FlowRunStatus = (typeof flowRunStatuses)[number];
+
+/** One participant's journey, pinned to a flow version. Written only by worker functions. */
+export const flowRuns = pgTable(
+  "flow_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    flowVersion: integer("flow_version").notNull(),
+    participationId: uuid("participation_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    status: text("status", { enum: flowRunStatuses }).notNull().default("active"),
+    state: jsonb("state").notNull(),
+    revision: integer("revision").notNull().default(1),
+    waitingFor: text("waiting_for").array().notNull().default([]),
+    waitUntil: timestamp("wait_until", { withTimezone: true }),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    lastError: text("last_error"),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+  },
+  (t) => [
+    unique("flow_runs_participation_key").on(t.participationId),
+    unique("flow_runs_org_id_key").on(t.organizationId, t.id),
+    index("flow_runs_campaign_idx").on(t.organizationId, t.campaignId, t.status),
+  ],
+);
+
+export const flowRunSteps = pgTable(
+  "flow_run_steps",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    organizationId: uuid("organization_id").notNull(),
+    runId: uuid("run_id").notNull(),
+    seq: integer("seq").notNull(),
+    nodeId: text("node_id").notNull(),
+    nodeType: text("node_type").notNull(),
+    outcome: text("outcome").notNull(),
+    port: text("port"),
+    detail: jsonb("detail"),
+    eventId: uuid("event_id"),
+    createdAt,
+  },
+  (t) => [unique("flow_run_steps_seq_key").on(t.runId, t.seq)],
+);
+
+export const flowRunEvents = pgTable(
+  "flow_run_events",
+  {
+    runId: uuid("run_id").notNull(),
+    eventId: uuid("event_id").notNull(),
+    organizationId: uuid("organization_id").notNull(),
+    appliedAt: timestamp("applied_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.eventId] })],
+);
+
+export const customerTags = pgTable(
+  "customer_tags",
+  {
+    organizationId: uuid("organization_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    tag: text("tag").notNull(),
+    source: text("source").notNull(),
+    createdAt,
+  },
+  (t) => [primaryKey({ columns: [t.customerId, t.tag] })],
+);

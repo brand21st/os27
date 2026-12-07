@@ -35,6 +35,9 @@ export const envSchema = z.object({
   CONSUMER_CONCURRENCY: int(1, 50, 5),
   /** Scheduled roll-up of today's and yesterday's aggregates (QR scans have no events). */
   STATS_REFRESH_MS: int(10_000, 86_400_000, 300_000),
+  /** How often due flow timers (delays, check-in deadlines) are fired. */
+  FLOW_TIMER_MS: int(1000, 3_600_000, 15_000),
+  FLOW_TIMER_BATCH: int(1, 500, 100),
   SHUTDOWN_TIMEOUT_MS: int(1000, 120_000, 25_000),
 });
 
