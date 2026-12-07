@@ -30,6 +30,7 @@ Other commands: `pnpm build`, `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm 
 ## API conventions
 
 - Business routes: `/api/v1/<resource>`. Health: `/health/live`, `/health/ready` (503 while draining on shutdown).
+  Printed QR short links: `/q/:code` (302 to the code's destination).
 - Validation: zod schemas on route params via `@Body({ schema })` (NestJS 12 Standard Schema), also used for OpenAPI.
 - Errors: `{ error: { code, message, details?, requestId } }` with stable codes (`VALIDATION_FAILED`, `NOT_FOUND`, …).
 - Every response carries `x-request-id` (a valid incoming one is reused) and logs use the same ID.

@@ -1,6 +1,6 @@
 # Engage OS — Implementation Plan (Phase 01: Audit and migration plan)
 
-Status: approved 2026-12-07 (D1–D6 as recommended) · M0, M1, M2, M3 done
+Status: approved 2026-12-07 (D1–D6 as recommended) · M0, M1, M2, M3, M4 done
 
 This is the output of Phase 01. It records what exists today, the constraints found while
 inspecting InsForge, the target structure, and the order in which the platform will be built.

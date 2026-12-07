@@ -34,6 +34,9 @@ another organization's parent.
 - Customers: `customers`, `consents` (append-only history) and the `consent_current` view
 - Events and audit: `audit_logs` and `domain_events` (both append-only), `outbox`, `idempotency_keys`
 - Access: `invitations` (M3)
+- Campaigns (M4): `campaigns`, `campaign_versions` (immutable), `campaign_locations`, `checkpoints`
+- QR and visits (M4): `qr_codes`, `qr_scans`, `participations`, `visit_tokens`, `visit_claims`,
+  `visits` (append-only)
 
 Organizations are created only through `engage_create_organization(slug, name)`, which also makes
 the caller the owner. A trigger stops anyone from removing or demoting the last owner.
@@ -55,6 +58,44 @@ as the migration owner, which is also why the guards above skip it.
 
 `engage_org_member_directory` and `engage_business_member_directory` return names and emails
 from `auth.users` to callers allowed to see the roster. The API role can't read `auth.users` itself.
+
+## Campaigns and verified visits (M4)
+
+Every campaign configuration is an immutable row in `campaign_versions`. `campaigns.current_version`
+is the latest edit and `published_version` the one participants run under; edits to a live campaign
+go live on the next publish. The dashboard status (`scheduled`, `active`, `completed`, …) is derived
+from `lifecycle` (`draft`, `published`, `paused`, `archived`) and the campaign window.
+
+A scan is never a visit. Visits are only written by `SECURITY DEFINER` functions, so the checks
+and the write are one atomic step:
+
+- **Rotating code** (`rules.verification = rotating_qr`): staff call
+  `engage_issue_visit_token(checkpoint, sha256, ttl)` (30–300 s, single use; only the hash is
+  stored) and show it on screen. The customer scans it and the API calls
+  `engage_verify_visit_with_token(token)`, which locks the token row: of two simultaneous scans,
+  exactly one succeeds and the other gets `TOKEN_INVALID`.
+- **Staff confirmation** (`merchant_confirm`): the customer scans the checkpoint's printed code,
+  `engage_create_visit_claim(code)` opens a pending claim with a 4-digit code (one per customer and
+  checkpoint), and staff confirm it with `engage_decide_visit_claim(claim, true)`.
+
+Both go through `engage_record_visit`, which locks the participation (serialising one customer's
+concurrent attempts) and enforces: campaign published and within its window, checkpoint, location
+and business active, one visit per checkpoint per local day at the location
+(`visits_once_per_day_key`), and at most `rules.maxParticipationsPerCustomer` visits per checkpoint.
+Errors are raised as `CODE: message` with errcode `P0001`; the API maps them to stable error codes.
+
+`engage_join_campaign` creates the customer record, the participation and a `terms` consent (plus
+any marketing consents) in one step. Joins, visits and claim decisions emit domain events and outbox
+messages from inside the functions (`participation.created`, `visit.verified`) because customers
+can't write those tables under RLS.
+
+`qr_scans` stores no IP address or user agent: the API sends a daily-salted HMAC (`visitor_hash`)
+so unique visitors can be counted per day. Scans are recorded only through `engage_resolve_qr`.
+
+Row-level participation and visit data is visible to `campaigns.manage` and `analytics.read`
+holders, staff at the location and the customer. Sponsors (`campaigns.read`) see campaigns and
+aggregate counts (`engage_campaign_counts`) only. `visit_tokens` and `visit_claims` have no grants
+at all.
 
 ## Writing migrations
 

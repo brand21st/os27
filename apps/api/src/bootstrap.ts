@@ -22,9 +22,13 @@ export function createFastifyAdapter(env: Env): FastifyAdapter {
 export async function configureApp(app: NestFastifyApplication, env: Env): Promise<void> {
   app.useLogger(app.get(Logger));
 
-  // Business routes live under /api/v1/...; health checks stay at /health/*.
+  // Business routes live under /api/v1/...; health checks stay at /health/* and printed QR
+  // short links at /q/:code.
   app.setGlobalPrefix("api", {
-    exclude: [{ path: "health/*path", method: RequestMethod.ALL }],
+    exclude: [
+      { path: "health/*path", method: RequestMethod.ALL },
+      { path: "q/:code", method: RequestMethod.GET },
+    ],
   });
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: "1" });
 
@@ -33,7 +37,7 @@ export async function configureApp(app: NestFastifyApplication, env: Env): Promi
   app.enableCors({
     origin: env.CORS_ORIGINS.length > 0 ? env.CORS_ORIGINS : false,
     credentials: true,
-    methods: ["GET", "HEAD", "POST", "PATCH", "DELETE"],
+    methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
     exposedHeaders: [REQUEST_ID_HEADER],
   });
 

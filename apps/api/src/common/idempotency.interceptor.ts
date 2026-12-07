@@ -50,7 +50,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
     const organizationId = request.tenant?.organizationId ?? null;
     const scope = `${request.method} ${request.routeOptions.url ?? request.url}`;
     const requestHash = createHash("sha256")
-      .update(`${organizationId ?? "-"}\n${JSON.stringify(request.body ?? null)}`)
+      // The concrete URL, not just the route pattern: the same key on /campaigns/A/publish and
+      // /campaigns/B/publish is a different request, not a replay.
+      .update(`${organizationId ?? "-"}\n${request.url}\n${JSON.stringify(request.body ?? null)}`)
       .digest("hex");
     const where = and(
       eq(idempotencyKeys.userId, userId),

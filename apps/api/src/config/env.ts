@@ -38,6 +38,17 @@ export const envSchema = z
       .url({ protocol: /^https?$/ })
       .default("http://localhost:3002")
       .transform((url) => url.replace(/\/+$/, "")),
+    /** Base of printed QR short links; `GET /q/:code` on this API serves them. */
+    SHORT_LINK_BASE_URL: z
+      .url({ protocol: /^https?$/ })
+      .default("http://localhost:4000/q")
+      .transform((url) => url.replace(/\/+$/, "")),
+    /**
+     * Secret mixed into the daily visitor hash for QR scan counts (no IPs are stored).
+     * Optional: without it a random per-process secret is used, so unique-visitor counts
+     * restart when the API restarts.
+     */
+    QR_VISITOR_SECRET: z.string().min(32).optional(),
   })
   .transform((env) => ({
     ...env,

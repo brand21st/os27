@@ -1,0 +1,609 @@
+import type { NestFastifyApplication } from "@nestjs/platform-fastify";
+import { Test } from "@nestjs/testing";
+import { createLocalJWKSet, exportJWK, generateKeyPair, type JWK, SignJWT } from "jose";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { AppModule } from "../src/app.module.js";
+import { TOKEN_KEYS } from "../src/auth/token-verifier.js";
+import { configureApp, createFastifyAdapter } from "../src/bootstrap.js";
+import { loadEnv } from "../src/config/env.js";
+
+// M4 end to end: campaigns, checkpoints, smart QR codes, short links and verified visits,
+// through HTTP against real Postgres with the InsForge migrations and RLS.
+
+type Key = Awaited<ReturnType<typeof generateKeyPair>>["privateKey"];
+
+let app: NestFastifyApplication;
+let admin: pg.Pool;
+let signingKey: Key;
+const KID = "test-key";
+const WEB = "https://app.engage.test";
+const users: Record<string, { id: string; email: string }> = {};
+
+async function createUser(name: string, displayName = name) {
+  const email = `${name}@m4.test`;
+  const { rows } = await admin.query<{ id: string }>(
+    `insert into auth.users (email, email_verified, profile)
+     values ($1, true, jsonb_build_object('name', $2::text)) returning id`,
+    [email, displayName],
+  );
+  users[name] = { id: rows[0]!.id, email };
+}
+
+function tokenFor(name: string) {
+  const user = users[name]!;
+  return new SignJWT({ email: user.email, role: "authenticated" })
+    .setProtectedHeader({ alg: "RS256", kid: KID })
+    .setSubject(user.id)
+    .setIssuedAt()
+    .setExpirationTime("15m")
+    .sign(signingKey);
+}
+
+interface CallOptions {
+  as?: string;
+  org?: string;
+  body?: unknown;
+  headers?: Record<string, string>;
+}
+
+async function call(method: "GET" | "POST" | "PUT" | "PATCH", url: string, o: CallOptions = {}) {
+  const headers: Record<string, string> = { ...o.headers };
+  if (o.as) headers.authorization = `Bearer ${await tokenFor(o.as)}`;
+  if (o.org) headers["x-organization-id"] = o.org;
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers,
+    ...(o.body !== undefined && { payload: o.body as object }),
+  });
+  const json = res.body ? (res.json() as Record<string, any>) : {};
+  return { status: res.statusCode, json, headers: res.headers };
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+
+function config(overrides: {
+  name: string;
+  type?: string;
+  verification?: string;
+  locationIds: string[];
+  max?: number;
+}) {
+  return {
+    schemaVersion: 1,
+    objective: "footfall",
+    type: overrides.type ?? "treasure_hunt",
+    name: overrides.name,
+    audience: { scope: "everyone", requireMarketingConsent: false },
+    rules: {
+      startsAt: today(),
+      endsAt: inDays(7),
+      maxParticipationsPerCustomer: overrides.max ?? 1,
+      verification: overrides.verification ?? "rotating_qr",
+    },
+    locationIds: overrides.locationIds,
+    rewards: { pointsPerAction: 20, rewardIds: [] },
+    branding: { headline: "Find every stall", accentColor: "#4c1d95" },
+  };
+}
+
+let org: string;
+let otherOrg: string;
+let location: string;
+
+beforeAll(async () => {
+  admin = new pg.Pool({ connectionString: inject("adminUrl"), max: 2 });
+  const pair = await generateKeyPair("RS256", { extractable: true });
+  signingKey = pair.privateKey;
+  const jwk: JWK = { ...(await exportJWK(pair.publicKey)), kid: KID, alg: "RS256", use: "sig" };
+
+  await createUser("organizer");
+  await createUser("rival");
+  await createUser("shopkeeper");
+  await createUser("sponsor");
+  await createUser("priya", "Priya Sharma");
+  await createUser("ravi", "Ravi Kumar");
+
+  const env = loadEnv({
+    NODE_ENV: "test",
+    LOG_LEVEL: "silent",
+    DATABASE_URL: inject("apiUrl"),
+    INSFORGE_URL: "https://insforge.test",
+    WEB_APP_URL: WEB,
+    SHORT_LINK_BASE_URL: "https://go.engage.test/q",
+  });
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule.register(env)] })
+    .overrideProvider(TOKEN_KEYS)
+    .useValue(createLocalJWKSet({ keys: [jwk] }))
+    .compile();
+  app = moduleRef.createNestApplication<NestFastifyApplication>(createFastifyAdapter(env), {
+    logger: false,
+  });
+  await configureApp(app, env);
+  await app.init();
+  await app.getHttpAdapter().getInstance().ready();
+
+  org = (
+    await call("POST", "/organizations", {
+      as: "organizer",
+      body: { name: "Hill Fest", slug: "hill-fest" },
+    })
+  ).json.id;
+  otherOrg = (
+    await call("POST", "/organizations", { as: "rival", body: { name: "Rival", slug: "rival-m4" } })
+  ).json.id;
+  const business = await call("POST", "/businesses", {
+    as: "organizer",
+    org,
+    body: { name: "Spice Stall", slug: "spice-stall" },
+  });
+  const loc = await call("POST", "/locations", {
+    as: "organizer",
+    org,
+    body: { businessId: business.json.id, name: "Spice Stall, Main Road", timezone: "UTC" },
+  });
+  location = loc.json.id;
+  await admin.query(
+    `insert into public.business_members (organization_id, business_id, user_id, role)
+     values ($1, $2, $3, 'business_owner')`,
+    [org, business.json.id, users.shopkeeper!.id],
+  );
+  await admin.query(
+    `insert into public.org_members (organization_id, user_id, role) values ($1, $2, 'sponsor')`,
+    [org, users.sponsor!.id],
+  );
+});
+
+afterAll(async () => {
+  await app?.close();
+  await admin?.end();
+});
+
+describe("campaign lifecycle", () => {
+  let draftId: string;
+
+  it("creates a draft from the wizard config, replaying retries", async () => {
+    const body = {
+      config: config({ name: "Winter hunt", locationIds: [location] }),
+      publish: false,
+    };
+    const headers = { "idempotency-key": "create-winter-hunt-01" };
+    const res = await call("POST", "/campaigns", { as: "organizer", org, body, headers });
+    expect(res.status).toBe(201);
+    expect(res.json).toMatchObject({
+      name: "Winter hunt",
+      type: "treasure_hunt",
+      status: "draft",
+      participants: 0,
+      configVersion: 1,
+      budget: null,
+    });
+    expect(res.json.startsAt).toBe(`${today()}T00:00:00.000Z`);
+    draftId = res.json.id;
+    const again = await call("POST", "/campaigns", { as: "organizer", org, body, headers });
+    expect(again.headers["idempotent-replayed"]).toBe("true");
+    expect(again.json.id).toBe(draftId);
+  });
+
+  it("validates the config and the locations", async () => {
+    const bad = await call("POST", "/campaigns", {
+      as: "organizer",
+      org,
+      body: { config: { ...config({ name: "x", locationIds: [] }) } },
+    });
+    expect(bad.status).toBe(400);
+    const paths = bad.json.error.details.issues.map((i: { path: string }) => i.path);
+    expect(paths).toEqual(expect.arrayContaining(["config.name", "config.locationIds"]));
+
+    const foreign = await call("POST", "/campaigns", {
+      as: "organizer",
+      org,
+      body: { config: config({ name: "Nope", locationIds: [crypto.randomUUID()] }) },
+    });
+    expect(foreign.status).toBe(422);
+    expect(foreign.json.error.code).toBe("UNKNOWN_LOCATION");
+  });
+
+  it("lists campaigns with filters, and only for members with campaigns.read", async () => {
+    const res = await call("GET", "/campaigns?status=draft&q=winter", { as: "organizer", org });
+    expect(res.json).toMatchObject({ total: 1, page: 1, items: [{ id: draftId }] });
+    expect((await call("GET", "/campaigns", { as: "shopkeeper", org })).status).toBe(403);
+    expect((await call("GET", "/campaigns", { as: "sponsor", org })).status).toBe(200);
+    expect(
+      (await call("GET", `/campaigns/${draftId}`, { as: "rival", org: otherOrg })).status,
+    ).toBe(404);
+  });
+
+  it("refuses to publish types and verification methods that aren't live yet", async () => {
+    const quiz = await call("POST", "/campaigns", {
+      as: "organizer",
+      org,
+      body: { config: config({ name: "Quiz night", type: "quiz", locationIds: [location] }) },
+    });
+    const res = await call("POST", `/campaigns/${quiz.json.id}/publish`, { as: "organizer", org });
+    expect(res.status).toBe(422);
+    expect(res.json.error.code).toBe("CAMPAIGN_TYPE_NOT_AVAILABLE");
+  });
+
+  it("versions edits, publishes, republishes edits, pauses, resumes, duplicates and archives", async () => {
+    const edit = await call("PUT", `/campaigns/${draftId}/config`, {
+      as: "organizer",
+      org,
+      body: { config: config({ name: "Winter treasure hunt", locationIds: [location] }) },
+    });
+    expect(edit.json).toMatchObject({ name: "Winter treasure hunt", configVersion: 2 });
+
+    const published = await call("POST", `/campaigns/${draftId}/publish`, { as: "organizer", org });
+    expect(published.status).toBe(200);
+    expect(published.json.status).toBe("active");
+    const cps = await call("GET", `/campaigns/${draftId}/checkpoints`, { as: "organizer", org });
+    expect(cps.json.items).toEqual([
+      expect.objectContaining({ name: "Spice Stall, Main Road", points: 20, status: "active" }),
+    ]);
+
+    const again = await call("POST", `/campaigns/${draftId}/publish`, { as: "organizer", org });
+    expect(again.status).toBe(409);
+
+    await call("PUT", `/campaigns/${draftId}/config`, {
+      as: "organizer",
+      org,
+      body: { config: config({ name: "Winter hunt 2", locationIds: [location], max: 3 }) },
+    });
+    const detail = await call("GET", `/campaigns/${draftId}`, { as: "organizer", org });
+    expect(detail.json).toMatchObject({
+      name: "Winter treasure hunt",
+      publishedVersion: 2,
+      configVersion: 3,
+      hasUnpublishedChanges: true,
+    });
+    const typeChange = await call("PUT", `/campaigns/${draftId}/config`, {
+      as: "organizer",
+      org,
+      body: {
+        config: config({ name: "x-type", type: "digital_passport", locationIds: [location] }),
+      },
+    });
+    expect(typeChange.json.error.code).toBe("CAMPAIGN_TYPE_LOCKED");
+    const republished = await call("POST", `/campaigns/${draftId}/publish`, {
+      as: "organizer",
+      org,
+    });
+    expect(republished.json).toMatchObject({ name: "Winter hunt 2", configVersion: 3 });
+
+    expect(
+      (await call("POST", `/campaigns/${draftId}/pause`, { as: "organizer", org })).json.status,
+    ).toBe("paused");
+    expect(
+      (await call("POST", `/campaigns/${draftId}/resume`, { as: "organizer", org })).json.status,
+    ).toBe("active");
+    const copy = await call("POST", `/campaigns/${draftId}/duplicate`, { as: "organizer", org });
+    expect(copy.json).toMatchObject({ name: "Winter hunt 2 (copy)", status: "draft" });
+    const versions = await call("GET", `/campaigns/${draftId}/versions`, { as: "organizer", org });
+    expect(versions.json.items.map((v: { version: number }) => v.version)).toEqual([3, 2, 1]);
+    expect(
+      (await call("POST", `/campaigns/${copy.json.id}/archive`, { as: "organizer", org })).json
+        .status,
+    ).toBe("archived");
+    expect(
+      (await call("POST", `/campaigns/${draftId}/launch`, { as: "organizer", org })).status,
+    ).toBe(404);
+    expect((await call("POST", `/campaigns/${draftId}/pause`, { as: "sponsor", org })).status).toBe(
+      403,
+    );
+  });
+});
+
+describe("rotating QR visits", () => {
+  let campaignId: string;
+  let checkpointId: string;
+
+  beforeAll(async () => {
+    const res = await call("POST", "/campaigns", {
+      as: "organizer",
+      org,
+      body: { config: config({ name: "Stall hop", locationIds: [location] }), publish: true },
+    });
+    campaignId = res.json.id;
+    const cps = await call("GET", `/checkpoints?locationId=${location}&campaignId=${campaignId}`, {
+      as: "shopkeeper",
+      org,
+    });
+    checkpointId = cps.json.items[0].id;
+  });
+
+  it("shows the public campaign without sign-in and progress when signed in", async () => {
+    const pub = await call("GET", `/public/campaigns/${campaignId}`);
+    expect(pub.status).toBe(200);
+    expect(pub.json).toMatchObject({ name: "Stall hop", status: "active", me: null });
+    expect(pub.json.checkpoints).toHaveLength(1);
+  });
+
+  it("verifies a visit from the staff screen's token exactly once", async () => {
+    const token = await call("POST", `/checkpoints/${checkpointId}/tokens`, {
+      as: "shopkeeper",
+      org,
+      body: { ttlSeconds: 60 },
+    });
+    expect(token.status).toBe(201);
+    expect(token.json.verifyUrl).toBe(`${WEB}/v/${token.json.token}`);
+
+    const notJoined = await call("POST", "/visits/verify", {
+      as: "priya",
+      body: { token: token.json.token },
+    });
+    expect(notJoined.status).toBe(409);
+    expect(notJoined.json.error.code).toBe("NOT_JOINED");
+
+    const join = await call("POST", `/campaigns/${campaignId}/join`, {
+      as: "priya",
+      body: { consents: ["marketing_email"] },
+    });
+    expect(join.status).toBe(200);
+    expect(join.json).toMatchObject({ campaignId, joined: true });
+
+    const visit = await call("POST", "/visits/verify", {
+      as: "priya",
+      body: { token: token.json.token },
+    });
+    expect(visit.status).toBe(200);
+    expect(visit.json).toMatchObject({ campaignId, checkpointId, points: 20 });
+
+    const replay = await call("POST", "/visits/verify", {
+      as: "priya",
+      body: { token: token.json.token },
+    });
+    expect(replay.status).toBe(410);
+    expect(replay.json.error).toMatchObject({
+      code: "TOKEN_INVALID",
+      message: "This code has expired. Ask staff to show a new one.",
+    });
+
+    const me = await call("GET", `/me/campaigns/${campaignId}`, { as: "priya" });
+    expect(me.json.me).toMatchObject({ joined: true, visits: [{ checkpointId, points: 20 }] });
+
+    const list = await call("GET", `/campaigns?q=Stall`, { as: "sponsor", org });
+    expect(list.json.items[0]).toMatchObject({ participants: 1, verifiedConversions: 1 });
+  });
+
+  it("says when the visit is already verified today", async () => {
+    const token = await call("POST", `/checkpoints/${checkpointId}/tokens`, {
+      as: "shopkeeper",
+      org,
+      body: {},
+    });
+    const res = await call("POST", "/visits/verify", {
+      as: "priya",
+      body: { token: token.json.token },
+    });
+    expect(res.status).toBe(409);
+    expect(res.json.error.code).toBe("ALREADY_VERIFIED_TODAY");
+  });
+
+  it("only lets staff at the location or visits.verify holders issue tokens", async () => {
+    const sponsor = await call("POST", `/checkpoints/${checkpointId}/tokens`, {
+      as: "sponsor",
+      org,
+      body: {},
+    });
+    expect(sponsor.status).toBe(404);
+    expect(sponsor.json.error.code).toBe("CHECKPOINT_NOT_FOUND");
+    const rival = await call("POST", `/checkpoints/${checkpointId}/tokens`, {
+      as: "rival",
+      org: otherOrg,
+      body: {},
+    });
+    expect(rival.status).toBe(404);
+  });
+
+  it("stops verification while the campaign is paused", async () => {
+    await call("POST", `/campaigns/${campaignId}/pause`, { as: "organizer", org });
+    const res = await call("POST", `/checkpoints/${checkpointId}/tokens`, {
+      as: "shopkeeper",
+      org,
+      body: {},
+    });
+    expect(res.json.error.code).toBe("CAMPAIGN_NOT_LIVE");
+    await call("POST", `/campaigns/${campaignId}/resume`, { as: "organizer", org });
+  });
+});
+
+describe("smart QR codes and short links", () => {
+  let campaignId: string;
+  let qrId: string;
+  let code: string;
+
+  beforeAll(async () => {
+    const res = await call("POST", "/campaigns", {
+      as: "organizer",
+      org,
+      body: {
+        config: config({
+          name: "Passport",
+          type: "digital_passport",
+          verification: "merchant_confirm",
+          locationIds: [location],
+        }),
+        publish: true,
+      },
+    });
+    campaignId = res.json.id;
+  });
+
+  const scan = (c: string) =>
+    app.inject({ method: "GET", url: `/q/${c}`, headers: { "user-agent": "vitest" } });
+
+  it("creates a campaign code with a short link and default destination", async () => {
+    const res = await call("POST", "/qr-codes", {
+      as: "organizer",
+      org,
+      body: {
+        type: "campaign",
+        label: "Entrance poster",
+        campaignId,
+        destination: { kind: "default" },
+        style: { color: "#1e1b4b", ecc: "Q" },
+      },
+    });
+    expect(res.status).toBe(201);
+    qrId = res.json.id;
+    code = res.json.code;
+    expect(code).toMatch(/^[A-HJ-NP-Z2-9]{6}$/);
+    expect(res.json).toMatchObject({
+      shortUrl: `https://go.engage.test/q/${code}`,
+      campaign: { id: campaignId, name: "Passport" },
+      destination: { kind: "default", url: `${WEB}/c/${campaignId}` },
+      style: { color: "#1e1b4b", ecc: "Q" },
+      stats: { scans30d: 0, uniqueVisitors30d: 0, verifiedVisits30d: null },
+    });
+  });
+
+  it("redirects scans, counts them, and follows destination and status changes", async () => {
+    const first = await scan(code);
+    expect(first.statusCode).toBe(302);
+    expect(first.headers.location).toBe(`${WEB}/c/${campaignId}`);
+    expect(first.headers["cache-control"]).toBe("no-store");
+    await scan(code.toLowerCase());
+
+    const got = await call("GET", `/qr-codes/${qrId}`, { as: "organizer", org });
+    expect(got.json.stats).toMatchObject({ scans30d: 2, uniqueVisitors30d: 1 });
+    const analytics = await call("GET", `/qr-codes/${qrId}/analytics?range=7d`, {
+      as: "organizer",
+      org,
+    });
+    expect(analytics.json.series).toHaveLength(7);
+    expect(analytics.json.totals).toMatchObject({
+      scans: 2,
+      uniqueVisitors: 1,
+      verifiedVisits: null,
+    });
+
+    await call("PATCH", `/qr-codes/${qrId}`, {
+      as: "organizer",
+      org,
+      body: { destination: { kind: "custom", url: "https://example.org/menu" } },
+    });
+    expect((await scan(code)).headers.location).toBe("https://example.org/menu");
+
+    await call("PATCH", `/qr-codes/${qrId}`, {
+      as: "organizer",
+      org,
+      body: { status: "disabled" },
+    });
+    expect((await scan(code)).headers.location).toBe(`${WEB}/qr/unavailable`);
+    expect((await scan("ZZZZZZ")).headers.location).toBe(`${WEB}/qr/unavailable`);
+
+    const after = await call("GET", `/qr-codes/${qrId}`, { as: "organizer", org });
+    expect(after.json.stats.scans30d).toBe(3); // disabled scans aren't counted
+  });
+
+  it("rejects http destinations, unknown colours and other orgs' campaigns", async () => {
+    const base = {
+      type: "campaign",
+      label: "Bad",
+      campaignId,
+      style: { color: "#000000", ecc: "M" },
+    };
+    const http = await call("POST", "/qr-codes", {
+      as: "organizer",
+      org,
+      body: { ...base, destination: { kind: "custom", url: "http://example.org" } },
+    });
+    expect(http.status).toBe(400);
+    const colour = await call("POST", "/qr-codes", {
+      as: "organizer",
+      org,
+      body: { ...base, destination: { kind: "default" }, style: { color: "#ffff00", ecc: "M" } },
+    });
+    expect(colour.status).toBe(400);
+    const foreign = await call("POST", "/qr-codes", {
+      as: "rival",
+      org: otherOrg,
+      body: { ...base, destination: { kind: "default" } },
+    });
+    expect(foreign.status).toBe(404); // another org's campaign doesn't exist for them
+  });
+
+  it("verifies a visit by staff confirmation through a checkpoint code", async () => {
+    const qr = await call("POST", "/qr-codes", {
+      as: "organizer",
+      org,
+      body: {
+        type: "checkpoint",
+        label: "Spice Stall counter",
+        campaignId,
+        locationId: location,
+        checkpointName: "Counter",
+        destination: { kind: "default" },
+        style: { color: "#000000", ecc: "M" },
+      },
+    });
+    expect(qr.status).toBe(201);
+    expect(qr.json).toMatchObject({
+      checkpointName: "Counter",
+      destination: { url: `${WEB}/c/${campaignId}/checkpoint/${qr.json.code}` },
+      stats: { verifiedVisits30d: 0 },
+    });
+
+    await call("POST", `/campaigns/${campaignId}/join`, { as: "ravi", body: {} });
+    const claim = await call("POST", "/visit-claims", {
+      as: "ravi",
+      body: { qrCode: qr.json.code.toLowerCase() },
+    });
+    expect(claim.status).toBe(201);
+    expect(claim.json).toMatchObject({ status: "pending", created: true });
+    expect(claim.json.shortCode).toMatch(/^\d{4}$/);
+
+    const cps = await call("GET", `/checkpoints?campaignId=${campaignId}`, {
+      as: "shopkeeper",
+      org,
+    });
+    const counter = cps.json.items.find((c: { name: string }) => c.name === "Counter");
+    const pending = await call("GET", `/checkpoints/${counter.id}/claims`, {
+      as: "shopkeeper",
+      org,
+    });
+    expect(pending.json.items).toEqual([
+      expect.objectContaining({ id: claim.json.id, customerLabel: "Ravi K." }),
+    ]);
+
+    const decided = await call("POST", `/visit-claims/${claim.json.id}/confirm`, {
+      as: "shopkeeper",
+      org,
+    });
+    expect(decided.status).toBe(200);
+    expect(decided.json).toMatchObject({ status: "confirmed" });
+    expect(decided.json.visitId).toBeTruthy();
+    const twice = await call("POST", `/visit-claims/${claim.json.id}/confirm`, {
+      as: "shopkeeper",
+      org,
+    });
+    expect(twice.json.error.code).toBe("CLAIM_NOT_PENDING");
+
+    const status = await call("GET", `/visit-claims/${claim.json.id}`, { as: "ravi" });
+    expect(status.json).toMatchObject({ status: "confirmed", visitId: decided.json.visitId });
+    expect((await call("GET", `/visit-claims/${claim.json.id}`, { as: "priya" })).status).toBe(404);
+
+    const after = await call("GET", `/qr-codes/${qr.json.id}`, { as: "organizer", org });
+    expect(after.json.stats.verifiedVisits30d).toBe(1);
+  });
+
+  it("bulk-creates checkpoint codes for the campaign's locations", async () => {
+    const res = await call("POST", "/qr-codes/bulk", {
+      as: "organizer",
+      org,
+      body: {
+        type: "checkpoint",
+        campaignId,
+        locationIds: [location],
+        perLocation: 2,
+        color: "#14532d",
+        ecc: "M",
+      },
+    });
+    expect(res.status).toBe(201);
+    expect(res.json.items).toHaveLength(2);
+    expect(new Set(res.json.items.map((i: { code: string }) => i.code)).size).toBe(2);
+  });
+});

@@ -65,11 +65,88 @@ businesses, locations and members in other organizations.
 | `POST /locations`                                            | `locations.manage` or the business owner                 | `{ businessId, name, address?, latitude?, longitude?, timezone? }`. Coordinates come as a pair.                                         |
 | `PATCH /locations/:id`                                       | Same                                                     | Any field, or `{ status: "active" \| "inactive" }`.                                                                                     |
 
-Campaign counts, check-points and visit analytics in these responses are `0`/`null`/`[]`
-until M4 (campaigns) and M6 (analytics).
+Business and location stats (campaign counts, checkpoints, visit analytics) are still
+`0`/`null`/`[]` here; they are filled in with analytics (M6).
 
 Every change writes an audit log row, a domain event and an outbox message in the same
 transaction (`business.created`, `business.approved`, `invitation.accepted`, …).
+
+## Campaigns, QR codes and visits (M4)
+
+### Dashboard (organization header)
+
+| Method and path                                                  | Who                                       | Notes                                                                                                                                                                                  |
+| ---------------------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /campaigns`                                                 | `campaigns.read`                          | `?status&q&page&pageSize` → `Page<CampaignSummary>`. Counts are totals for the whole campaign.                                                                                         |
+| `GET /campaigns/:id`                                             | `campaigns.read`                          | Summary plus `lifecycle`, `publishedVersion`, `hasUnpublishedChanges` and the current `config`.                                                                                        |
+| `POST /campaigns`                                                | `campaigns.manage`                        | `{ config: CampaignConfig, publish }`. Dates given as `YYYY-MM-DD` are whole days in the first location's timezone.                                                                    |
+| `PUT /campaigns/:id/config`                                      | `campaigns.manage`                        | Saves a new version. Drafts change at once; live campaigns keep running the published version until the next publish. The type can't change after publishing (`CAMPAIGN_TYPE_LOCKED`). |
+| `GET /campaigns/:id/versions`                                    | `campaigns.read`                          | Version history, newest first, with `published` and `current` flags.                                                                                                                   |
+| `POST /campaigns/:id/publish\|pause\|resume\|archive\|duplicate` | `campaigns.manage`                        | Publishing again applies saved edits. Publishing creates a checkpoint per location that has none. Duplicate returns the new draft.                                                     |
+| `GET`/`POST /campaigns/:id/checkpoints`                          | Members / `campaigns.manage`              | `{ locationId, name, points? }`; the location must be in the campaign.                                                                                                                 |
+| `GET /checkpoints`                                               | Members and business staff                | `?locationId&campaignId`. Checkpoints in non-archived campaigns, for staff screens.                                                                                                    |
+| `PATCH /checkpoints/:id`                                         | `campaigns.manage`                        | `{ name?, points?, status? }`                                                                                                                                                          |
+| `POST /checkpoints/:id/tokens`                                   | `visits.verify` or staff at that business | `{ ttlSeconds? }` (30–300, default 60) → `{ token, expiresAt, verifyUrl }`. Show `verifyUrl` as a QR code and fetch a new token before it expires. Rotating-code campaigns only.       |
+| `GET /checkpoints/:id/claims`                                    | Same                                      | Pending staff-confirmation requests with a masked name (`Priya S.`) and 4-digit code.                                                                                                  |
+| `POST /visit-claims/:id/confirm\|reject`                         | Same                                      | Confirm records the visit.                                                                                                                                                             |
+| `GET /qr-codes`, `GET /qr-codes/:id`                             | Members                                   | `QrCodeSummary`. `?q&type&status&locationId&campaignId`. Stats need `analytics.read` or `qr.manage`, otherwise `null`.                                                                 |
+| `GET /qr-codes/:id/analytics`                                    | Members                                   | `?range=7d\|30d\|90d` → `QrAnalytics`, by day in the code's location timezone (UTC otherwise).                                                                                         |
+| `POST /qr-codes`                                                 | `qr.manage`                               | Dashboard payload. A checkpoint code also creates its checkpoint.                                                                                                                      |
+| `POST /qr-codes/bulk`                                            | `qr.manage`                               | `QrBulkInput`, at most 200 codes.                                                                                                                                                      |
+| `PATCH /qr-codes/:id`                                            | `qr.manage`                               | `{ label?, status?, destination? }`. Changing the destination changes where printed copies go.                                                                                         |
+
+Only `treasure_hunt` and `digital_passport` campaigns can be published so far
+(`CAMPAIGN_TYPE_NOT_AVAILABLE`), and only with `rotating_qr` or `merchant_confirm` verification
+(`VERIFICATION_NOT_AVAILABLE`). Other types can be saved as drafts.
+
+### Customers (signed in, no organization header)
+
+| Method and path             | Notes                                                                                                           |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `GET /public/campaigns/:id` | No sign-in. Published or paused campaigns only: branding, window, verification method, checkpoints.             |
+| `GET /me/campaigns/:id`     | Same, plus `me: { joined, visits[] }`.                                                                          |
+| `POST /campaigns/:id/join`  | `{ consents?: ["marketing_email" \| "marketing_sms" \| "marketing_whatsapp" \| "analytics"] }`. Safe to repeat. |
+| `POST /visits/verify`       | `{ token }` from the staff screen (`/v/<token>` in the web app).                                                |
+| `POST /visit-claims`        | `{ qrCode }` after scanning a checkpoint code. Scanning again returns the same pending request.                 |
+| `GET /visit-claims/:id`     | Poll until `confirmed`, `rejected` or `expired` (10 minutes).                                                   |
+
+### Short links
+
+Printed codes encode `<SHORT_LINK_BASE_URL>/<code>`; `GET /q/:code` (no `/api` prefix, no sign-in)
+records the scan and answers 302. Unknown or disabled codes go to `<WEB_APP_URL>/qr/unavailable`.
+Default destinations, which the web app must serve:
+
+| Type       | Destination                       |
+| ---------- | --------------------------------- |
+| campaign   | `/c/:campaignId`                  |
+| business   | `/b/:businessId`                  |
+| location   | `/l/:locationId/check-in`         |
+| checkpoint | `/c/:campaignId/checkpoint/:code` |
+| coupon     | `/c/:campaignId/coupon/:code`     |
+
+Location codes don't verify visits yet; use checkpoint codes.
+
+### Error codes added in M4
+
+| Code                                                                                                                                                     | Status | Meaning                                                         |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | --------------------------------------------------------------- |
+| `TOKEN_INVALID`                                                                                                                                          | 410    | Unknown, used or expired staff-screen code.                     |
+| `NOT_JOINED`                                                                                                                                             | 409    | Join the campaign first.                                        |
+| `ALREADY_VERIFIED_TODAY`                                                                                                                                 | 409    | One visit per checkpoint per day.                               |
+| `VISIT_LIMIT`                                                                                                                                            | 409    | `maxParticipationsPerCustomer` reached at this checkpoint.      |
+| `CAMPAIGN_NOT_LIVE` / `CAMPAIGN_ENDED`                                                                                                                   | 409    | Paused, not started or over.                                    |
+| `CHECKPOINT_INACTIVE`                                                                                                                                    | 409    | Checkpoint, location or business switched off.                  |
+| `WRONG_VERIFICATION_METHOD`                                                                                                                              | 409    | e.g. asking for a staff token in a staff-confirmation campaign. |
+| `CLAIM_NOT_PENDING`                                                                                                                                      | 409    | Already confirmed, rejected or expired.                         |
+| `CONSENT_REQUIRED`                                                                                                                                       | 422    | The campaign needs a marketing consent to join.                 |
+| `CAMPAIGN_NOT_FOUND`, `CHECKPOINT_NOT_FOUND`, `CLAIM_NOT_FOUND`                                                                                          | 404    | Includes "exists, but not for you".                             |
+| `CAMPAIGN_TYPE_NOT_AVAILABLE`, `VERIFICATION_NOT_AVAILABLE`, `LOCATION_INACTIVE`, `UNKNOWN_LOCATION`, `LOCATION_NOT_IN_CAMPAIGN`, `CAMPAIGN_WINDOW_PAST` | 422    | Publishing or setup problems.                                   |
+| `CAMPAIGN_TYPE_LOCKED`, `INVALID_STATUS_TRANSITION`                                                                                                      | 409    |                                                                 |
+
+Events: `campaign.created`, `campaign.config_updated`, `campaign.published`, `campaign.paused`,
+`campaign.resumed`, `campaign.archived`, `campaign.duplicated`, `checkpoint.created`,
+`checkpoint.updated`, `qr_code.created`, `qr_code.bulk_created`, `qr_code.updated`,
+`qr_code.enabled`, `qr_code.disabled`, `participation.created`, `visit.verified`.
 
 ## Invitations without email (for now)
 

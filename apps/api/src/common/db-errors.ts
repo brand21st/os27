@@ -29,6 +29,33 @@ export const PgCode = {
 } as const;
 
 /**
+ * Business-rule errors raised by Engage's database functions as `CODE: message` (errcode P0001),
+ * with the HTTP status each one maps to. Unlisted codes map to 409.
+ */
+export const DOMAIN_ERROR_STATUS: Record<string, number> = {
+  CAMPAIGN_NOT_FOUND: 404,
+  CHECKPOINT_NOT_FOUND: 404,
+  CLAIM_NOT_FOUND: 404,
+  CUSTOMER_BLOCKED: 403,
+  CONSENT_REQUIRED: 422,
+  TOKEN_INVALID: 410,
+  CAMPAIGN_ENDED: 409,
+  CAMPAIGN_NOT_LIVE: 409,
+  CHECKPOINT_INACTIVE: 409,
+  NOT_JOINED: 409,
+  VISIT_LIMIT: 409,
+  ALREADY_VERIFIED_TODAY: 409,
+  WRONG_VERIFICATION_METHOD: 409,
+  CLAIM_NOT_PENDING: 409,
+};
+
+/** Splits `CODE: message`. Returns null for other messages. */
+export function parseDomainError(message: string): { code: string; message: string } | null {
+  const match = /^([A-Z][A-Z0-9_]{2,63}): (.+)$/s.exec(message);
+  return match ? { code: match[1]!, message: match[2]! } : null;
+}
+
+/**
  * Messages raised by Engage's own triggers and functions are written for users and are
  * safe to return. Postgres's built-in messages (row-level security, permission denied,
  * constraint names) reveal schema details and are replaced with generic text.

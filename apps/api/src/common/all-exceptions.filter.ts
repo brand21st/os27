@@ -7,7 +7,13 @@ import {
   Logger,
 } from "@nestjs/common";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { asPgError, isEngageMessage, PgCode } from "./db-errors.js";
+import {
+  asPgError,
+  DOMAIN_ERROR_STATUS,
+  isEngageMessage,
+  parseDomainError,
+  PgCode,
+} from "./db-errors.js";
 import {
   type ErrorBody,
   ErrorCode,
@@ -137,10 +143,18 @@ export class AllExceptionsFilter implements ExceptionFilter {
           code: ErrorCode.FORBIDDEN,
           message: safeMessage ?? "You don't have permission to do that.",
         };
-      case PgCode.RAISE_EXCEPTION:
-        return safeMessage
-          ? { status: HttpStatus.CONFLICT, code: ErrorCode.CONFLICT, message: safeMessage }
-          : null;
+      case PgCode.RAISE_EXCEPTION: {
+        if (!safeMessage) return null;
+        const domain = parseDomainError(safeMessage);
+        if (domain) {
+          return {
+            status: DOMAIN_ERROR_STATUS[domain.code] ?? HttpStatus.CONFLICT,
+            code: domain.code,
+            message: domain.message,
+          };
+        }
+        return { status: HttpStatus.CONFLICT, code: ErrorCode.CONFLICT, message: safeMessage };
+      }
       case PgCode.NO_DATA_FOUND:
         return {
           status: HttpStatus.NOT_FOUND,

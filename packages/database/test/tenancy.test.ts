@@ -33,6 +33,16 @@ const ENGAGE_TABLES = [
   "outbox",
   "idempotency_keys",
   "invitations",
+  "campaigns",
+  "campaign_versions",
+  "campaign_locations",
+  "checkpoints",
+  "qr_codes",
+  "qr_scans",
+  "participations",
+  "visit_tokens",
+  "visit_claims",
+  "visits",
 ];
 
 let admin: pg.Pool;
