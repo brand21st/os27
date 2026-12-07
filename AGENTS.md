@@ -1,3 +1,17 @@
+<!-- Engage OS project rules (maintained by hand) -->
+
+# Engage OS — project rules
+
+- Monorepo: pnpm workspaces + Turborepo. Use `pnpm`, never `npm install`.
+  - `apps/web` — Next.js site (and later the customer/merchant/admin UIs). Next.js agent rules live in `apps/web/AGENTS.md`.
+  - `apps/api` — NestJS + Fastify (all business logic). `apps/worker` — BullMQ workers.
+  - `packages/*` — shared database, events, validation, types, sdk, config, ui.
+  - `insforge/` — InsForge CLI link (`insforge/.insforge`, gitignored), SQL migrations, policies, seeds. Run the InsForge CLI **from `insforge/`** (`pnpm db:migrate`).
+- Plan and decisions: `docs/IMPLEMENTATION_PLAN.md`.
+- Tailwind: this project uses **Tailwind v4** (the working site is built on it). This overrides the "Tailwind 3.4" note in the InsForge section below.
+- Never commit `.env*` (except `.env.example`), `.mcp.json`, `.insforge/` or `.claude/settings.local.json`.
+- Business operations go through NestJS. Do not add business logic to Next.js API routes or server actions.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know

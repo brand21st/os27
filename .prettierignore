@@ -1,0 +1,9 @@
+node_modules
+node_modules.old
+.next
+.turbo
+dist
+coverage
+pnpm-lock.yaml
+insforge/migrations
+apps/web/components/ui
