@@ -316,3 +316,175 @@ export function slugify(name: string) {
     .slice(0, 63)
     .replace(/-+$/, "");
 }
+
+/* ---------------- Smart QR codes (M4) ----------------
+ * Proposed: no qr_codes table exists yet. A QR code always encodes a short link
+ * (`shortUrl`) owned by Engage OS; the destination behind it can change without reprinting.
+ */
+
+export const QrType = z.enum(["campaign", "business", "location", "checkpoint", "coupon"]);
+export type QrType = z.infer<typeof QrType>;
+
+export const QrStatus = z.enum(["active", "disabled"]);
+export type QrStatus = z.infer<typeof QrStatus>;
+
+export const QrEcc = z.enum(["M", "Q"]);
+export type QrEcc = z.infer<typeof QrEcc>;
+
+/** Dark, high-contrast colours only, so every printed code stays scannable. */
+export const QR_COLORS = [
+  { value: "#000000", label: "Black" },
+  { value: "#1e1b4b", label: "Ink" },
+  { value: "#4c1d95", label: "Violet" },
+  { value: "#14532d", label: "Forest" },
+  { value: "#7f1d1d", label: "Maroon" },
+] as const;
+
+const ref = z.object({ id: z.string(), name: z.string() });
+
+export const QrCodeSummary = z.object({
+  id: z.string(),
+  /** Short code in the link, e.g. "K7P2QX". */
+  code: z.string(),
+  shortUrl: z.string(),
+  type: QrType,
+  label: z.string(),
+  status: QrStatus,
+  createdAt: z.string(),
+  campaign: ref.nullable(),
+  business: ref.nullable(),
+  location: ref.nullable(),
+  /** checkpoint codes only */
+  checkpointName: z.string().nullable(),
+  /** coupon codes only */
+  couponCode: z.string().nullable(),
+  destination: z.object({
+    kind: z.enum(["default", "custom"]),
+    /** Absolute URL the short link redirects to. */
+    url: z.string(),
+  }),
+  style: z.object({ color: z.string(), ecc: QrEcc }),
+  stats: z.object({
+    /** Last 30 days. Scans count every scan; unique visitors are distinct people. */
+    scans30d: z.number().int().nullable(),
+    uniqueVisitors30d: z.number().int().nullable(),
+    /** Location and checkpoint codes only; null for other types or until M6. */
+    verifiedVisits30d: z.number().int().nullable(),
+  }),
+});
+export type QrCodeSummary = z.infer<typeof QrCodeSummary>;
+
+export const QrAnalytics = z.object({
+  range: z.enum(["7d", "30d", "90d"]),
+  totals: z.object({
+    scans: z.number().int(),
+    uniqueVisitors: z.number().int(),
+    verifiedVisits: z.number().int().nullable(),
+  }),
+  series: z.array(
+    z.object({
+      date: z.string(),
+      scans: z.number().int(),
+      uniqueVisitors: z.number().int(),
+      verifiedVisits: z.number().int().nullable(),
+    }),
+  ),
+});
+export type QrAnalytics = z.infer<typeof QrAnalytics>;
+
+/** Which types can verify a visit (staff confirm or rotating code at a physical place). */
+export const QR_VERIFIES_VISITS: Record<QrType, boolean> = {
+  campaign: false,
+  business: false,
+  location: true,
+  checkpoint: true,
+  coupon: false,
+};
+
+const httpsUrl = z
+  .string()
+  .trim()
+  .refine((v) => {
+    try {
+      return new URL(v).protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "Enter a full https:// link");
+
+export const QrDestinationInput = z
+  .object({
+    kind: z.enum(["default", "custom"]),
+    customUrl: z.string().trim(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.kind === "custom" && !httpsUrl.safeParse(v.customUrl).success) {
+      ctx.addIssue({ code: "custom", path: ["customUrl"], message: "Enter a full https:// link" });
+    }
+  });
+export type QrDestinationInput = z.infer<typeof QrDestinationInput>;
+
+export const QrInput = z
+  .object({
+    type: QrType,
+    label: z.string().trim().min(1, "Give the code a name").max(80, "Keep it under 80 characters"),
+    campaignId: z.string(),
+    businessId: z.string(),
+    locationId: z.string(),
+    checkpointName: z.string().trim().max(60),
+    couponCode: z.string().trim().toUpperCase(),
+    destination: z.object({ kind: z.enum(["default", "custom"]), customUrl: z.string().trim() }),
+    color: z.string(),
+    ecc: QrEcc,
+  })
+  .superRefine((v, ctx) => {
+    const need = (field: "campaignId" | "businessId" | "locationId", message: string) => {
+      if (!v[field]) ctx.addIssue({ code: "custom", path: [field], message });
+    };
+    if (v.type === "campaign" || v.type === "checkpoint" || v.type === "coupon")
+      need("campaignId", "Choose a campaign");
+    if (v.type === "business") need("businessId", "Choose a business");
+    if (v.type === "location" || v.type === "checkpoint") need("locationId", "Choose a location");
+    if (v.type === "checkpoint" && !v.checkpointName)
+      ctx.addIssue({ code: "custom", path: ["checkpointName"], message: "Name the checkpoint" });
+    if (v.type === "coupon" && !/^[A-Z0-9-]{3,24}$/.test(v.couponCode))
+      ctx.addIssue({
+        code: "custom",
+        path: ["couponCode"],
+        message: "3–24 letters, numbers or hyphens",
+      });
+    if (v.type === "checkpoint" && v.destination.kind === "custom")
+      ctx.addIssue({
+        code: "custom",
+        path: ["destination", "customUrl"],
+        message: "Checkpoint codes must open the verification page",
+      });
+    if (v.destination.kind === "custom" && !httpsUrl.safeParse(v.destination.customUrl).success)
+      ctx.addIssue({
+        code: "custom",
+        path: ["destination", "customUrl"],
+        message: "Enter a full https:// link",
+      });
+  });
+export type QrInput = z.infer<typeof QrInput>;
+
+export const QrBulkInput = z
+  .object({
+    type: z.enum(["location", "checkpoint"]),
+    campaignId: z.string(),
+    locationIds: z.array(z.string()).min(1, "Choose at least one location"),
+    perLocation: z.number().int().min(1).max(10),
+    color: z.string(),
+    ecc: QrEcc,
+  })
+  .superRefine((v, ctx) => {
+    if (v.type === "checkpoint" && !v.campaignId)
+      ctx.addIssue({ code: "custom", path: ["campaignId"], message: "Choose a campaign" });
+    if (v.locationIds.length * (v.type === "checkpoint" ? v.perLocation : 1) > 200)
+      ctx.addIssue({
+        code: "custom",
+        path: ["perLocation"],
+        message: "That would create more than 200 codes. Split it into smaller batches.",
+      });
+  });
+export type QrBulkInput = z.infer<typeof QrBulkInput>;

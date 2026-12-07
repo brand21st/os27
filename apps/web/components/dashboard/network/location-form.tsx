@@ -100,7 +100,10 @@ export function LocationFormSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full gap-0 sm:max-w-lg">
+      <SheetContent
+        side="right"
+        className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg"
+      >
         <SheetHeader className="border-b">
           <SheetTitle>{location ? `Edit ${location.name}` : "Add a location"}</SheetTitle>
           <SheetDescription>

@@ -297,3 +297,8 @@ export function useSetLocationStatus() {
     onError: (e) => toast.error("Couldn’t update the location", { description: e.message }),
   });
 }
+
+/** Read-only view of the demo network for other demo stores (e.g. Smart QR). */
+export function demoNetworkSnapshot(orgId: string) {
+  return { businesses: demoBusinesses[orgId] ?? [], locations: demoLocations[orgId] ?? [] };
+}

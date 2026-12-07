@@ -76,7 +76,10 @@ export function BusinessFormSheet({
 
   return (
     <Sheet open={open} onOpenChange={close}>
-      <SheetContent side="right" className="w-full gap-0 sm:max-w-lg">
+      <SheetContent
+        side="right"
+        className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg"
+      >
         <SheetHeader className="border-b">
           <SheetTitle>{isFestival ? "Onboard a merchant" : "Add a business"}</SheetTitle>
           <SheetDescription>

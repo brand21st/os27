@@ -129,7 +129,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Smart QR Codes",
         href: "/dashboard/qr",
         icon: QrCode,
-        status: "planned",
+        status: "ready",
         milestone: "M4",
         endpoint: "GET /qr-codes",
         permission: "qr.read",

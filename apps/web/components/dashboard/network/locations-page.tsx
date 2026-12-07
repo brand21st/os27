@@ -98,7 +98,10 @@ function LocationDetail({
   const l = location;
   return (
     <Sheet open={!!l} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full gap-0 sm:max-w-md">
+      <SheetContent
+        side="right"
+        className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md"
+      >
         {l && (
           <>
             <SheetHeader className="border-b">
@@ -145,8 +148,11 @@ function LocationDetail({
                 <div className="flex items-center gap-2">
                   <QrCode className="size-4 text-muted-foreground" />
                   <span className="flex-1">{formatNumber(l.stats.checkpoints)} QR checkpoints</span>
-                  <Link href="/dashboard/qr" className="text-xs text-primary hover:underline">
-                    Smart QR
+                  <Link
+                    href={`/dashboard/qr?location=${l.id}`}
+                    className="text-xs text-primary hover:underline"
+                  >
+                    View codes
                   </Link>
                 </div>
                 <div className="flex items-center gap-2">
