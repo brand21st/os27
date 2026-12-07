@@ -1405,6 +1405,7 @@ export const AuditCategory = z.enum([
   "network",
   "rewards",
   "integrations",
+  "festival",
 ]);
 export type AuditCategory = z.infer<typeof AuditCategory>;
 
@@ -1617,3 +1618,140 @@ export const WebhookInput = z.object({
 });
 export type WebhookInput = z.input<typeof WebhookInput>;
 export type WebhookParsed = z.output<typeof WebhookInput>;
+
+/* ---------- Festival workspace (M7, proposed) ---------- */
+/*
+ * Generic: a festival is an organisation of type "festival" with an edition (dates, town). The
+ * API aggregates its businesses, hunts, rewards and QR codes; nothing here is specific to one
+ * festival. `scope` is "all" for festival-level numbers or a business id for one merchant.
+ */
+
+export interface FestivalProfile {
+  id: string;
+  name: string;
+  town: string | null;
+  startsAt: string;
+  endsAt: string;
+}
+
+export type FestivalMetricKey =
+  | "participants"
+  | "businesses"
+  | "checkpoints"
+  | "qrScans"
+  | "verifiedVisits"
+  | "completedChallenges"
+  | "huntCompletions"
+  | "pointsDistributed"
+  | "rewardsRedeemed"
+  | "sponsorEngagement";
+
+export interface FestivalMetric {
+  key: FestivalMetricKey;
+  /** null = not available for this scope, or not tracked yet; `note` says which. */
+  value: number | null;
+  period: "30d" | "edition" | "now";
+  note: string | null;
+}
+
+export interface FestivalMerchant {
+  businessId: string;
+  name: string;
+  status: BusinessStatus;
+  locations: number;
+  checkpoints: number;
+  qrScans30d: number | null;
+  verifiedVisits30d: number | null;
+  rewardsRedeemed: number;
+  sponsorClaims: number;
+}
+
+export interface SponsorEngagement {
+  sponsor: string;
+  rewards: { id: string; name: string }[];
+  claims: number;
+  redeemed: number;
+}
+
+export interface FestivalActivity {
+  id: string;
+  at: string;
+  kind: "checkpoint" | "claimed" | "redeemed";
+  customerLabel: string;
+  detail: string;
+  businessId: string | null;
+}
+
+export interface FestivalOverview {
+  profile: FestivalProfile;
+  scope: string;
+  metrics: FestivalMetric[];
+  merchants: FestivalMerchant[];
+  sponsors: SponsorEngagement[];
+  activity: FestivalActivity[];
+  openFraudSignals: number;
+}
+
+export interface FestivalPin {
+  locationId: string;
+  name: string;
+  businessId: string;
+  businessName: string;
+  address: string | null;
+  latitude: number;
+  longitude: number;
+  verifiedVisits30d: number | null;
+  qrScans30d: number | null;
+  checkpoints: {
+    id: string;
+    name: string;
+    hunt: { id: string; name: string; status: HuntStatus };
+    points: number;
+    reached: number | null;
+  }[];
+}
+
+export interface FestivalMap {
+  pins: FestivalPin[];
+  /** Locations without coordinates, so they can't be placed. */
+  unplaced: { locationId: string; name: string; businessName: string }[];
+}
+
+export interface GiftStock {
+  reward: { id: string; name: string; type: RewardType };
+  sponsor: string | null;
+  total: number | null;
+  available: number | null;
+  /** Claimed and waiting to be picked up. */
+  waiting: number;
+  handedOver: number;
+  expired: number;
+  /** Waiting and expired gifts aren't tied to a venue until they're handed over. */
+  byLocation: { id: string; name: string; handedOver: number }[];
+}
+
+export type FraudKind =
+  "impossible_travel" | "shared_device" | "rapid_claims" | "off_hours_redemption" | "fast_answer";
+
+export interface FraudSignal {
+  id: string;
+  kind: FraudKind;
+  severity: "high" | "medium" | "low";
+  detectedAt: string;
+  customer: { id: string; label: string } | null;
+  business: { id: string; name: string } | null;
+  summary: string;
+  evidence: string[];
+  status: "open" | "confirmed" | "dismissed";
+  review: { by: string; at: string; note: string } | null;
+}
+
+export const FraudReviewInput = z.object({
+  decision: z.enum(["confirmed", "dismissed"]),
+  note: z
+    .string()
+    .trim()
+    .min(5, "Say briefly why, so others can follow the decision")
+    .max(300, "Keep it under 300 characters"),
+});
+export type FraudReviewInput = z.infer<typeof FraudReviewInput>;

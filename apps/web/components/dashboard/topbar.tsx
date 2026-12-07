@@ -60,6 +60,10 @@ const SUB_PAGES: Record<string, string> = {
   "audit-log": "Audit log",
   plans: "Plans",
   webhooks: "Webhooks",
+  map: "Map",
+  gifts: "Gift desk",
+  fraud: "Fraud monitoring",
+  reports: "Reports",
 };
 
 function Breadcrumbs() {

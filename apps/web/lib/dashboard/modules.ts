@@ -88,7 +88,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Festival workspace",
         href: "/dashboard/festival",
         icon: Flag,
-        status: "planned",
+        status: "ready",
         milestone: "M7",
         endpoint: "GET /festivals/:id/overview",
         permission: "festival.read",

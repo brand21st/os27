@@ -22,6 +22,7 @@ export const LIVE_WRITES = {
   settings: { live: false, milestone: "M3" },
   billing: { live: false, milestone: "Later" },
   integrations: { live: false, milestone: "Later" },
+  festival: { live: false, milestone: "M7" },
 } as const;
 
 export type WriteCapability = keyof typeof LIVE_WRITES;

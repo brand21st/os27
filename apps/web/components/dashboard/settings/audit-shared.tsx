@@ -12,6 +12,7 @@ export const CATEGORY_LABEL: Record<AuditCategory, string> = {
   network: "Businesses and locations",
   rewards: "Rewards and coupons",
   integrations: "API and webhooks",
+  festival: "Festival",
 };
 
 const ROUTES: Record<string, string> = {
