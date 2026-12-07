@@ -11,6 +11,7 @@ export const CATEGORY_LABEL: Record<AuditCategory, string> = {
   campaigns: "Campaigns",
   network: "Businesses and locations",
   rewards: "Rewards and coupons",
+  integrations: "API and webhooks",
 };
 
 const ROUTES: Record<string, string> = {
@@ -21,6 +22,7 @@ const ROUTES: Record<string, string> = {
   reward: "/dashboard/rewards",
   business: "/dashboard/businesses",
   location: "/dashboard/locations",
+  webhook: "/dashboard/api/webhooks",
 };
 
 export function auditTargetHref(t: NonNullable<AuditEntry["target"]>) {

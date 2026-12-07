@@ -59,6 +59,7 @@ const SUB_PAGES: Record<string, string> = {
   roles: "Roles",
   "audit-log": "Audit log",
   plans: "Plans",
+  webhooks: "Webhooks",
 };
 
 function Breadcrumbs() {

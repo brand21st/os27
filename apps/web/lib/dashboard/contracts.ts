@@ -1404,6 +1404,7 @@ export const AuditCategory = z.enum([
   "campaigns",
   "network",
   "rewards",
+  "integrations",
 ]);
 export type AuditCategory = z.infer<typeof AuditCategory>;
 
@@ -1505,3 +1506,114 @@ export const BillingDetailsInput = z.object({
 });
 export type BillingDetailsInput = z.input<typeof BillingDetailsInput>;
 export type BillingDetailsParsed = z.output<typeof BillingDetailsInput>;
+
+/* ---------- API keys and webhooks (Later, proposed) ---------- */
+/*
+ * Keys are shown once at creation. The API stores only a hash plus the public prefix, so a lost
+ * key is replaced, never recovered. Webhook bodies are signed with HMAC-SHA256 over
+ * `${timestamp}.${body}`; receivers reject signatures older than five minutes.
+ */
+
+export const ApiScope = z.enum([
+  "campaigns:read",
+  "campaigns:write",
+  "customers:read",
+  "qr:read",
+  "rewards:read",
+  "coupons:redeem",
+  "analytics:read",
+]);
+export type ApiScope = z.infer<typeof ApiScope>;
+
+export interface ApiKey {
+  id: string;
+  name: string;
+  /** Public part, safe to show: identifies the key in logs. */
+  prefix: string;
+  scopes: ApiScope[];
+  createdAt: string;
+  createdBy: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+}
+
+/** Returned once by POST /api-keys. The secret is never readable again. */
+export interface CreatedApiKey {
+  key: ApiKey;
+  secret: string;
+}
+
+export const ApiKeyInput = z.object({
+  name: z.string().trim().min(2, "Give the key a name you’ll recognise").max(60),
+  scopes: z.array(ApiScope).min(1, "Choose at least one permission"),
+  expiresInDays: z.enum(["30", "90", "365", "never"]),
+});
+export type ApiKeyInput = z.infer<typeof ApiKeyInput>;
+
+export const WebhookEvent = z.enum([
+  "campaign.published",
+  "campaign.ended",
+  "customer.created",
+  "customer.consent_changed",
+  "checkpoint.verified",
+  "reward.claimed",
+  "reward.redeemed",
+  "coupon.redeemed",
+]);
+export type WebhookEvent = z.infer<typeof WebhookEvent>;
+
+export type DeliveryStatus = "succeeded" | "failed" | "not_sent";
+
+export interface WebhookDelivery {
+  id: string;
+  endpointId: string;
+  event: WebhookEvent;
+  at: string;
+  status: DeliveryStatus;
+  /** null when no response came back (timeout, DNS) or nothing was sent. */
+  responseCode: number | null;
+  durationMs: number | null;
+  attempt: number;
+  /** The JSON body as sent (or as it would be sent, for demo test events). */
+  payload: string;
+  error: string | null;
+}
+
+export interface WebhookEndpoint {
+  id: string;
+  url: string;
+  description: string | null;
+  events: WebhookEvent[];
+  status: "active" | "disabled";
+  /** Disabled by the system after repeated failures, rather than by a person. */
+  autoDisabled: boolean;
+  secretPrefix: string;
+  createdAt: string;
+  secretRotatedAt: string | null;
+  lastDelivery: Pick<WebhookDelivery, "at" | "status" | "responseCode"> | null;
+  /** Consecutive failures; the API disables the endpoint at 20. */
+  failureStreak: number;
+}
+
+const PRIVATE_HOST =
+  /^(localhost|.*\.local|.*\.internal|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[)/i;
+
+export const WebhookInput = z.object({
+  url: z
+    .string()
+    .trim()
+    .url("Enter a full URL, like https://example.com/hooks/engage")
+    .refine((u) => u.startsWith("https://"), "Use an https:// URL")
+    .refine((u) => {
+      try {
+        return !PRIVATE_HOST.test(new URL(u).hostname);
+      } catch {
+        return false;
+      }
+    }, "Use a public address. Local and private network addresses can’t receive webhooks"),
+  description: z.string().trim().max(120),
+  events: z.array(WebhookEvent).min(1, "Choose at least one event"),
+});
+export type WebhookInput = z.input<typeof WebhookInput>;
+export type WebhookParsed = z.output<typeof WebhookInput>;
