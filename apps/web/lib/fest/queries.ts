@@ -1,0 +1,204 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/lib/auth/auth-context";
+import { apiFetch } from "@/lib/dashboard/api";
+
+// Visitor-facing API calls. None of them send an organization header: the API works out the
+// organization from the campaign, reward or token.
+
+export interface FestCheckpoint {
+  id: string;
+  name: string;
+  points: number;
+  location: { id: string; name: string; address: string | null };
+  business: { id: string; name: string };
+}
+
+export interface FestCampaign {
+  id: string;
+  name: string;
+  type: string;
+  status: "scheduled" | "active" | "paused" | "completed";
+  startsAt: string;
+  endsAt: string;
+  headline: string | null;
+  accentColor: string | null;
+  verification: "rotating_qr" | "merchant_confirm";
+  requireMarketingConsent: boolean;
+  maxVisitsPerCheckpoint: number;
+  checkpoints: FestCheckpoint[];
+  me: {
+    joined: boolean;
+    visits: { checkpointId: string; verifiedAt: string; points: number }[];
+  } | null;
+}
+
+export interface FestReward {
+  id: string;
+  name: string;
+  description: string;
+  type: string;
+  pointsCost: number;
+  discount: { kind: "percent" | "amount"; value: number; minSpend: number | null } | null;
+  pointsAmount: number | null;
+  sponsor: string | null;
+  fulfilment: string;
+  available: number | null;
+  redeemAt: { id: string; name: string }[];
+  me: {
+    eligible: boolean;
+    claimed: number;
+    limit: number;
+    balance: number;
+    rules: { type: string; required: number | null; current: number | null; met: boolean }[];
+  } | null;
+}
+
+export interface FestClaim {
+  id: string;
+  organizationId: string;
+  reward: { id: string; name: string; type: string };
+  fulfilment: string;
+  status: string;
+  staffCode: string | null;
+  pointsSpent: number;
+  claimedAt: string;
+  expiresAt: string;
+  redeemedAt: string | null;
+}
+
+export interface FestWallet {
+  organizationId: string;
+  organizationName: string;
+  balance: number;
+  lifetimeEarned: number;
+}
+
+const customer = { org: null } as const;
+
+export function useFestCampaign(id: string) {
+  const { status } = useAuth();
+  const signedIn = status === "signed-in";
+  return useQuery({
+    queryKey: ["fest", "campaign", id, signedIn],
+    enabled: status !== "loading",
+    queryFn: () =>
+      apiFetch<FestCampaign>(
+        signedIn ? `/me/campaigns/${id}` : `/public/campaigns/${id}`,
+        customer,
+      ),
+  });
+}
+
+export function useFestRewards(campaignId: string) {
+  const { status } = useAuth();
+  const signedIn = status === "signed-in";
+  return useQuery({
+    queryKey: ["fest", "rewards", campaignId, signedIn],
+    enabled: status !== "loading",
+    queryFn: () =>
+      apiFetch<{ items: FestReward[] }>(
+        signedIn
+          ? `/me/campaigns/${campaignId}/rewards`
+          : `/public/campaigns/${campaignId}/rewards`,
+        customer,
+      ),
+  });
+}
+
+export function useJoinCampaign(campaignId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (consents: string[]) =>
+      apiFetch(`/campaigns/${campaignId}/join`, {
+        ...customer,
+        method: "POST",
+        body: JSON.stringify({ consents }),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["fest"] }),
+  });
+}
+
+export function useVerifyVisit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (token: string) =>
+      apiFetch<{ visitId: string; campaignId: string; checkpointId: string; points: number }>(
+        "/visits/verify",
+        { ...customer, method: "POST", body: JSON.stringify({ token }) },
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["fest"] }),
+  });
+}
+
+export interface VisitClaim {
+  id: string;
+  campaignId?: string;
+  status: "pending" | "confirmed" | "rejected" | "expired";
+  shortCode: string;
+  expiresAt: string;
+}
+
+export function useCreateVisitClaim() {
+  return useMutation({
+    mutationFn: (qrCode: string) =>
+      apiFetch<VisitClaim>("/visit-claims", {
+        ...customer,
+        method: "POST",
+        body: JSON.stringify({ qrCode }),
+      }),
+  });
+}
+
+export function useVisitClaim(id: string | undefined) {
+  return useQuery({
+    queryKey: ["fest", "visit-claim", id],
+    enabled: !!id,
+    queryFn: () => apiFetch<VisitClaim>(`/visit-claims/${id}`, customer),
+    refetchInterval: (q) => (q.state.data?.status === "pending" ? 2500 : false),
+  });
+}
+
+export function useClaimReward() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (rewardId: string) =>
+      apiFetch<{
+        claim: { id: string; status: string };
+        balance: number;
+        redemptionToken: string | null;
+        redeemUrl: string | null;
+        staffCode: string | null;
+      }>(`/rewards/${rewardId}/claim`, { ...customer, method: "POST", body: "{}" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["fest"] }),
+  });
+}
+
+export function useMyWallets() {
+  const { status } = useAuth();
+  return useQuery({
+    queryKey: ["fest", "wallets"],
+    enabled: status === "signed-in",
+    queryFn: () => apiFetch<{ items: FestWallet[] }>("/me/wallets", customer),
+  });
+}
+
+export function useMyClaims() {
+  const { status } = useAuth();
+  return useQuery({
+    queryKey: ["fest", "claims"],
+    enabled: status === "signed-in",
+    queryFn: () => apiFetch<{ items: FestClaim[] }>("/me/reward-claims", customer),
+  });
+}
+
+export function useRotateClaimToken() {
+  return useMutation({
+    mutationFn: (claimId: string) =>
+      apiFetch<{ redemptionToken: string; redeemUrl: string }>(
+        `/me/reward-claims/${claimId}/token`,
+        { ...customer, method: "POST", body: "{}" },
+      ),
+  });
+}

@@ -10,6 +10,7 @@ import {
   ExternalLink,
   FlaskConical,
   Keyboard,
+  LogIn,
   LogOut,
   Menu,
   Monitor,
@@ -49,6 +50,7 @@ import { findModuleByPath } from "@/lib/dashboard/modules";
 import { PREF, usePreference, type ThemePreference } from "@/lib/dashboard/preferences";
 import { Logo, OrgSwitcher, SidebarNav } from "./sidebar";
 import { DemoBadge } from "./states";
+import { useAuth } from "@/lib/auth/auth-context";
 import { useWorkspace } from "./workspace-context";
 
 const SUB_PAGES: Record<string, string> = {
@@ -100,7 +102,7 @@ function BusinessSwitcher() {
         disabled={!org}
         className="hidden h-8 items-center gap-1.5 rounded-md border bg-card px-2 text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60 sm:flex"
         aria-label="Switch business or branch"
-        title={org ? undefined : "Businesses and branches appear after sign-in (M3)"}
+        title={org ? undefined : "Businesses and branches appear after sign-in"}
       >
         <Store className="size-3.5 text-muted-foreground" />
         <span className="max-w-36 truncate">{current?.name ?? "No business"}</span>
@@ -174,8 +176,9 @@ function AssistantSheet({
 
 function ProfileMenu({ onShowShortcuts }: { onShowShortcuts: () => void }) {
   const { user, demo, setDemo } = useWorkspace();
+  const auth = useAuth();
   const [theme, setTheme] = usePreference<ThemePreference>(PREF.theme, "light");
-  const initials = user ? `${user.firstName[0]}${user.lastName[0]}` : "?";
+  const initials = user ? `${user.firstName[0] ?? ""}${user.lastName[0] ?? ""}` || "?" : "?";
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -232,9 +235,15 @@ function ProfileMenu({ onShowShortcuts }: { onShowShortcuts: () => void }) {
           <ExternalLink /> Engage OS website
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem disabled>
-          <LogOut /> Sign out · M3
-        </DropdownMenuItem>
+        {auth.status === "signed-in" ? (
+          <DropdownMenuItem onClick={() => void auth.signOut()}>
+            <LogOut /> Sign out
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem render={<Link href="/sign-in?next=/dashboard" />}>
+            <LogIn /> Sign in
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

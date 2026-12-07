@@ -88,10 +88,10 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Festival workspace",
         href: "/dashboard/festival",
         icon: Flag,
-        status: "planned",
+        status: "ready",
         milestone: "M7",
-        endpoint: "GET /festivals/:id/overview",
-        permission: "festival.read",
+        endpoint: "GET /analytics/overview",
+        permission: "analytics.read",
         orgTypes: ["festival"],
         description:
           "Festival-level metrics, participating merchants, checkpoints, sponsors and fraud monitoring.",

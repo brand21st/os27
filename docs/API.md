@@ -244,6 +244,15 @@ can lag a live action by a second or two; QR scans are rolled up every few minut
 | `EVENT_GONE`           | 410    | The job's event was deleted (its organization was removed).            |
 | `INVALID_RANGE`        | 422    | Stats rebuild range is reversed or longer than 400 days (worker only). |
 
+## Dashboard overview and festival screens (M7)
+
+| Method and path           | Who              | Notes                                                                                                                                                                                                                                                                             |
+| ------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /dashboard/overview` | `analytics.read` | `?range=7d\|30d\|90d` → the web dashboard's `OverviewResponse`: `period`, `metrics[]` (with previous-period values), `growth[]`, `activeCampaigns[]`, `funnel[]` and the last 15 `activity` items with masked customer names. Organization-wide for now: `businessId` is ignored. |
+
+M7 adds no other endpoints. The visitor, stall and festival screens use the M4–M6 routes above;
+[FESTIVAL.md](FESTIVAL.md) maps each screen to the calls it makes.
+
 ## Invitations without email (for now)
 
 SMTP isn't configured yet (decision D6), so `POST /invitations` returns `acceptUrl`

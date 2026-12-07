@@ -1,15 +1,17 @@
 "use client";
 
-import { createContext, useContext, useMemo, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/lib/auth/auth-context";
+import { apiFetch, setApiOrganization } from "@/lib/dashboard/api";
 import { DEMO_ORGS, DEMO_USER, type DemoOrg } from "@/lib/dashboard/demo";
-import { ALL_MODULES, type NavViewer } from "@/lib/dashboard/modules";
+import { ALL_MODULES, type NavViewer, type OrgType } from "@/lib/dashboard/modules";
 import { PREF, useDemoMode, usePreference } from "@/lib/dashboard/preferences";
 
 export interface Workspace {
   demo: boolean;
   setDemo: (on: boolean) => void;
-  /** null until authentication (M3) ships. */
+  /** Live: the signed-in user; null while signed out. */
   user: { firstName: string; lastName: string; email: string } | null;
   orgs: DemoOrg[];
   org: DemoOrg | null;
@@ -17,38 +19,149 @@ export interface Workspace {
   businessId: string;
   setBusinessId: (id: string) => void;
   viewer: NavViewer;
+  /** Live only: the caller's permissions in `org` (empty in demo mode). */
+  permissions: ReadonlySet<string>;
+  /** Live only: still loading the session, organizations or permissions. */
+  loading: boolean;
+}
+
+interface OrgListItem {
+  id: string;
+  slug: string;
+  name: string;
+  role: string | null;
+}
+interface CurrentOrg extends OrgListItem {
+  permissions: string[];
+  businessRoles: { businessId: string; role: string }[];
 }
 
 const WorkspaceContext = createContext<Workspace | null>(null);
+const NO_PERMISSIONS: ReadonlySet<string> = new Set();
+
+function splitName(name: string | null, email: string) {
+  const parts = (name ?? email.split("@")[0]!).trim().split(/\s+/);
+  return { firstName: parts[0] ?? "", lastName: parts.slice(1).join(" ") };
+}
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [demo, setDemoRaw] = useDemoMode();
-  const [orgId, setOrgIdRaw] = usePreference<string>(PREF.demoOrg, DEMO_ORGS[0].id);
+  const [demoOrgId, setDemoOrgId] = usePreference<string>(PREF.demoOrg, DEMO_ORGS[0].id);
+  const [liveOrgId, setLiveOrgId] = usePreference<string>(PREF.liveOrg, "");
   const [businessId, setBusinessId] = usePreference<string>(PREF.demoBusiness, "all");
+  const auth = useAuth();
   const qc = useQueryClient();
+  const live = !demo && auth.status === "signed-in";
+
+  const orgList = useQuery({
+    queryKey: ["workspace", "orgs", auth.user?.id],
+    enabled: live,
+    queryFn: () => apiFetch<{ items: OrgListItem[] }>("/organizations", { org: null }),
+    staleTime: 60_000,
+  });
+  const liveOrgs = useMemo(() => orgList.data?.items ?? [], [orgList.data]);
+  const selected = liveOrgs.find((o) => o.id === liveOrgId) ?? liveOrgs[0] ?? null;
+
+  // Every dashboard request carries this organization (X-Organization-Id).
+  const selectedId = live && selected ? selected.id : null;
+  setApiOrganization(selectedId);
+  useEffect(() => () => setApiOrganization(null), []);
+
+  const current = useQuery({
+    queryKey: ["workspace", "current", selectedId],
+    enabled: !!selectedId,
+    queryFn: () => apiFetch<CurrentOrg>("/organizations/current", { org: selectedId }),
+    staleTime: 60_000,
+  });
+  const businesses = useQuery({
+    queryKey: ["workspace", "businesses", selectedId],
+    enabled: !!selectedId,
+    queryFn: () =>
+      apiFetch<{ items: { id: string; name: string }[] }>("/businesses", {
+        org: selectedId,
+        query: { pageSize: 100 },
+      }),
+    staleTime: 60_000,
+  });
 
   const value = useMemo<Workspace>(() => {
-    const org = demo ? (DEMO_ORGS.find((o) => o.id === orgId) ?? DEMO_ORGS[0]) : null;
+    const setDemo = (on: boolean) => {
+      setDemoRaw(on);
+      qc.removeQueries();
+    };
+    if (demo) {
+      const org = DEMO_ORGS.find((o) => o.id === demoOrgId) ?? DEMO_ORGS[0];
+      return {
+        demo,
+        setDemo,
+        user: DEMO_USER,
+        orgs: DEMO_ORGS,
+        org,
+        setOrgId: (id) => {
+          setDemoOrgId(id);
+          setBusinessId("all");
+        },
+        businessId,
+        setBusinessId,
+        viewer: { orgType: org.type, permissions: ALL_MODULES.map((m) => m.permission) },
+        permissions: NO_PERMISSIONS,
+        loading: false,
+      };
+    }
+
+    const businessList = [
+      { id: "all", name: "All businesses" },
+      ...(businesses.data?.items ?? []).map((b) => ({ id: b.id, name: b.name })),
+    ];
+    // The API doesn't model organization types yet: several businesses reads as a festival
+    // (or network), a single business as a business.
+    const orgType: OrgType = businessList.length > 2 ? "festival" : "business";
+    const toOrg = (o: OrgListItem): DemoOrg =>
+      o.id === selected?.id
+        ? { id: o.id, name: o.name, type: orgType, businesses: businessList }
+        : { id: o.id, name: o.name, type: "business", businesses: [businessList[0]!] };
+
     return {
       demo,
-      setDemo: (on) => {
-        setDemoRaw(on);
-        qc.removeQueries();
-      },
-      user: demo ? DEMO_USER : null,
-      orgs: demo ? DEMO_ORGS : [],
-      org,
+      setDemo,
+      user: auth.user
+        ? { ...splitName(auth.user.name, auth.user.email), email: auth.user.email }
+        : null,
+      orgs: liveOrgs.map(toOrg),
+      org: selected ? toOrg(selected) : null,
       setOrgId: (id) => {
-        setOrgIdRaw(id);
+        setLiveOrgId(id);
         setBusinessId("all");
+        qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "workspace" });
       },
       businessId,
       setBusinessId,
-      viewer: demo
-        ? { orgType: org!.type, permissions: ALL_MODULES.map((m) => m.permission) }
-        : { orgType: "business", permissions: null },
+      // Every module is listed; each page shows what the API allows (it enforces permissions).
+      viewer: { orgType, permissions: null },
+      permissions: new Set(current.data?.permissions ?? []),
+      loading:
+        auth.status === "loading" ||
+        (live && (orgList.isPending || (!!selected && current.isPending))),
     };
-  }, [demo, orgId, businessId, setDemoRaw, setOrgIdRaw, setBusinessId, qc]);
+  }, [
+    demo,
+    demoOrgId,
+    businessId,
+    setDemoRaw,
+    setDemoOrgId,
+    setLiveOrgId,
+    setBusinessId,
+    qc,
+    auth.user,
+    auth.status,
+    live,
+    liveOrgs,
+    selected,
+    current.data,
+    current.isPending,
+    orgList.isPending,
+    businesses.data,
+  ]);
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }

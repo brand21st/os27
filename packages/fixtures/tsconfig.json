@@ -1,0 +1,5 @@
+{
+  "extends": "@engage/config/tsconfig.node.json",
+  "compilerOptions": { "noEmit": true, "types": [] },
+  "include": ["src"]
+}

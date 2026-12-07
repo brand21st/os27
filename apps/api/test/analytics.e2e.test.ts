@@ -242,6 +242,41 @@ describe("organization overview", () => {
   });
 });
 
+describe("dashboard overview", () => {
+  it("returns the OverviewResponse contract with the previous period", async () => {
+    const res = await call("GET", "/dashboard/overview?range=7d&businessId=all", {
+      as: "organizer",
+      org,
+    });
+    expect(res.status).toBe(200);
+    expect(res.json.period).toEqual({ from: day(-6), to: day(0) });
+    const byKey = Object.fromEntries(
+      res.json.metrics.map((m: { key: string }) => [m.key, m]),
+    ) as Record<string, any>;
+    expect(byKey.customers).toMatchObject({
+      value: 10,
+      previousValue: 0,
+      availability: "measured",
+    });
+    expect(byKey.customers.trend).toHaveLength(7);
+    expect(byKey.verified_visits.value).toBe(4);
+    expect(byKey.conversion_rate).toMatchObject({
+      value: 36.4,
+      previousValue: null,
+      unit: "percent",
+    });
+    expect(byKey.returning_customers.availability).toBe("unavailable");
+    expect(byKey.active_campaigns.value).toBe(0);
+    expect(res.json.growth).toHaveLength(7);
+    expect(res.json.funnel.map((f: { count: number }) => f.count)).toEqual([11, 4, 2, 1]);
+    expect(res.json.activity).toEqual([]);
+  });
+
+  it("needs analytics.read", async () => {
+    expect((await call("GET", "/dashboard/overview", { as: "sponsor", org })).status).toBe(403);
+  });
+});
+
 describe("sponsor report", () => {
   it("reports aggregates with counts under 5 suppressed", async () => {
     const res = await call("GET", "/analytics/sponsor-report?range=7d", { as: "sponsor", org });

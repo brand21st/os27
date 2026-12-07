@@ -1,9 +1,16 @@
 import { Module } from "@nestjs/common";
-import { AnalyticsController, FailedJobsController } from "./analytics.controller.js";
+import { CampaignsModule } from "../campaigns/campaigns.module.js";
+import {
+  AnalyticsController,
+  DashboardController,
+  FailedJobsController,
+} from "./analytics.controller.js";
 import { AnalyticsService } from "./analytics.service.js";
+import { DashboardOverviewService } from "./dashboard-overview.service.js";
 
 @Module({
-  controllers: [AnalyticsController, FailedJobsController],
-  providers: [AnalyticsService],
+  imports: [CampaignsModule],
+  controllers: [AnalyticsController, DashboardController, FailedJobsController],
+  providers: [AnalyticsService, DashboardOverviewService],
 })
 export class AnalyticsModule {}

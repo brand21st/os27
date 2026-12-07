@@ -32,6 +32,7 @@
   },
   "devDependencies": {
     "@engage/config": "workspace:*",
+    "@engage/fixtures": "workspace:*",
     "@nestjs/testing": "^12.6.3",
     "@standard-schema/spec": "^1.1.0",
     "@swc/core": "^1.16.30",

@@ -141,9 +141,20 @@ export function QueryErrorState({
         icon={<KeyRound />}
         title="Sign in to see this"
         className={className}
-        actions={<DemoButton />}
+        actions={
+          <>
+            <Button
+              size="sm"
+              nativeButton={false}
+              render={<Link href="/sign-in?next=/dashboard" />}
+            >
+              Sign in
+            </Button>
+            <DemoButton />
+          </>
+        }
       >
-        Your session has expired or you’re not signed in. Dashboard sign-in arrives with M3.
+        Your session has expired or you’re not signed in.
       </StatePanel>
     );
   }

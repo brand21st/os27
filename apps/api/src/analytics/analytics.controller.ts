@@ -6,6 +6,7 @@ import { UuidParam } from "../common/uuid-param.js";
 import { OrgHeader } from "../organizations/organizations.controller.js";
 import { FailedJobsQuery, RangeQuery } from "./analytics.schemas.js";
 import { AnalyticsService } from "./analytics.service.js";
+import { DashboardOverviewService } from "./dashboard-overview.service.js";
 
 @ApiTags("analytics")
 @ApiBearerAuth()
@@ -56,6 +57,27 @@ export class AnalyticsController {
   @ApiOperation({ summary: "Realtime channel name for live `stats_updated` messages." })
   live(@CurrentUser() user: AuthUser, @Tenant() tenant: TenantAccess) {
     return this.analytics.live(user, tenant);
+  }
+}
+
+/** The dashboard home (`OverviewResponse` in the web app's contracts). */
+@ApiTags("analytics")
+@ApiBearerAuth()
+@OrgHeader()
+@OrgScoped()
+@Controller("dashboard")
+export class DashboardController {
+  constructor(private readonly overview: DashboardOverviewService) {}
+
+  @Get("overview")
+  @RequirePermissions("analytics.read")
+  @ApiOperation({ summary: "KPIs vs the previous period, growth, funnel and recent activity." })
+  get(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @Query({ schema: RangeQuery }) query: RangeQuery,
+  ) {
+    return this.overview.overview(user, tenant, query);
   }
 }
 

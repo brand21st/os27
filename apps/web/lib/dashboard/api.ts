@@ -6,6 +6,8 @@
  * permissions on the server.
  */
 
+import { accessToken, getInsforge, insforgeConfigured } from "@/lib/insforge";
+
 export const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api/v1"
 ).replace(/\/$/, "");
@@ -43,29 +45,54 @@ function kindForStatus(status: number): ApiErrorKind {
   return "server";
 }
 
-export async function apiFetch<T>(
-  path: string,
-  init: RequestInit & { query?: Record<string, string | number | undefined> } = {},
-): Promise<T> {
-  const { query, ...rest } = init;
+/** The organization sent as `X-Organization-Id`; set by the dashboard workspace. */
+let currentOrgId: string | null = null;
+export function setApiOrganization(id: string | null) {
+  currentOrgId = id;
+}
+
+export interface ApiFetchInit extends RequestInit {
+  query?: Record<string, string | number | undefined>;
+  /** Organization header: defaults to the workspace's; `null` sends none (customer routes). */
+  org?: string | null;
+}
+
+async function send(path: string, init: ApiFetchInit, token: string | null): Promise<Response> {
+  const { query, org, ...rest } = init;
   const url = new URL(`${API_BASE_URL}${path}`);
   for (const [k, v] of Object.entries(query ?? {})) {
     if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
   }
-
-  let res: Response;
+  const orgId = org === undefined ? currentOrgId : org;
   try {
-    res = await fetch(url, {
+    return await fetch(url, {
       ...rest,
-      credentials: "include",
       headers: {
         Accept: "application/json",
         ...(rest.body ? { "Content-Type": "application/json" } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(orgId ? { "X-Organization-Id": orgId } : {}),
         ...rest.headers,
       },
     });
   } catch {
     throw new ApiError("unreachable", `Can't reach the Engage OS API at ${API_BASE_URL}.`);
+  }
+}
+
+export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promise<T> {
+  let res = await send(path, init, await accessToken());
+
+  // Access tokens last 15 minutes: refresh once and retry.
+  if (res.status === 401 && insforgeConfigured) {
+    const body = (await res
+      .clone()
+      .json()
+      .catch(() => ({}))) as ErrorEnvelope;
+    if (body.error?.code === "SESSION_EXPIRED") {
+      const { data } = await getInsforge().auth.refreshSession();
+      if (data) res = await send(path, init, await accessToken());
+    }
   }
 
   if (!res.ok) {

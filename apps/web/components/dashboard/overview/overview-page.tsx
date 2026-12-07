@@ -19,7 +19,9 @@ import {
   periodChange,
   toCsv,
 } from "@/lib/dashboard/format";
+import { useLiveStats } from "@/lib/dashboard/live";
 import { useOverview } from "@/lib/dashboard/queries";
+import { LiveBadge } from "../live-badge";
 import { CardSkeleton, DemoBadge, PageHeader, QueryErrorState } from "../states";
 import { useWorkspace } from "../workspace-context";
 import { AiGrowthCard } from "./ai-growth-card";
@@ -52,6 +54,7 @@ export function OverviewPage() {
   const [range, setRange] = useState<DateRange>("30d");
   const { data, error, isPending, isFetching, refetch } = useOverview(range);
   const businesses = org?.businesses ?? [];
+  const live = useLiveStats(demo ? null : (org?.id ?? null), [["overview"]]);
 
   const exportReport = () => {
     if (!data) return;
@@ -78,7 +81,7 @@ export function OverviewPage() {
           <span className="flex items-center gap-2">
             {greeting}
             {user ? `, ${user.firstName}` : ""}
-            {demo && <DemoBadge />}
+            {demo ? <DemoBadge /> : <LiveBadge state={live} />}
           </span>
         }
         description="Here's how your business is performing."
