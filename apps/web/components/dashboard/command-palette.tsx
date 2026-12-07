@@ -1,0 +1,93 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { FlaskConical, Moon, Plus, Sun, Monitor, LayoutTemplate } from "lucide-react";
+import {
+  CommandDialog,
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+  CommandShortcut,
+} from "@/components/ui/command";
+import { visibleGroups } from "@/lib/dashboard/modules";
+import { PREF, usePreference, type ThemePreference } from "@/lib/dashboard/preferences";
+import { useWorkspace } from "./workspace-context";
+
+export function CommandPalette({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+}) {
+  const router = useRouter();
+  const { viewer, demo, setDemo } = useWorkspace();
+  const [, setTheme] = usePreference<ThemePreference>(PREF.theme, "light");
+  const groups = visibleGroups(viewer);
+
+  const run = (fn: () => void) => {
+    onOpenChange(false);
+    fn();
+  };
+
+  return (
+    <CommandDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Search Engage OS"
+      description="Jump to a page or run a command"
+    >
+      <Command>
+        <CommandInput placeholder="Search pages and commands…" />
+        <CommandList>
+          <CommandEmpty>No results.</CommandEmpty>
+          <CommandGroup heading="Actions">
+            <CommandItem onSelect={() => run(() => router.push("/dashboard/campaigns/create"))}>
+              <Plus /> Create campaign
+            </CommandItem>
+            <CommandItem onSelect={() => run(() => router.push("/dashboard/campaigns/templates"))}>
+              <LayoutTemplate /> Browse campaign templates
+            </CommandItem>
+            <CommandItem onSelect={() => run(() => setDemo(!demo))}>
+              <FlaskConical /> {demo ? "Turn off demo mode" : "Turn on demo mode"}
+            </CommandItem>
+          </CommandGroup>
+          <CommandSeparator />
+          {groups.map((g) => (
+            <CommandGroup key={g.id} heading={g.label}>
+              {g.modules.map((mod) => {
+                const Icon = mod.icon;
+                return (
+                  <CommandItem
+                    key={mod.id}
+                    value={`${mod.label} ${g.label} ${(mod.keywords ?? []).join(" ")}`}
+                    onSelect={() => run(() => router.push(mod.href))}
+                  >
+                    <Icon /> {mod.label}
+                    {mod.status === "planned" && <CommandShortcut>Soon</CommandShortcut>}
+                  </CommandItem>
+                );
+              })}
+            </CommandGroup>
+          ))}
+          <CommandSeparator />
+          <CommandGroup heading="Theme">
+            <CommandItem onSelect={() => run(() => setTheme("light"))}>
+              <Sun /> Light theme
+            </CommandItem>
+            <CommandItem onSelect={() => run(() => setTheme("dark"))}>
+              <Moon /> Dark theme
+            </CommandItem>
+            <CommandItem onSelect={() => run(() => setTheme("system"))}>
+              <Monitor /> System theme
+            </CommandItem>
+          </CommandGroup>
+        </CommandList>
+      </Command>
+    </CommandDialog>
+  );
+}

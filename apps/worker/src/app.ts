@@ -1,0 +1,239 @@
+import { createServer, type Server } from "node:http";
+import { type Job, Queue, Worker } from "bullmq";
+import { Redis } from "ioredis";
+import pg from "pg";
+import type { Logger } from "pino";
+import {
+  type Consumer,
+  consumerQueue,
+  DEAD_LETTER_QUEUE,
+  defaultConsumers,
+  type EventJob,
+  MAINTENANCE_QUEUE,
+} from "./consumers.js";
+import type { Env } from "./env.js";
+import { OutboxRelay } from "./relay.js";
+
+export interface WorkerApp {
+  relay: OutboxRelay;
+  db: pg.Pool;
+  queues: Map<string, Queue>;
+  deadLetters: Queue;
+  /** Resolves once queues, workers, the scheduler and the health server are running. */
+  start(): Promise<void>;
+  stop(): Promise<void>;
+  ready(): Promise<{ database: boolean; redis: boolean }>;
+}
+
+/**
+ * Wires the worker: the outbox relay, one BullMQ queue and worker per consumer, a dead-letter
+ * queue, the scheduled stats roll-up and a health server. `consumers` is injectable for tests.
+ */
+export function createWorkerApp(
+  env: Env,
+  log: Logger,
+  consumers: readonly Consumer[] = defaultConsumers,
+): WorkerApp {
+  const db = new pg.Pool({
+    connectionString: env.DATABASE_URL,
+    max: env.DATABASE_POOL_MAX,
+    application_name: "engage-worker",
+  });
+  db.on("error", (err) => log.error({ err }, "idle database connection failed"));
+
+  // Producers fail fast when Redis is down (the relay then backs off the outbox row); workers
+  // block and reconnect, as BullMQ requires.
+  const producer = new Redis(env.REDIS_URL, {
+    maxRetriesPerRequest: 1,
+    enableOfflineQueue: false,
+    connectionName: "engage-worker-producer",
+  });
+  const blocking = () =>
+    new Redis(env.REDIS_URL, { maxRetriesPerRequest: null, connectionName: "engage-worker" });
+  producer.on("error", (err) => log.warn({ err: err.message }, "redis producer error"));
+
+  const prefix = env.QUEUE_PREFIX;
+  const jobDefaults = {
+    attempts: env.JOB_ATTEMPTS,
+    backoff: { type: "exponential", delay: env.JOB_BACKOFF_MS },
+    removeOnComplete: { age: 3600, count: 5000 },
+    removeOnFail: { age: 7 * 86_400 },
+  } as const;
+
+  const queues = new Map<string, Queue>();
+  for (const consumer of consumers) {
+    queues.set(
+      consumer.name,
+      new Queue(consumerQueue(consumer), {
+        connection: producer,
+        prefix,
+        defaultJobOptions: jobDefaults,
+      }),
+    );
+  }
+  const deadLetters = new Queue(DEAD_LETTER_QUEUE, {
+    connection: producer,
+    prefix,
+    defaultJobOptions: { removeOnComplete: { age: 30 * 86_400 } },
+  });
+  const maintenance = new Queue(MAINTENANCE_QUEUE, { connection: producer, prefix });
+
+  const relay = new OutboxRelay(
+    db,
+    consumers,
+    async (consumer, job, jobId) => {
+      await queues.get(consumer.name)!.add(consumer.name, job, { jobId });
+    },
+    {
+      batchSize: env.RELAY_BATCH_SIZE,
+      leaseSeconds: env.RELAY_LEASE_SECONDS,
+      maxAttempts: env.RELAY_MAX_ATTEMPTS,
+      intervalMs: env.RELAY_INTERVAL_MS,
+    },
+    log.child({ component: "relay" }),
+  );
+
+  const workers: Worker[] = [];
+  let server: Server | null = null;
+
+  async function deadLetter(consumer: string, job: Job<EventJob>, error: Error) {
+    await db.query("select public.engage_record_failed_job($1, $2::uuid, $3::bigint, $4, $5)", [
+      consumer,
+      job.data.eventId ?? null,
+      job.data.outboxId ?? null,
+      error.message,
+      job.attemptsMade,
+    ]);
+    await deadLetters.add(consumer, { ...job.data, consumer, error: error.message });
+  }
+
+  function startConsumer(consumer: Consumer) {
+    const worker = new Worker<EventJob>(
+      consumerQueue(consumer),
+      async (job) => {
+        const result = await consumer.handle(db, job.data);
+        log.debug(
+          { consumer: consumer.name, eventId: job.data.eventId, applied: result.applied },
+          "event consumed",
+        );
+        return result;
+      },
+      { connection: blocking(), prefix, concurrency: env.CONSUMER_CONCURRENCY },
+    );
+    worker.on("failed", (job, error) => {
+      if (!job) return;
+      const final = job.attemptsMade >= (job.opts.attempts ?? 1);
+      log[final ? "error" : "warn"](
+        {
+          consumer: consumer.name,
+          eventId: job.data.eventId,
+          attempt: job.attemptsMade,
+          err: error.message,
+        },
+        final ? "job failed for good; dead-lettered" : "job failed; will retry",
+      );
+      if (final) {
+        deadLetter(consumer.name, job, error).catch((err: unknown) =>
+          log.error({ err, eventId: job.data.eventId }, "could not record dead letter"),
+        );
+      }
+    });
+    worker.on("error", (err) => log.error({ err: err.message }, "worker error"));
+    workers.push(worker);
+  }
+
+  function startMaintenance() {
+    const worker = new Worker(
+      MAINTENANCE_QUEUE,
+      async (job) => {
+        if (job.name !== "refresh-recent-stats") return null;
+        const { rows } = await db.query<{ n: number }>(
+          "select public.engage_refresh_recent_stats() as n",
+        );
+        return { refreshed: rows[0]?.n ?? 0 };
+      },
+      { connection: blocking(), prefix, concurrency: 1 },
+    );
+    worker.on("error", (err) => log.error({ err: err.message }, "maintenance worker error"));
+    workers.push(worker);
+  }
+
+  async function ready() {
+    const database = await db
+      .query("select 1")
+      .then(() => true)
+      .catch(() => false);
+    const redis = await producer
+      .ping()
+      .then((r) => r === "PONG")
+      .catch(() => false);
+    return { database, redis };
+  }
+
+  function startHealth() {
+    if (env.HEALTH_PORT === 0) return Promise.resolve();
+    server = createServer((req, res) => {
+      if (req.url === "/health/live") {
+        res.writeHead(200, { "content-type": "application/json" }).end('{"status":"ok"}');
+        return;
+      }
+      if (req.url === "/health/ready") {
+        void ready().then((checks) => {
+          const ok = checks.database && checks.redis;
+          res
+            .writeHead(ok ? 200 : 503, { "content-type": "application/json" })
+            .end(JSON.stringify({ status: ok ? "ok" : "unavailable", checks }));
+        });
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    return new Promise<void>((resolve) =>
+      server!.listen(env.HEALTH_PORT, env.HEALTH_HOST, () => resolve()),
+    );
+  }
+
+  return {
+    relay,
+    db,
+    queues,
+    deadLetters,
+    ready,
+    async start() {
+      if (producer.status !== "ready") {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("Redis is not reachable")), 10_000);
+          producer.once("ready", () => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      }
+      await producer.ping();
+      for (const consumer of consumers) startConsumer(consumer);
+      startMaintenance();
+      await Promise.all(workers.map((w) => w.waitUntilReady()));
+      await maintenance.upsertJobScheduler(
+        "refresh-recent-stats",
+        { every: env.STATS_REFRESH_MS },
+        { name: "refresh-recent-stats", data: {} },
+      );
+      relay.start();
+      await startHealth();
+      log.info(
+        { consumers: consumers.map((c) => c.name), prefix, healthPort: env.HEALTH_PORT || null },
+        "worker started",
+      );
+    },
+    async stop() {
+      await relay.stop();
+      // Lets running jobs finish; unfinished ones are retried by another worker.
+      await Promise.all(workers.map((w) => w.close()));
+      await Promise.all([...queues.values(), deadLetters, maintenance].map((q) => q.close()));
+      await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
+      producer.disconnect();
+      await db.end();
+      log.info("worker stopped");
+    },
+  };
+}
