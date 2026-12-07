@@ -1409,6 +1409,7 @@ export const AuditCategory = z.enum([
   "contests",
   "challenges",
   "leaderboards",
+  "gamification",
 ]);
 export type AuditCategory = z.infer<typeof AuditCategory>;
 
@@ -2151,3 +2152,140 @@ export const LeaderboardInput = z
   });
 export type LeaderboardInput = z.input<typeof LeaderboardInput>;
 export type LeaderboardInputParsed = z.output<typeof LeaderboardInput>;
+
+/* ---------- Gamification: levels and achievements ---------- */
+
+/** Activities that earn XP. XP only ever goes up; it is separate from spendable loyalty points. */
+export const XP_SOURCES = [
+  "verified_visit",
+  "checkpoint",
+  "hunt_completed",
+  "challenge_completed",
+  "contest_entry",
+] as const;
+export type XpSource = (typeof XP_SOURCES)[number];
+
+export interface GameLevel {
+  id: string;
+  name: string;
+  /** XP needed to reach this level; the first level starts at 0. */
+  xp: number;
+  /** Optional reward unlocked once, on reaching the level. */
+  perk: { id: string; name: string } | null;
+}
+
+export interface GameSettings {
+  levels: GameLevel[];
+  xp: Record<XpSource, number>;
+  /** Most XP one person can earn in a day; null = no cap. */
+  dailyCap: number | null;
+  updatedAt: string;
+}
+
+export interface GameOverview {
+  /** People with any XP. */
+  players: number;
+  levels: { id: string; name: string; xp: number; players: number }[];
+  achievementsEarned: number;
+  hunts: { active: number; total: number };
+  checkpoints: { physical: number; digital: number };
+  challenges: { live: number; total: number };
+  leaderboards: { live: number; total: number };
+  contests: { open: number; total: number };
+}
+
+export const ACHIEVEMENT_ICONS = [
+  "trophy",
+  "star",
+  "map",
+  "footprints",
+  "flame",
+  "coffee",
+  "compass",
+  "crown",
+] as const;
+export type AchievementIcon = (typeof ACHIEVEMENT_ICONS)[number];
+
+export const ACHIEVEMENT_CRITERIA = [
+  "visits",
+  "distinct_businesses",
+  "checkpoints",
+  "hunts_completed",
+  "challenges_completed",
+  "streak_days",
+] as const;
+export type AchievementCriterion = (typeof ACHIEVEMENT_CRITERIA)[number];
+
+export interface Achievement {
+  id: string;
+  name: string;
+  description: string;
+  icon: AchievementIcon;
+  criterion: AchievementCriterion;
+  threshold: number;
+  /** Bonus XP when earned. */
+  xp: number;
+  /** Secret badges are hidden from players until earned. */
+  secret: boolean;
+  /** Retired badges stay on profiles but can't be earned any more. */
+  status: "active" | "retired";
+  earned: number | null;
+  updatedAt: string;
+}
+
+export const GameSettingsInput = z
+  .object({
+    levels: z
+      .array(
+        z.object({
+          id: z.string().optional(),
+          name: z.string().trim().min(2, "Name the level").max(30),
+          xp: intField(0, 1_000_000, "XP"),
+          perkId: z.string(),
+        }),
+      )
+      .min(2, "Have at least 2 levels")
+      .max(10, "Up to 10 levels"),
+    xp: z.object(
+      Object.fromEntries(XP_SOURCES.map((s) => [s, intField(0, 1000, "XP")])) as Record<
+        XpSource,
+        ReturnType<typeof intField>
+      >,
+    ),
+    dailyCap: z.string(),
+  })
+  .superRefine((v, ctx) => {
+    const add = (path: (string | number)[], message: string) =>
+      ctx.addIssue({ code: "custom", path, message });
+    if (v.levels[0] && v.levels[0].xp !== 0)
+      add(["levels", 0, "xp"], "The first level starts at 0");
+    v.levels.forEach((l, i) => {
+      if (i > 0 && l.xp <= v.levels[i - 1].xp)
+        add(["levels", i, "xp"], "Needs more XP than the level above");
+    });
+    const names = new Set<string>();
+    v.levels.forEach((l, i) => {
+      const k = l.name.toLowerCase();
+      if (names.has(k)) add(["levels", i, "name"], "Two levels have this name");
+      names.add(k);
+    });
+    if (v.dailyCap && !/^\d+$/.test(v.dailyCap)) add(["dailyCap"], "Use a whole number");
+    else if (v.dailyCap && (Number(v.dailyCap) < 10 || Number(v.dailyCap) > 100_000))
+      add(["dailyCap"], "Between 10 and 100,000");
+    if (Object.values(v.xp).every((x) => x === 0))
+      add(["xp"], "At least one activity must earn XP");
+  });
+export type GameSettingsInput = z.input<typeof GameSettingsInput>;
+export type GameSettingsInputParsed = z.output<typeof GameSettingsInput>;
+
+export const AchievementInput = z.object({
+  name: z.string().trim().min(3, "Use at least 3 characters").max(40),
+  description: z.string().trim().min(5, "Say how to earn it").max(140),
+  icon: z.enum(ACHIEVEMENT_ICONS),
+  criterion: z.enum(ACHIEVEMENT_CRITERIA),
+  threshold: intField(1, 1000, "Target"),
+  xp: intField(0, 5000, "Bonus XP"),
+  secret: z.boolean(),
+});
+export type AchievementInput = z.input<typeof AchievementInput>;
+export type AchievementInputParsed = z.output<typeof AchievementInput>;

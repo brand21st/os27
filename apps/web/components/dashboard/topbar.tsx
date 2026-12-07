@@ -64,6 +64,8 @@ const SUB_PAGES: Record<string, string> = {
   gifts: "Gift desk",
   fraud: "Fraud monitoring",
   reports: "Reports",
+  levels: "Levels",
+  achievements: "Achievements",
 };
 
 function Breadcrumbs() {

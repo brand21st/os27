@@ -141,7 +141,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Gamification",
         href: "/dashboard/gamification",
         icon: Gamepad2,
-        status: "planned",
+        status: "ready",
         milestone: "Later",
         permission: "gamification.read",
         description: "Levels, achievements and game mechanics across campaigns.",

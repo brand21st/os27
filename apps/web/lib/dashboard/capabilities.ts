@@ -26,6 +26,7 @@ export const LIVE_WRITES = {
   contests: { live: false, milestone: "Later" },
   challenges: { live: false, milestone: "Later" },
   leaderboards: { live: false, milestone: "M6" },
+  gamification: { live: false, milestone: "Later" },
 } as const;
 
 export type WriteCapability = keyof typeof LIVE_WRITES;

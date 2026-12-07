@@ -16,6 +16,7 @@ export const CATEGORY_LABEL: Record<AuditCategory, string> = {
   contests: "Contests",
   challenges: "Challenges",
   leaderboards: "Leaderboards",
+  gamification: "Levels and achievements",
 };
 
 const ROUTES: Record<string, string> = {
@@ -30,6 +31,7 @@ const ROUTES: Record<string, string> = {
   contest: "/dashboard/contests",
   challenge: "/dashboard/challenges",
   leaderboard: "/dashboard/leaderboards",
+  gamification: "/dashboard/gamification",
 };
 
 export function auditTargetHref(t: NonNullable<AuditEntry["target"]>) {
