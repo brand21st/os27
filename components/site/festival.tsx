@@ -24,7 +24,7 @@ const pins = [
 
 function VisitorApp() {
   return (
-    <div className="flex h-full flex-col rounded-3xl border border-white/10 bg-[#0b0b0e] p-5">
+    <div className="flex h-full flex-col rounded-3xl border border-rule bg-white p-5">
       <div className="flex items-center justify-between">
         <p className="text-sm font-medium">Visitor app</p>
         <DemoTag>Concept</DemoTag>
@@ -59,7 +59,7 @@ function VisitorApp() {
             </span>
             <div>
               <p className="text-sm font-medium">Scan a QR code</p>
-              <p className="text-[11px] text-paper/55">At any participating shop</p>
+              <p className="text-[11px] text-graphite">At any participating shop</p>
             </div>
           </div>
 
@@ -108,24 +108,24 @@ const bizStats = [
 
 function BusinessDashboard() {
   return (
-    <div className="flex h-full flex-col rounded-3xl border border-white/10 bg-[#0b0b0e] p-5">
+    <div className="flex h-full flex-col rounded-3xl border border-rule bg-white p-5">
       <div className="flex items-center justify-between">
         <p className="text-sm font-medium">Business dashboard</p>
         <DemoTag>Illustrative figures</DemoTag>
       </div>
-      <p className="mt-1 text-xs text-paper/45">Example view for one participating shop</p>
+      <p className="mt-1 text-xs text-ink/45">Example view for one participating shop</p>
 
-      <dl className="mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-white/8 bg-white/8 sm:grid-cols-3">
+      <dl className="mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-rule bg-rule sm:grid-cols-3">
         {bizStats.map((s) => (
-          <div key={s.label} className="bg-[#0b0b0e] p-4">
-            <dt className="flex items-center gap-1.5 text-xs text-paper/45">
+          <div key={s.label} className="bg-white p-4">
+            <dt className="flex items-center gap-1.5 text-xs text-ink/45">
               <s.icon className="size-3.5" aria-hidden /> {s.label}
             </dt>
             <dd className="tabular mt-2 text-2xl font-semibold tracking-tight">{s.value}</dd>
           </div>
         ))}
-        <div className="bg-[#0b0b0e] p-4">
-          <dt className="text-xs text-paper/45">Visits by day</dt>
+        <div className="bg-white p-4">
+          <dt className="text-xs text-ink/45">Visits by day</dt>
           <dd className="mt-3 flex h-9 items-end gap-1" aria-hidden>
             {[30, 45, 38, 60, 82, 100, 74].map((h, i) => (
               <span key={i} className="flex-1 rounded-sm bg-violet" style={{ height: `${h}%`, opacity: 0.4 + h / 170 }} />
@@ -134,11 +134,11 @@ function BusinessDashboard() {
         </div>
       </dl>
 
-      <div className="mt-4 rounded-2xl border border-violet/40 bg-violet/[0.08] p-4">
-        <p className="flex items-center gap-1.5 text-xs font-medium text-[#c9bdff]">
+      <div className="mt-4 rounded-2xl border border-violet/40 bg-violet-soft p-4">
+        <p className="flex items-center gap-1.5 text-xs font-medium text-violet-deep">
           <Sparkles className="size-3.5" aria-hidden /> AI recommendation
         </p>
-        <p className="mt-2 text-sm leading-relaxed text-paper/85">
+        <p className="mt-2 text-sm leading-relaxed text-ink/80">
           Most festival visitors who scanned at your shop came on the final
           weekend. Send them a post-festival offer within 10 days to turn
           one-time visitors into regulars.
@@ -150,18 +150,18 @@ function BusinessDashboard() {
 
 export function Festival() {
   return (
-    <Section id="use-case" dark labelledBy="festival-title" className="overflow-hidden">
-      <div aria-hidden className="dot-grid pointer-events-none absolute inset-0 [mask-image:radial-gradient(70%_60%_at_50%_30%,black,transparent)]" />
+    <Section id="use-case" labelledBy="festival-title" className="overflow-hidden">
+      <div aria-hidden className="dot-grid-light pointer-events-none absolute inset-0 [mask-image:radial-gradient(70%_60%_at_50%_30%,black,transparent)]" />
       <Container className="relative">
         <div className="max-w-3xl">
-          <p className="inline-flex items-center gap-2 rounded-full border border-dashed border-white/25 px-3 py-1 text-xs text-paper/70">
+          <p className="inline-flex items-center gap-2 rounded-full border border-dashed border-rule px-3 py-1 text-xs text-ink/80">
             <span className="size-1.5 rounded-full bg-violet" aria-hidden />
             Proposed campaign concept — not a deployed customer case study
           </p>
           <h2 id="festival-title" className="type-title mt-6 text-balance text-[2.5rem] sm:text-5xl lg:text-[3.5rem]">
             Transform an entire town into an interactive experience.
           </h2>
-          <p className="mt-6 max-w-2xl text-pretty text-[17px] leading-relaxed text-paper/60">
+          <p className="mt-6 max-w-2xl text-pretty text-[17px] leading-relaxed text-graphite">
             A concept for the Sulthan Bathery Festival: visitors discover
             participating local businesses, scan QR codes, complete challenges,
             collect points and unlock rewards. Each business gets campaign

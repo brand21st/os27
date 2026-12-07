@@ -12,12 +12,12 @@ export function LegalPage({
 }) {
   return (
     <>
-      <header className="dark border-b border-white/10 bg-ink text-paper">
+      <header className="border-b border-rule bg-white text-ink">
         <Container className="flex h-16 items-center justify-between">
           <Link href="/" aria-label="Engage OS home" className="rounded-md focus-visible:outline-2 focus-visible:outline-violet">
             <Logo />
           </Link>
-          <Link href="/" className="inline-flex items-center gap-1.5 text-sm text-paper/60 hover:text-paper">
+          <Link href="/" className="inline-flex items-center gap-1.5 text-sm text-graphite hover:text-ink">
             <ArrowLeft className="size-4" aria-hidden /> Back to home
           </Link>
         </Container>

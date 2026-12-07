@@ -97,14 +97,14 @@ function Chat() {
   const remaining = prompts.map((p, i) => ({ ...p, i })).filter((p) => !asked.includes(p.i));
 
   return (
-    <div className="flex h-[560px] flex-col overflow-hidden rounded-3xl border border-white/10 bg-[#0b0b0e]">
-      <div className="flex items-center gap-3 border-b border-white/8 px-5 py-4">
+    <div className="flex h-[560px] flex-col overflow-hidden rounded-3xl border border-rule bg-white">
+      <div className="flex items-center gap-3 border-b border-rule px-5 py-4">
         <span className="flex size-8 items-center justify-center rounded-full bg-violet">
           <Sparkles className="size-4 text-white" aria-hidden />
         </span>
         <div>
           <p className="text-sm font-medium">Growth assistant</p>
-          <p className="text-xs text-paper/45">Analysing 14 campaigns · 9,384 customers</p>
+          <p className="text-xs text-ink/45">Analysing 14 campaigns · 9,384 customers</p>
         </div>
         <DemoTag className="ml-auto">Demo conversation</DemoTag>
       </div>
@@ -124,16 +124,16 @@ function Chat() {
                   "max-w-[88%] text-sm leading-relaxed",
                   m.role === "user"
                     ? "rounded-2xl rounded-br-sm bg-violet px-4 py-2.5 text-white"
-                    : "text-paper/85",
+                    : "text-ink/80",
                 )}
               >
                 <p>{m.text}</p>
                 {m.card && (
-                  <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
-                    <p className="text-[13px] font-medium text-paper">{m.card.title}</p>
+                  <div className="mt-3 rounded-xl border border-rule bg-paper p-3.5">
+                    <p className="text-[13px] font-medium text-ink">{m.card.title}</p>
                     <ul className="mt-2 space-y-1.5">
                       {m.card.points.map((p) => (
-                        <li key={p} className="flex items-start gap-2 text-xs text-paper/60">
+                        <li key={p} className="flex items-start gap-2 text-xs text-graphite">
                           <Check className="mt-0.5 size-3 shrink-0 text-violet" aria-hidden /> {p}
                         </li>
                       ))}
@@ -145,7 +145,7 @@ function Chat() {
           ))}
         </AnimatePresence>
         {thinking && (
-          <div className="flex items-center gap-1.5 text-paper/50" aria-label="Assistant is thinking">
+          <div className="flex items-center gap-1.5 text-graphite" aria-label="Assistant is thinking">
             {[0, 1, 2].map((d) => (
               <span
                 key={d}
@@ -157,7 +157,7 @@ function Chat() {
         )}
       </div>
 
-      <div className="border-t border-white/8 p-4">
+      <div className="border-t border-rule p-4">
         {remaining.length > 0 ? (
           <div className="flex flex-wrap gap-2">
             {remaining.map((p) => (
@@ -166,7 +166,7 @@ function Chat() {
                 type="button"
                 onClick={() => ask(p.i)}
                 disabled={thinking}
-                className="rounded-full border border-white/12 px-3 py-1.5 text-xs text-paper/75 transition-colors hover:border-violet hover:text-paper disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-violet"
+                className="rounded-full border border-rule px-3 py-1.5 text-xs text-ink/80 transition-colors hover:border-violet hover:text-ink disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-violet"
               >
                 {p.q}
               </button>
@@ -179,14 +179,14 @@ function Chat() {
               setAsked([]);
               setMsgs((m) => m.slice(0, 1));
             }}
-            className="text-xs text-paper/60 underline-offset-4 hover:text-paper hover:underline"
+            className="text-xs text-graphite underline-offset-4 hover:text-ink hover:underline"
           >
             Restart conversation
           </button>
         )}
-        <div className="mt-3 flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] py-1.5 pl-4 pr-1.5 text-sm text-paper/35" aria-hidden>
+        <div className="mt-3 flex items-center gap-2 rounded-full border border-rule bg-paper py-1.5 pl-4 pr-1.5 text-sm text-ink/45" aria-hidden>
           Ask about your customers, campaigns or growth…
-          <span className="ml-auto flex size-7 items-center justify-center rounded-full bg-white/10">
+          <span className="ml-auto flex size-7 items-center justify-center rounded-full bg-rule">
             <ArrowUp className="size-3.5" />
           </span>
         </div>
@@ -199,7 +199,7 @@ function Recommendations() {
   const [applied, setApplied] = React.useState<number[]>([]);
   return (
     <div className="flex flex-col gap-4">
-      <div className="rounded-3xl border border-white/10 bg-[#0b0b0e] p-5">
+      <div className="rounded-3xl border border-rule bg-white p-5">
         <div className="flex items-center justify-between">
           <p className="text-sm font-medium">Growth recommendations</p>
           <DemoTag />
@@ -208,16 +208,16 @@ function Recommendations() {
           {recommendations.map((r, i) => {
             const done = applied.includes(i);
             return (
-              <li key={r.title} className="rounded-2xl border border-white/8 p-4">
+              <li key={r.title} className="rounded-2xl border border-rule p-4">
                 <div className="flex items-start gap-3">
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium">{r.title}</p>
-                    <p className="mt-1 text-xs leading-relaxed text-paper/50">{r.body}</p>
+                    <p className="mt-1 text-xs leading-relaxed text-graphite">{r.body}</p>
                   </div>
                   <span
                     className={cn(
                       "shrink-0 rounded-full px-2 py-0.5 text-[11px]",
-                      r.impact === "High" ? "bg-violet/20 text-[#c9bdff]" : "bg-white/8 text-paper/60",
+                      r.impact === "High" ? "bg-violet-soft text-violet-deep" : "bg-rule text-graphite",
                     )}
                   >
                     {r.impact} impact
@@ -229,7 +229,7 @@ function Recommendations() {
                   aria-pressed={done}
                   className={cn(
                     "mt-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-violet",
-                    done ? "bg-white/8 text-paper/70" : "bg-paper text-ink hover:bg-white",
+                    done ? "bg-rule text-ink/80" : "bg-ink text-paper hover:bg-ink/85",
                   )}
                 >
                   {done ? (
@@ -246,22 +246,22 @@ function Recommendations() {
         </ul>
       </div>
 
-      <div className="rounded-3xl border border-white/10 bg-[#0b0b0e] p-5">
+      <div className="rounded-3xl border border-rule bg-white p-5">
         <p className="text-sm font-medium">Customer segments</p>
         <div className="mt-4 flex h-2.5 overflow-hidden rounded-full">
           {segments.map((s, i) => (
             <span
               key={s.name}
-              style={{ width: `${s.share}%`, background: ["#7B61FF", "#a594ff", "#4b3aa8", "#f5f5f3"][i], opacity: i === 3 ? 0.35 : 1 }}
+              style={{ width: `${s.share}%`, background: ["#7B61FF", "#a594ff", "#4b3aa8", "#d6d6d1"][i] }}
             />
           ))}
         </div>
         <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
           {segments.map((s, i) => (
-            <li key={s.name} className="flex items-center gap-2 text-paper/60">
-              <span className="size-2 rounded-full" style={{ background: ["#7B61FF", "#a594ff", "#4b3aa8", "rgb(245 245 243 / 0.35)"][i] }} />
+            <li key={s.name} className="flex items-center gap-2 text-graphite">
+              <span className="size-2 rounded-full" style={{ background: ["#7B61FF", "#a594ff", "#4b3aa8", "#d6d6d1"][i] }} />
               {s.name}
-              <span className="tabular ml-auto text-paper">{s.share}%</span>
+              <span className="tabular ml-auto text-ink">{s.share}%</span>
             </li>
           ))}
         </ul>
@@ -272,7 +272,7 @@ function Recommendations() {
 
 export function AiIntelligence() {
   return (
-    <Section id="ai" dark labelledBy="ai-title" className="overflow-hidden">
+    <Section id="ai" labelledBy="ai-title" className="overflow-hidden">
       <div aria-hidden className="violet-glow pointer-events-none absolute inset-x-0 top-0 h-[600px]" />
       <Container className="relative">
         <SectionHeader
@@ -286,12 +286,12 @@ export function AiIntelligence() {
           <Recommendations />
         </div>
 
-        <ul className="mt-16 grid gap-px overflow-hidden rounded-3xl border border-white/10 bg-white/10 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="mt-16 grid gap-px overflow-hidden rounded-3xl border border-rule bg-rule sm:grid-cols-2 lg:grid-cols-3">
           {capabilities.map((c) => (
-            <li key={c.title} className="bg-ink p-6 sm:p-7">
+            <li key={c.title} className="bg-white p-6 transition-colors hover:bg-paper sm:p-7">
               <c.icon className="size-5 text-violet" strokeWidth={1.75} aria-hidden />
               <h3 className="mt-4 font-medium tracking-tight">{c.title}</h3>
-              <p className="mt-1.5 text-sm leading-relaxed text-paper/55">{c.body}</p>
+              <p className="mt-1.5 text-sm leading-relaxed text-graphite">{c.body}</p>
             </li>
           ))}
         </ul>

@@ -81,9 +81,9 @@ export function Problem() {
                 <span className="h-px flex-1 bg-rule" />
               </div>
 
-              <div className="rounded-2xl bg-ink p-5 text-paper">
-                <Logo className="text-paper" />
-                <p className="mt-4 text-[15px] leading-relaxed text-paper/70">
+              <div className="rounded-2xl border border-violet/30 bg-violet-soft p-5">
+                <Logo />
+                <p className="mt-4 text-[15px] leading-relaxed text-ink/70">
                   One customer profile. Every visit, scan, reward and purchase
                   in one place — ready to act on.
                 </p>

@@ -1,7 +1,8 @@
 export const navLinks = [
   { label: "Platform", href: "#platform" },
-  { label: "Solutions", href: "#solutions" },
-  { label: "AI Intelligence", href: "#ai" },
+  { label: "Social", href: "#social" },
+  { label: "CRO", href: "#cro" },
+  { label: "Growth", href: "#growth" },
   { label: "Campaigns", href: "#campaigns" },
   { label: "Pricing", href: "#pricing" },
   { label: "Resources", href: "#resources" },

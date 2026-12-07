@@ -101,17 +101,17 @@ export function Dashboard() {
               </div>
             </div>
 
-            <div className="bg-ink p-5 text-paper sm:p-6">
+            <div className="bg-violet-soft p-5 sm:p-6">
               <p className="flex items-center gap-1.5 text-sm font-medium">
                 <Sparkles className="size-4 text-violet" aria-hidden /> AI growth recommendations
               </p>
               <ol className="mt-4 space-y-4">
                 {recommendations.map((r, i) => (
                   <li key={r.title} className="grid grid-cols-[auto_minmax(0,1fr)] gap-3">
-                    <span className="tabular flex size-6 items-center justify-center rounded-full bg-white/10 text-xs">{i + 1}</span>
+                    <span className="tabular flex size-6 items-center justify-center rounded-full bg-white text-xs text-violet-deep ring-1 ring-violet/20">{i + 1}</span>
                     <div>
                       <p className="text-sm font-medium">{r.title}</p>
-                      <p className="mt-1 text-xs leading-relaxed text-paper/55">{r.body}</p>
+                      <p className="mt-1 text-xs leading-relaxed text-ink/60">{r.body}</p>
                     </div>
                   </li>
                 ))}

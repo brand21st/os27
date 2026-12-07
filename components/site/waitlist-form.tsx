@@ -51,13 +51,13 @@ function Field({
 }) {
   return (
     <div className="space-y-1.5">
-      <label htmlFor={id} className="flex items-baseline justify-between text-sm font-medium text-paper">
+      <label htmlFor={id} className="flex items-baseline justify-between text-sm font-medium text-ink">
         {label}
-        {optional && <span className="text-xs font-normal text-paper/40">Optional</span>}
+        {optional && <span className="text-xs font-normal text-ink/45">Optional</span>}
       </label>
       {children}
       {error && (
-        <p id={`${id}-error`} className="text-[13px] text-[#ff8a7f]">
+        <p id={`${id}-error`} className="text-[13px] text-destructive">
           {error}
         </p>
       )}
@@ -66,7 +66,7 @@ function Field({
 }
 
 const inputCls =
-  "block w-full rounded-xl border border-white/12 bg-white/[0.04] px-3.5 py-2.5 text-[15px] text-paper placeholder:text-paper/30 transition-colors outline-none focus:border-violet focus:bg-white/[0.06] focus:ring-2 focus:ring-violet/30 aria-[invalid=true]:border-[#ff8a7f]";
+  "block w-full rounded-xl border border-input bg-white px-3.5 py-2.5 text-[15px] text-ink placeholder:text-ink/30 transition-[border-color,box-shadow] outline-none focus:border-violet focus:ring-4 focus:ring-violet/15 aria-[invalid=true]:border-destructive";
 
 export function WaitlistForm() {
   const [state, formAction, pending] = React.useActionState<WaitlistState, FormData>(
@@ -119,12 +119,12 @@ export function WaitlistForm() {
   if (state.status === "success") {
     const c = successCopy[state.intent];
     return (
-      <div role="status" className="rounded-3xl border border-violet/40 bg-violet/[0.08] p-8 text-center">
+      <div role="status" className="rounded-3xl border border-violet/30 bg-violet-soft p-8 text-center">
         <CheckCircle2 className="mx-auto size-10 text-violet" aria-hidden />
-        <p className="mt-4 text-xl font-semibold tracking-tight text-paper">
+        <p className="mt-4 text-xl font-semibold tracking-tight text-ink">
           {state.duplicate ? "You're already on the list" : c.title}
         </p>
-        <p className="mx-auto mt-2 max-w-sm text-[15px] text-paper/60">
+        <p className="mx-auto mt-2 max-w-sm text-[15px] text-graphite">
           {state.duplicate ? "We already have your request — no need to submit again." : c.body}
         </p>
       </div>
@@ -147,18 +147,18 @@ export function WaitlistForm() {
         }
       }}
       onChange={revalidate}
-      className="relative space-y-5 rounded-3xl border border-white/10 bg-[#0b0b0e] p-6 sm:p-8"
+      className="relative space-y-5 rounded-3xl border border-rule bg-white p-6 shadow-[0_30px_80px_-40px_rgb(0_0_0/0.25)] sm:p-8"
       aria-describedby={state.status === "error" ? "waitlist-form-error" : undefined}
     >
       <fieldset>
-        <legend className="mb-2 text-sm font-medium text-paper">I&apos;d like to</legend>
-        <div className="grid grid-cols-3 gap-1 rounded-full bg-white/[0.05] p-1">
+        <legend className="mb-2 text-sm font-medium text-ink">I&apos;d like to</legend>
+        <div className="grid grid-cols-3 gap-1 rounded-full bg-paper p-1 ring-1 ring-rule">
           {intents.map((i) => (
             <label
               key={i}
               className={cn(
                 "cursor-pointer rounded-full px-2 py-2 text-center text-[13px] font-medium transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-violet",
-                intent === i ? "bg-paper text-ink" : "text-paper/60 hover:text-paper",
+                intent === i ? "bg-white text-ink shadow-sm ring-1 ring-rule" : "text-graphite hover:text-ink",
               )}
             >
               <input
@@ -216,7 +216,7 @@ export function WaitlistForm() {
               id="wl-type"
               name="businessType"
               defaultValue=""
-              className={cn(inputCls, "appearance-none pr-10 [&>option]:bg-ink")}
+              className={cn(inputCls, "appearance-none pr-10 [&>option]:bg-white")}
               aria-invalid={!!errors.businessType}
               aria-describedby={errors.businessType ? "wl-type-error" : undefined}
             >
@@ -229,7 +229,7 @@ export function WaitlistForm() {
                 </option>
               ))}
             </select>
-            <ChevronDown className="pointer-events-none absolute right-3.5 top-1/2 size-4 -translate-y-1/2 text-paper/40" aria-hidden />
+            <ChevronDown className="pointer-events-none absolute right-3.5 top-1/2 size-4 -translate-y-1/2 text-ink/40" aria-hidden />
           </div>
         </Field>
       </div>
@@ -255,7 +255,7 @@ export function WaitlistForm() {
       </div>
 
       {state.status === "error" && (
-        <p id="waitlist-form-error" role="alert" className="rounded-xl bg-[#ff6b5e]/10 px-4 py-3 text-sm text-[#ffb3ab]">
+        <p id="waitlist-form-error" role="alert" className="rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
           {state.message}
         </p>
       )}
@@ -265,7 +265,7 @@ export function WaitlistForm() {
           {pending && <Loader2 className="size-4 animate-spin" aria-hidden />}
           {pending ? "Sending…" : submitLabel[intent]}
         </button>
-        <p className="text-xs text-paper/40">We&apos;ll only use your details to contact you about Engage OS.</p>
+        <p className="text-xs text-graphite">We&apos;ll only use your details to contact you about Engage OS.</p>
       </div>
     </form>
   );

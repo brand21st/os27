@@ -14,6 +14,9 @@ import { Pricing } from "@/components/site/pricing";
 import { Faq } from "@/components/site/faq";
 import { FinalCta } from "@/components/site/final-cta";
 import { Footer } from "@/components/site/footer";
+import { SocialCampaigns } from "@/components/site/social-campaigns";
+import { Cro } from "@/components/site/cro";
+import { Growth } from "@/components/site/growth";
 
 export default function Home() {
   return (
@@ -24,11 +27,14 @@ export default function Home() {
         <Problem />
         <HowItWorks />
         <Features />
+        <SocialCampaigns />
+        <Cro />
         <AiIntelligence />
         <OfflineOnline />
         <Campaigns />
         <Festival />
         <Dashboard />
+        <Growth />
         <Solutions />
         <Integrations />
         <Pricing />

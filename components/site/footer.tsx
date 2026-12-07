@@ -9,6 +9,9 @@ const columns = [
       { label: "Platform", href: "/#platform" },
       { label: "Features", href: "/#features" },
       { label: "AI Intelligence", href: "/#ai" },
+      { label: "Social campaigns", href: "/#social" },
+      { label: "Conversion (CRO)", href: "/#cro" },
+      { label: "Growth engine", href: "/#growth" },
       { label: "Dashboard", href: "/#dashboard" },
       { label: "Pricing", href: "/#pricing" },
     ],
@@ -45,12 +48,12 @@ const columns = [
 
 export function Footer() {
   return (
-    <footer className="dark border-t border-white/10 bg-ink text-paper">
+    <footer className="border-t border-rule bg-white text-ink">
       <Container className="py-16">
         <div className="grid gap-12 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,2fr)]">
           <div>
             <Logo />
-            <p className="mt-5 text-2xl font-semibold tracking-tight text-paper">
+            <p className="mt-5 text-2xl font-semibold tracking-tight text-ink">
               Engage. Understand. Grow.
             </p>
             <ul className="mt-6 flex flex-wrap gap-2" aria-label="Social media">
@@ -60,7 +63,7 @@ export function Footer() {
                     href={s.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex rounded-full border border-white/12 px-3 py-1.5 text-xs text-paper/70 transition-colors hover:border-white/30 hover:text-paper focus-visible:outline-2 focus-visible:outline-violet"
+                    className="inline-flex rounded-full border border-rule px-3 py-1.5 text-xs text-ink/80 transition-colors hover:border-ink/25 hover:text-ink focus-visible:outline-2 focus-visible:outline-violet"
                   >
                     {s.label}
                   </a>
@@ -77,7 +80,7 @@ export function Footer() {
                     <li key={l.label}>
                       <Link
                         href={l.href}
-                        className="text-sm text-paper/55 transition-colors hover:text-paper focus-visible:outline-2 focus-visible:outline-violet"
+                        className="text-sm text-graphite transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-violet"
                       >
                         {l.label}
                       </Link>
@@ -88,7 +91,7 @@ export function Footer() {
             ))}
           </nav>
         </div>
-        <div className="mt-16 flex flex-col gap-3 border-t border-white/10 pt-8 text-xs text-paper/40 sm:flex-row sm:justify-between">
+        <div className="mt-16 flex flex-col gap-3 border-t border-rule pt-8 text-xs text-ink/45 sm:flex-row sm:justify-between">
           <p>© 2026 Engage OS. All rights reserved.</p>
           <p>Product previews on this site use demo data.</p>
         </div>

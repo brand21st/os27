@@ -1,5 +1,6 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { Reveal } from "./motion";
 
 export function Container({
   className,
@@ -17,13 +18,14 @@ export function Container({
 
 export function Section({
   id,
-  dark,
+  tone = "paper",
   className,
   children,
   labelledBy,
 }: {
   id?: string;
-  dark?: boolean;
+  /** Background: off-white paper (default) or pure white, alternated for rhythm. */
+  tone?: "paper" | "white";
   className?: string;
   children: React.ReactNode;
   labelledBy?: string;
@@ -34,7 +36,7 @@ export function Section({
       aria-labelledby={labelledBy}
       className={cn(
         "relative py-24 sm:py-32",
-        dark ? "dark bg-ink text-paper" : "bg-paper text-ink",
+        tone === "white" ? "bg-white text-ink" : "bg-paper text-ink",
         className,
       )}
     >
@@ -67,17 +69,19 @@ export function SectionHeader({
         className,
       )}
     >
-      <h2
-        id={id}
-        className="type-title text-balance text-[2.5rem] sm:text-5xl lg:text-[3.5rem]"
-      >
-        {title}
-      </h2>
+      <Reveal>
+        <h2
+          id={id}
+          className="type-title text-balance text-[2.5rem] sm:text-5xl lg:text-[3.5rem]"
+        >
+          {title}
+        </h2>
+      </Reveal>
       {(description || aside) && (
-        <div className="max-w-md space-y-5 text-[17px] leading-relaxed text-muted-foreground lg:pb-2">
+        <Reveal delay={0.1} className="max-w-md space-y-5 text-[17px] leading-relaxed text-muted-foreground lg:pb-2">
           {description && <p className="text-pretty">{description}</p>}
           {aside}
-        </div>
+        </Reveal>
       )}
     </div>
   );

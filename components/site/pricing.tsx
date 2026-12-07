@@ -58,7 +58,7 @@ export function Pricing() {
               key={t.name}
               className={cn(
                 "flex flex-col rounded-3xl border p-7 sm:p-8",
-                t.featured ? "dark border-ink bg-ink text-paper" : "border-rule bg-white",
+                t.featured ? "relative border-violet bg-white shadow-[0_30px_80px_-40px_rgb(123_97_255/0.45)] ring-1 ring-violet" : "border-rule bg-white",
               )}
             >
               <div className="flex items-center justify-between">
@@ -69,13 +69,13 @@ export function Pricing() {
                   </span>
                 )}
               </div>
-              <p className={cn("mt-3 text-[15px] leading-relaxed", t.featured ? "text-paper/60" : "text-graphite")}>
+              <p className={cn("mt-3 text-[15px] leading-relaxed", "text-graphite")}>
                 {t.for}
               </p>
-              <p className={cn("mt-8 text-sm", t.featured ? "text-paper/50" : "text-graphite")}>
+              <p className={cn("mt-8 text-sm", "text-graphite")}>
                 Price announced at launch
               </p>
-              <ul className={cn("mt-6 flex-1 space-y-3 border-t pt-6 text-[15px]", t.featured ? "border-white/10" : "border-rule")}>
+              <ul className={cn("mt-6 flex-1 space-y-3 border-t pt-6 text-[15px]", "border-rule")}>
                 {t.features.map((f) => (
                   <li key={f} className="flex items-start gap-2.5">
                     <Check className="mt-0.5 size-4 shrink-0 text-violet" aria-hidden />

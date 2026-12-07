@@ -67,14 +67,14 @@ export function OfflineOnline() {
           description="Every walk-in can become a known, reachable customer. One scan connects the physical visit to everything that happens next."
         />
 
-        <div className="mt-16 rounded-3xl bg-ink p-6 text-paper sm:p-10">
+        <div className="dot-grid-light mt-16 rounded-3xl border border-rule bg-white p-6 shadow-[0_30px_80px_-50px_rgb(0_0_0/0.3)] sm:p-10">
           <ol
             ref={ref}
             className="relative grid gap-6 md:grid-cols-6 md:gap-3"
             aria-label="Offline to online customer journey"
           >
             {/* track: vertical on mobile, horizontal on desktop */}
-            <span aria-hidden className="absolute bottom-6 left-[23px] top-6 w-px bg-white/12 md:bottom-auto md:left-[8.33%] md:right-[8.33%] md:top-[23px] md:h-px md:w-auto" />
+            <span aria-hidden className="absolute bottom-6 left-[23px] top-6 w-px bg-rule md:bottom-auto md:left-[8.33%] md:right-[8.33%] md:top-[23px] md:h-px md:w-auto" />
             <motion.span
               aria-hidden
               className="absolute left-[23px] top-6 hidden w-px origin-top bg-violet max-md:block"
@@ -100,16 +100,16 @@ export function OfflineOnline() {
                       "relative z-10 flex size-12 shrink-0 items-center justify-center rounded-full border transition-all duration-500",
                       on
                         ? "border-violet bg-violet text-white shadow-[0_0_28px_rgb(123_97_255/0.55)]"
-                        : "border-white/15 bg-ink text-paper/40",
+                        : "border-rule bg-white text-ink/35",
                     )}
                   >
                     <j.icon className="size-5" strokeWidth={1.75} aria-hidden />
                   </span>
                   <div className="pt-1.5 md:pt-0">
-                    <p className={cn("text-[15px] font-medium transition-colors duration-500", on ? "text-paper" : "text-paper/40")}>
+                    <p className={cn("text-[15px] font-medium transition-colors duration-500", on ? "text-ink" : "text-ink/40")}>
                       {j.title}
                     </p>
-                    <p className="mt-0.5 text-sm text-paper/45">{j.body}</p>
+                    <p className="mt-0.5 text-sm text-graphite">{j.body}</p>
                   </div>
                 </li>
               );
