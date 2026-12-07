@@ -106,3 +106,8 @@ export function useSaveLoyalty() {
     onError: (e) => toast.error("Couldn’t save the programme", { description: e.message }),
   });
 }
+
+/** Read-only view of the demo programme, for other demo stores (e.g. customers). */
+export function demoLoyaltySnapshot(orgId: string) {
+  return demoPrograms[orgId] ?? null;
+}

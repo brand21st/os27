@@ -1110,3 +1110,78 @@ export interface CampaignLinks {
   rewards: { id: string; name: string; status: string; via: "config" | "eligibility" }[];
   coupons: { id: string; name: string; code: string; status: string }[];
 }
+
+/* ---------- Customers (M3, proposed) ---------- */
+/*
+ * The dashboard never receives raw contact details. `label` is first name + initial, and
+ * contact fields arrive already masked. Full details need a separate, audited endpoint
+ * restricted to the customers.pii permission, which the dashboard does not call.
+ */
+
+export const ConsentChannel = z.enum(["email", "sms", "whatsapp"]);
+export type ConsentChannel = z.infer<typeof ConsentChannel>;
+
+export const CustomerActivity = z.enum(["new", "active", "lapsed"]);
+export type CustomerActivity = z.infer<typeof CustomerActivity>;
+
+export interface CustomerSummary {
+  id: string;
+  label: string;
+  firstSeenAt: string;
+  lastActiveAt: string;
+  /** new = first seen in the last 7 days; lapsed = nothing in the last 21 days. */
+  activity: CustomerActivity;
+  /** null when the customer has never earned or spent points. */
+  loyalty: { tierId: LoyaltyTierId; tierName: string; balance: number; earned: number } | null;
+  counts: { verifiedActions: number; rewardsClaimed: number; couponsRedeemed: number };
+  /** Current marketing consent per channel. */
+  consent: Record<ConsentChannel, boolean>;
+}
+
+export interface ConsentEvent {
+  id: string;
+  channel: ConsentChannel;
+  granted: boolean;
+  at: string;
+  /** Where it happened: a campaign sign-up, an unsubscribe link, or a staff member. */
+  source: string;
+}
+
+export interface CustomerDetail extends CustomerSummary {
+  contact: { phone: string | null; email: string | null };
+  consentHistory: ConsentEvent[];
+  /** Points to the next tier, or null at the top tier / without a programme. */
+  nextTier: { name: string; pointsNeeded: number } | null;
+}
+
+export type TimelineKind =
+  | "points_earned"
+  | "points_spent"
+  | "points_adjusted"
+  | "reward_claimed"
+  | "reward_redeemed"
+  | "reward_cancelled"
+  | "coupon_redeemed"
+  | "consent";
+
+export interface TimelineItem {
+  id: string;
+  at: string;
+  kind: TimelineKind;
+  title: string;
+  detail: string | null;
+  points: number | null;
+  href: string | null;
+}
+
+export const PointsAdjustmentInput = z.object({
+  direction: z.enum(["add", "remove"]),
+  points: z.coerce
+    .number({ error: "Enter a number" })
+    .int("Whole points only")
+    .min(1, "At least 1 point")
+    .max(10_000, "10,000 points at most per adjustment"),
+  reason: z.string().trim().min(8, "Say why, in a few words").max(200),
+});
+export type PointsAdjustmentInput = z.input<typeof PointsAdjustmentInput>;
+export type PointsAdjustmentParsed = z.output<typeof PointsAdjustmentInput>;

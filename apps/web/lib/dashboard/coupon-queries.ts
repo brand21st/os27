@@ -377,3 +377,21 @@ export function useExportCodes() {
 export function demoCouponsSnapshot(orgId: string): readonly DemoCouponsState["coupons"][number][] {
   return demoState(orgId).coupons;
 }
+
+/** Redeemed codes of manual coupons, with who used them. Reward codes come from claims. */
+export function demoCouponRedemptions(orgId: string) {
+  const s = demoState(orgId);
+  return s.coupons
+    .filter((c) => c.source.kind === "manual")
+    .flatMap((c) =>
+      (s.codes[c.id] ?? [])
+        .filter((x) => x.status === "redeemed" && x.customer && x.redeemedAt)
+        .map((x) => ({
+          coupon: { id: c.id, name: c.name },
+          code: x.code,
+          customer: x.customer!,
+          redeemedAt: x.redeemedAt!,
+          location: x.location,
+        })),
+    );
+}

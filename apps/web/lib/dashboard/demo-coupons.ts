@@ -185,9 +185,15 @@ function generated(org: string, s: Seed, n: number): CouponCode[] {
   const g = s.gen!;
   const out: CouponCode[] = [];
   const created = Date.parse(`${s.createdAt}T09:00:00Z`);
+  // Uses fall inside the coupon's validity window, ending today or on its last day.
+  const end = Math.min(
+    DEMO_NOW - 60_000,
+    s.validUntil ? Date.parse(`${s.validUntil}T20:00:00Z`) : Infinity,
+  );
+  const start = s.validFrom ? Date.parse(`${s.validFrom}T04:00:00Z`) : -Infinity;
   for (let i = 0; i < g.issued; i++) {
     const redeemed = i < g.redeemed;
-    const at = Math.min(DEMO_NOW - 60_000, DEMO_NOW - Math.floor(rand() * g.days * DAY));
+    const at = Math.max(start, end - Math.floor(rand() * g.days * DAY));
     const loc = s.locations[i % s.locations.length];
     // One customer per use, so per-customer limits hold.
     const who = n * 500 + i;
