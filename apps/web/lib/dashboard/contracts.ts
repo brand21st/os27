@@ -1,0 +1,1244 @@
+import { z } from "zod";
+
+/**
+ * Proposed /api/v1 response contracts used by the dashboard.
+ * They move to `packages/validation` once the matching NestJS modules exist (M4–M6),
+ * so the API and the dashboard validate against the same schemas.
+ */
+
+export const DATE_RANGES = [
+  { value: "7d", label: "Last 7 days" },
+  { value: "30d", label: "Last 30 days" },
+  { value: "90d", label: "Last 90 days" },
+] as const;
+export type DateRange = (typeof DATE_RANGES)[number]["value"];
+
+/** measured = counted from events; estimated = modelled; unavailable = not tracked yet. */
+export const Availability = z.enum(["measured", "estimated", "unavailable"]);
+export type Availability = z.infer<typeof Availability>;
+
+export const MetricKey = z.enum([
+  "customers",
+  "engagements",
+  "qr_scans",
+  "verified_visits",
+  "active_campaigns",
+  "conversion_rate",
+  "returning_customers",
+  "reward_redemptions",
+]);
+export type MetricKey = z.infer<typeof MetricKey>;
+
+export const Metric = z.object({
+  key: MetricKey,
+  value: z.number().nullable(),
+  /** Same metric for the previous period of equal length; null when not comparable. */
+  previousValue: z.number().nullable(),
+  unit: z.enum(["count", "percent"]),
+  availability: Availability,
+  /** One point per day in the period, oldest first. */
+  trend: z.array(z.number()),
+});
+export type Metric = z.infer<typeof Metric>;
+
+export const CampaignStatus = z.enum([
+  "draft",
+  "scheduled",
+  "active",
+  "paused",
+  "completed",
+  "archived",
+]);
+export type CampaignStatus = z.infer<typeof CampaignStatus>;
+
+export const CampaignType = z.enum([
+  "treasure_hunt",
+  "scan_and_win",
+  "digital_passport",
+  "spin_and_win",
+  "loyalty",
+  "referral",
+  "photo_challenge",
+  "creative_contest",
+  "quiz",
+  "feedback",
+  "coupon",
+]);
+export type CampaignType = z.infer<typeof CampaignType>;
+
+export const CampaignSummary = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: CampaignType,
+  status: CampaignStatus,
+  participants: z.number(),
+  engagements: z.number(),
+  verifiedConversions: z.number(),
+  budget: z.object({ amount: z.number(), currency: z.string() }).nullable(),
+  startsAt: z.string().nullable(),
+  endsAt: z.string().nullable(),
+  configVersion: z.number().int(),
+  updatedAt: z.string(),
+});
+export type CampaignSummary = z.infer<typeof CampaignSummary>;
+
+export const OverviewResponse = z.object({
+  period: z.object({ from: z.string(), to: z.string() }),
+  metrics: z.array(Metric),
+  growth: z.array(z.object({ date: z.string(), customers: z.number(), engagements: z.number() })),
+  activeCampaigns: z.array(CampaignSummary),
+  funnel: z.array(z.object({ stage: z.string(), count: z.number() })),
+  activity: z.array(
+    z.object({
+      id: z.string(),
+      at: z.string(),
+      kind: z.enum(["joined", "scan", "visit_verified", "reward_claimed", "reward_redeemed"]),
+      /** Already masked by the API (e.g. "Priya S."). The dashboard never receives raw PII here. */
+      customerLabel: z.string(),
+      detail: z.string(),
+    }),
+  ),
+});
+export type OverviewResponse = z.infer<typeof OverviewResponse>;
+
+export const Recommendation = z.object({
+  id: z.string(),
+  kind: z.enum([
+    "repeat_visits",
+    "loyalty_campaign",
+    "reengage_inactive",
+    "campaign_conversion",
+    "reward_distribution",
+    "top_locations",
+  ]),
+  title: z.string(),
+  evidence: z.array(z.object({ label: z.string(), value: z.string() })),
+  objective: z.string(),
+  suggestedAction: z.string(),
+  analysisPeriod: z.object({ from: z.string(), to: z.string() }),
+  priority: z.enum(["high", "medium", "low"]),
+  approval: z.enum(["pending", "approved", "dismissed"]),
+  /** true when the item is illustrative rather than derived from this organisation's data. */
+  isExample: z.boolean(),
+});
+export type Recommendation = z.infer<typeof Recommendation>;
+
+export const Paginated = <T extends z.ZodType>(item: T) =>
+  z.object({
+    items: z.array(item),
+    page: z.number().int(),
+    pageSize: z.number().int(),
+    total: z.number().int(),
+  });
+export interface Page<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
+/* ---------- Campaign configuration (wizard output, versioned) ---------- */
+
+export const CAMPAIGN_OBJECTIVES = [
+  { value: "acquire", label: "Acquire new customers", hint: "Bring first-time visitors in." },
+  { value: "repeat", label: "Drive repeat visits", hint: "Turn visitors into regulars." },
+  { value: "footfall", label: "Increase store footfall", hint: "Move people between locations." },
+  { value: "social", label: "Grow social audience", hint: "Follows, reviews and shares." },
+  { value: "feedback", label: "Collect feedback", hint: "Hear from customers after a visit." },
+  { value: "sales", label: "Lift sales", hint: "Coupons and offers that convert." },
+] as const;
+
+export const CampaignConfig = z.object({
+  schemaVersion: z.literal(1),
+  objective: z.enum(["acquire", "repeat", "footfall", "social", "feedback", "sales"]),
+  type: CampaignType,
+  name: z.string().trim().min(3, "Use at least 3 characters").max(80),
+  audience: z.object({
+    scope: z.enum(["everyone", "new", "returning", "segment"]),
+    segmentId: z.string().optional(),
+    requireMarketingConsent: z.boolean(),
+  }),
+  rules: z
+    .object({
+      startsAt: z.string().min(1, "Choose a start date"),
+      endsAt: z.string().min(1, "Choose an end date"),
+      maxParticipationsPerCustomer: z.coerce.number().int().min(1).max(100),
+      verification: z.enum(["merchant_confirm", "rotating_qr", "purchase_receipt"]),
+    })
+    .refine((r) => r.endsAt >= r.startsAt, {
+      message: "End date must be on or after the start date",
+      path: ["endsAt"],
+    }),
+  locationIds: z.array(z.string()).min(1, "Add at least one location"),
+  rewards: z.object({
+    pointsPerAction: z.coerce.number().int().min(0).max(10_000),
+    rewardIds: z.array(z.string()),
+  }),
+  branding: z.object({
+    headline: z.string().trim().min(3, "Add a short headline").max(60),
+    accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use a hex colour like #7B61FF"),
+  }),
+});
+export type CampaignConfig = z.infer<typeof CampaignConfig>;
+export type CampaignConfigInput = z.input<typeof CampaignConfig>;
+
+/* ---------- Businesses and locations (M3) ---------- */
+/*
+ * Column names and enums mirror insforge/migrations/*_platform-foundation.sql.
+ * Fields marked "proposed" are in the product spec but not yet in that migration; they need a
+ * follow-up migration before the API can return them, so the UI treats them as optional.
+ */
+
+export const BusinessStatus = z.enum(["pending", "active", "suspended", "archived"]);
+export type BusinessStatus = z.infer<typeof BusinessStatus>;
+
+export const BUSINESS_CATEGORIES = [
+  "Café & restaurant",
+  "Retail",
+  "Fashion",
+  "Grocery",
+  "Health & beauty",
+  "Services",
+  "Entertainment",
+  "Other",
+] as const;
+
+export const OpeningHours = z.array(
+  z.object({
+    day: z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]),
+    opens: z.string().nullable(),
+    closes: z.string().nullable(),
+  }),
+);
+
+export const BusinessSummary = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  category: z.string().nullable(),
+  description: z.string().nullable(),
+  status: BusinessStatus,
+  createdAt: z.string(),
+  /** proposed */
+  logoUrl: z.string().nullable().optional(),
+  /** proposed */
+  contact: z
+    .object({
+      phone: z.string().nullable(),
+      email: z.string().nullable(),
+      website: z.string().nullable(),
+    })
+    .nullable()
+    .optional(),
+  /** proposed */
+  openingHours: OpeningHours.nullable().optional(),
+  stats: z.object({
+    locations: z.number().int(),
+    activeCampaigns: z.number().int(),
+    /** Last 30 days; null until analytics (M6) is live. */
+    verifiedVisits30d: z.number().int().nullable(),
+  }),
+});
+export type BusinessSummary = z.infer<typeof BusinessSummary>;
+
+export const LocationStatus = z.enum(["active", "inactive"]);
+export type LocationStatus = z.infer<typeof LocationStatus>;
+
+export const LocationSummary = z.object({
+  id: z.string(),
+  businessId: z.string(),
+  businessName: z.string(),
+  name: z.string(),
+  address: z.string().nullable(),
+  latitude: z.number().nullable(),
+  longitude: z.number().nullable(),
+  timezone: z.string(),
+  status: LocationStatus,
+  stats: z.object({
+    checkpoints: z.number().int(),
+    staff: z.number().int(),
+    verifiedVisits30d: z.number().int().nullable(),
+    qrScans30d: z.number().int().nullable(),
+  }),
+  campaigns: z.array(
+    z.object({ id: z.string(), name: z.string(), verifiedVisits: z.number().int() }),
+  ),
+});
+export type LocationSummary = z.infer<typeof LocationSummary>;
+
+const slugPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+export const BusinessInput = z.object({
+  name: z.string().trim().min(1, "Enter the business name").max(200),
+  slug: z.string().trim().regex(slugPattern, "Use lowercase letters, numbers and hyphens (max 63)"),
+  category: z.string().min(1, "Choose a category"),
+  description: z.string().trim().max(500, "Keep it under 500 characters"),
+  contact: z.object({
+    phone: z
+      .string()
+      .trim()
+      .regex(/^$|^\+?[0-9 ()-]{7,20}$/, "Enter a valid phone number"),
+    email: z.union([z.literal(""), z.string().trim().email("Enter a valid email")]),
+    website: z.union([z.literal(""), z.string().trim().url("Include https://")]),
+  }),
+});
+export type BusinessInput = z.infer<typeof BusinessInput>;
+
+const coord = (min: number, max: number, label: string) =>
+  z
+    .string()
+    .trim()
+    .refine((v) => v === "" || (!Number.isNaN(Number(v)) && Number(v) >= min && Number(v) <= max), {
+      message: `${label} must be between ${min} and ${max}`,
+    });
+
+export const LocationInput = z
+  .object({
+    businessId: z.string().min(1, "Choose a business"),
+    name: z.string().trim().min(1, "Enter a location name").max(200),
+    address: z.string().trim().max(300),
+    latitude: coord(-90, 90, "Latitude"),
+    longitude: coord(-180, 180, "Longitude"),
+    timezone: z.string().min(1),
+  })
+  .refine((v) => (v.latitude === "") === (v.longitude === ""), {
+    message: "Enter both latitude and longitude, or neither",
+    path: ["longitude"],
+  });
+export type LocationInput = z.infer<typeof LocationInput>;
+
+export function slugify(name: string) {
+  return name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 63)
+    .replace(/-+$/, "");
+}
+
+/* ---------------- Smart QR codes (M4) ----------------
+ * Proposed: no qr_codes table exists yet. A QR code always encodes a short link
+ * (`shortUrl`) owned by Engage OS; the destination behind it can change without reprinting.
+ */
+
+export const QrType = z.enum(["campaign", "business", "location", "checkpoint", "coupon"]);
+export type QrType = z.infer<typeof QrType>;
+
+export const QrStatus = z.enum(["active", "disabled"]);
+export type QrStatus = z.infer<typeof QrStatus>;
+
+export const QrEcc = z.enum(["M", "Q"]);
+export type QrEcc = z.infer<typeof QrEcc>;
+
+/** Dark, high-contrast colours only, so every printed code stays scannable. */
+export const QR_COLORS = [
+  { value: "#000000", label: "Black" },
+  { value: "#1e1b4b", label: "Ink" },
+  { value: "#4c1d95", label: "Violet" },
+  { value: "#14532d", label: "Forest" },
+  { value: "#7f1d1d", label: "Maroon" },
+] as const;
+
+const ref = z.object({ id: z.string(), name: z.string() });
+
+export const QrCodeSummary = z.object({
+  id: z.string(),
+  /** Short code in the link, e.g. "K7P2QX". */
+  code: z.string(),
+  shortUrl: z.string(),
+  type: QrType,
+  label: z.string(),
+  status: QrStatus,
+  createdAt: z.string(),
+  campaign: ref.nullable(),
+  business: ref.nullable(),
+  location: ref.nullable(),
+  /** checkpoint codes only */
+  checkpointName: z.string().nullable(),
+  /** coupon codes only */
+  couponCode: z.string().nullable(),
+  destination: z.object({
+    kind: z.enum(["default", "custom"]),
+    /** Absolute URL the short link redirects to. */
+    url: z.string(),
+  }),
+  style: z.object({ color: z.string(), ecc: QrEcc }),
+  stats: z.object({
+    /** Last 30 days. Scans count every scan; unique visitors are distinct people. */
+    scans30d: z.number().int().nullable(),
+    uniqueVisitors30d: z.number().int().nullable(),
+    /** Location and checkpoint codes only; null for other types or until M6. */
+    verifiedVisits30d: z.number().int().nullable(),
+  }),
+});
+export type QrCodeSummary = z.infer<typeof QrCodeSummary>;
+
+export const QrAnalytics = z.object({
+  range: z.enum(["7d", "30d", "90d"]),
+  totals: z.object({
+    scans: z.number().int(),
+    uniqueVisitors: z.number().int(),
+    verifiedVisits: z.number().int().nullable(),
+  }),
+  series: z.array(
+    z.object({
+      date: z.string(),
+      scans: z.number().int(),
+      uniqueVisitors: z.number().int(),
+      verifiedVisits: z.number().int().nullable(),
+    }),
+  ),
+});
+export type QrAnalytics = z.infer<typeof QrAnalytics>;
+
+/** Which types can verify a visit (staff confirm or rotating code at a physical place). */
+export const QR_VERIFIES_VISITS: Record<QrType, boolean> = {
+  campaign: false,
+  business: false,
+  location: true,
+  checkpoint: true,
+  coupon: false,
+};
+
+const httpsUrl = z
+  .string()
+  .trim()
+  .refine((v) => {
+    try {
+      return new URL(v).protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "Enter a full https:// link");
+
+export const QrDestinationInput = z
+  .object({
+    kind: z.enum(["default", "custom"]),
+    customUrl: z.string().trim(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.kind === "custom" && !httpsUrl.safeParse(v.customUrl).success) {
+      ctx.addIssue({ code: "custom", path: ["customUrl"], message: "Enter a full https:// link" });
+    }
+  });
+export type QrDestinationInput = z.infer<typeof QrDestinationInput>;
+
+export const QrInput = z
+  .object({
+    type: QrType,
+    label: z.string().trim().min(1, "Give the code a name").max(80, "Keep it under 80 characters"),
+    campaignId: z.string(),
+    businessId: z.string(),
+    locationId: z.string(),
+    checkpointName: z.string().trim().max(60),
+    couponCode: z.string().trim().toUpperCase(),
+    destination: z.object({ kind: z.enum(["default", "custom"]), customUrl: z.string().trim() }),
+    color: z.string(),
+    ecc: QrEcc,
+  })
+  .superRefine((v, ctx) => {
+    const need = (field: "campaignId" | "businessId" | "locationId", message: string) => {
+      if (!v[field]) ctx.addIssue({ code: "custom", path: [field], message });
+    };
+    if (v.type === "campaign" || v.type === "checkpoint" || v.type === "coupon")
+      need("campaignId", "Choose a campaign");
+    if (v.type === "business") need("businessId", "Choose a business");
+    if (v.type === "location" || v.type === "checkpoint") need("locationId", "Choose a location");
+    if (v.type === "checkpoint" && !v.checkpointName)
+      ctx.addIssue({ code: "custom", path: ["checkpointName"], message: "Name the checkpoint" });
+    if (v.type === "coupon" && !/^[A-Z0-9-]{3,24}$/.test(v.couponCode))
+      ctx.addIssue({
+        code: "custom",
+        path: ["couponCode"],
+        message: "3–24 letters, numbers or hyphens",
+      });
+    if (v.type === "checkpoint" && v.destination.kind === "custom")
+      ctx.addIssue({
+        code: "custom",
+        path: ["destination", "customUrl"],
+        message: "Checkpoint codes must open the verification page",
+      });
+    if (v.destination.kind === "custom" && !httpsUrl.safeParse(v.destination.customUrl).success)
+      ctx.addIssue({
+        code: "custom",
+        path: ["destination", "customUrl"],
+        message: "Enter a full https:// link",
+      });
+  });
+export type QrInput = z.infer<typeof QrInput>;
+
+export const QrBulkInput = z
+  .object({
+    type: z.enum(["location", "checkpoint"]),
+    campaignId: z.string(),
+    locationIds: z.array(z.string()).min(1, "Choose at least one location"),
+    perLocation: z.number().int().min(1).max(10),
+    color: z.string(),
+    ecc: QrEcc,
+  })
+  .superRefine((v, ctx) => {
+    if (v.type === "checkpoint" && !v.campaignId)
+      ctx.addIssue({ code: "custom", path: ["campaignId"], message: "Choose a campaign" });
+    if (v.locationIds.length * (v.type === "checkpoint" ? v.perLocation : 1) > 200)
+      ctx.addIssue({
+        code: "custom",
+        path: ["perLocation"],
+        message: "That would create more than 200 codes. Split it into smaller batches.",
+      });
+  });
+export type QrBulkInput = z.infer<typeof QrBulkInput>;
+
+/* ---------------- Treasure hunts (M4) ----------------
+ * Proposed. A hunt is the game configuration behind a treasure-hunt campaign. Points,
+ * verifications and reward claims are written only by the API in atomic transactions;
+ * the dashboard edits configuration and reads results.
+ */
+
+export const HuntStatus = z.enum(["draft", "scheduled", "active", "paused", "completed"]);
+export type HuntStatus = z.infer<typeof HuntStatus>;
+
+export const PhysicalVerification = z.enum(["merchant_confirm", "rotating_qr", "purchase_receipt"]);
+export type PhysicalVerification = z.infer<typeof PhysicalVerification>;
+export const DigitalVerification = z.enum(["quiz", "secret_code"]);
+export type DigitalVerification = z.infer<typeof DigitalVerification>;
+
+export const HuntCheckpoint = z.object({
+  id: z.string(),
+  kind: z.enum(["physical", "digital"]),
+  name: z.string(),
+  clue: z.string(),
+  points: z.number().int(),
+  location: z
+    .object({
+      id: z.string(),
+      name: z.string(),
+      businessId: z.string(),
+      latitude: z.number().nullable(),
+      longitude: z.number().nullable(),
+    })
+    .nullable(),
+  verification: z.union([PhysicalVerification, DigitalVerification]),
+  /** digital quiz only; answers are returned to organisers, never to players */
+  question: z.string().nullable(),
+  answer: z.string().nullable(),
+  /** players who verified this checkpoint; null until analytics (M6) */
+  reached: z.number().int().nullable(),
+});
+export type HuntCheckpoint = z.infer<typeof HuntCheckpoint>;
+
+export const HuntRules = z.object({
+  order: z.enum(["any", "sequential"]),
+  /** checkpoints needed to finish; null = all of them */
+  required: z.number().int().nullable(),
+  completionBonus: z.number().int(),
+});
+
+export const HuntReward = z.object({
+  enabled: z.boolean(),
+  description: z.string(),
+  minCheckpoints: z.number().int(),
+  /** null = unlimited */
+  quantity: z.number().int().nullable(),
+});
+
+export const HuntLeaderboard = z.object({
+  enabled: z.boolean(),
+  rankBy: z.enum(["points", "checkpoints", "fastest"]),
+  visibility: z.enum(["public", "participants"]),
+  display: z.enum(["nickname", "anonymous"]),
+});
+
+export const TreasureHunt = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  status: HuntStatus,
+  startsAt: z.string().nullable(),
+  endsAt: z.string().nullable(),
+  campaign: z.object({ id: z.string(), name: z.string() }).nullable(),
+  businesses: z.array(z.object({ id: z.string(), name: z.string() })),
+  checkpoints: z.array(HuntCheckpoint),
+  rules: HuntRules,
+  reward: HuntReward,
+  leaderboard: HuntLeaderboard,
+  stats: z.object({
+    participants: z.number().int().nullable(),
+    completions: z.number().int().nullable(),
+    verifiedVisits: z.number().int().nullable(),
+  }),
+  updatedAt: z.string(),
+});
+export type TreasureHunt = z.infer<typeof TreasureHunt>;
+
+export const LeaderboardEntry = z.object({
+  rank: z.number().int(),
+  /** nickname the player chose, or "Player 1234" when the hunt shows anonymous names */
+  player: z.string(),
+  points: z.number().int(),
+  checkpoints: z.number().int(),
+  finishedAt: z.string().nullable(),
+});
+export type LeaderboardEntry = z.infer<typeof LeaderboardEntry>;
+
+const intField = (min: number, max: number, label: string) =>
+  z.coerce
+    .number({ message: `${label} must be a number` })
+    .int(`${label} must be a whole number`)
+    .min(min, `${label} must be at least ${min}`)
+    .max(max, `${label} must be at most ${max}`);
+
+export const HuntCheckpointInput = z
+  .object({
+    id: z.string().optional(),
+    kind: z.enum(["physical", "digital"]),
+    name: z.string().trim().min(1, "Name the checkpoint").max(60),
+    clue: z.string().trim().max(200, "Keep the clue under 200 characters"),
+    points: intField(0, 10_000, "Points"),
+    locationId: z.string(),
+    verification: z.union([PhysicalVerification, DigitalVerification]),
+    question: z.string().trim().max(200),
+    answer: z.string().trim().max(60),
+  })
+  .superRefine((c, ctx) => {
+    if (c.kind === "physical") {
+      if (!c.locationId)
+        ctx.addIssue({ code: "custom", path: ["locationId"], message: "Choose a location" });
+      if (!PhysicalVerification.safeParse(c.verification).success)
+        ctx.addIssue({
+          code: "custom",
+          path: ["verification"],
+          message: "Choose how it’s verified",
+        });
+    } else {
+      if (!DigitalVerification.safeParse(c.verification).success)
+        ctx.addIssue({
+          code: "custom",
+          path: ["verification"],
+          message: "Choose how it’s verified",
+        });
+      if (c.verification === "quiz" && !c.question)
+        ctx.addIssue({ code: "custom", path: ["question"], message: "Write the question" });
+      if (!c.answer)
+        ctx.addIssue({
+          code: "custom",
+          path: ["answer"],
+          message: c.verification === "quiz" ? "Add the answer" : "Set the secret code",
+        });
+    }
+  });
+export type HuntCheckpointInput = z.input<typeof HuntCheckpointInput>;
+
+export const HuntInput = z
+  .object({
+    name: z.string().trim().min(3, "Use at least 3 characters").max(80),
+    description: z.string().trim().max(500, "Keep it under 500 characters"),
+    startsAt: z.string(),
+    endsAt: z.string(),
+    businessIds: z.array(z.string()).min(1, "Choose at least one participating business"),
+    checkpoints: z.array(HuntCheckpointInput).max(50, "A hunt can have up to 50 checkpoints"),
+    rules: z.object({
+      order: z.enum(["any", "sequential"]),
+      requireAll: z.boolean(),
+      required: intField(1, 50, "Checkpoints needed"),
+      completionBonus: intField(0, 10_000, "Completion bonus"),
+    }),
+    reward: z.object({
+      enabled: z.boolean(),
+      description: z.string().trim().max(120),
+      minCheckpoints: intField(1, 50, "Checkpoints needed"),
+      limited: z.boolean(),
+      quantity: intField(1, 1_000_000, "Quantity"),
+    }),
+    leaderboard: HuntLeaderboard,
+  })
+  .superRefine((h, ctx) => {
+    if (h.startsAt && h.endsAt && h.endsAt < h.startsAt)
+      ctx.addIssue({
+        code: "custom",
+        path: ["endsAt"],
+        message: "End date must be after the start",
+      });
+    if (!h.rules.requireAll && h.rules.required > h.checkpoints.length)
+      ctx.addIssue({
+        code: "custom",
+        path: ["rules", "required"],
+        message: `There are only ${h.checkpoints.length} checkpoints`,
+      });
+    if (h.reward.enabled && !h.reward.description)
+      ctx.addIssue({
+        code: "custom",
+        path: ["reward", "description"],
+        message: "Describe the reward",
+      });
+    if (h.reward.enabled && h.reward.minCheckpoints > Math.max(h.checkpoints.length, 1))
+      ctx.addIssue({
+        code: "custom",
+        path: ["reward", "minCheckpoints"],
+        message: `There are only ${h.checkpoints.length} checkpoints`,
+      });
+  });
+export type HuntInput = z.input<typeof HuntInput>;
+export type HuntInputParsed = z.output<typeof HuntInput>;
+
+/** Extra checks before a hunt can go live. Drafts may be incomplete. */
+export function huntPublishIssues(h: {
+  checkpoints: { kind: string }[];
+  startsAt?: string | null;
+  endsAt?: string | null;
+}): string[] {
+  const issues: string[] = [];
+  if (h.checkpoints.length < 2) issues.push("Add at least two checkpoints.");
+  if (!h.startsAt || !h.endsAt) issues.push("Set a start and end date.");
+  if (h.checkpoints.every((c) => c.kind === "digital"))
+    issues.push("Add at least one physical checkpoint, so the hunt brings people to a place.");
+  return issues;
+}
+
+/* ---------------- Rewards, claims and the points ledger (M5) ----------------
+ * Proposed. Claims, redemptions, inventory changes and points are written only by the API,
+ * each in one Postgres transaction (ledger append + guarded inventory UPDATE + domain event).
+ * The dashboard edits reward configuration and reads results.
+ */
+
+export const RewardType = z.enum([
+  "physical_gift",
+  "discount_coupon",
+  "digital",
+  "points",
+  "sponsor",
+  "loyalty_benefit",
+]);
+export type RewardType = z.infer<typeof RewardType>;
+
+export const RewardStatus = z.enum(["draft", "active", "paused", "archived"]);
+export type RewardStatus = z.infer<typeof RewardStatus>;
+
+export const EligibilityCondition = z.enum([
+  "points_balance",
+  "verified_visits",
+  "unique_businesses",
+  "verified_purchases",
+  "campaign_joined",
+  "hunt_completed",
+  "loyalty_tier",
+]);
+export type EligibilityCondition = z.infer<typeof EligibilityCondition>;
+
+export const LOYALTY_TIERS = ["bronze", "silver", "gold"] as const;
+
+export interface EligibilityRule {
+  type: EligibilityCondition;
+  /** Minimum count or balance for numeric conditions. */
+  min: number | null;
+  /** Look-back window in days for visit and purchase counts; null means all time. */
+  days: number | null;
+  /** Campaign id, hunt id or loyalty tier, depending on the condition. */
+  refId: string | null;
+  refName: string | null;
+}
+
+export interface RewardInventory {
+  /** null = unlimited. */
+  total: number | null;
+  /** null when unlimited. */
+  available: number | null;
+  /** Held while a claim is being confirmed. Released automatically if not confirmed. */
+  reserved: number;
+  /** Claimed and waiting to be redeemed. */
+  claimed: number;
+  redeemed: number;
+}
+
+export interface Reward {
+  id: string;
+  name: string;
+  description: string;
+  type: RewardType;
+  status: RewardStatus;
+  /** Points a customer spends to claim it. 0 = free once eligible. */
+  pointsCost: number;
+  discount: { kind: "percent" | "amount"; value: number; minSpend: number | null } | null;
+  /** For "points" rewards: the points granted. */
+  pointsAmount: number | null;
+  sponsor: string | null;
+  fulfilment: "pickup" | "digital" | "automatic";
+  redeemAt: { id: string; name: string }[];
+  perCustomerLimit: number;
+  claimValidDays: number;
+  validFrom: string | null;
+  validUntil: string | null;
+  eligibility: { match: "all" | "any"; rules: EligibilityRule[] };
+  inventory: RewardInventory;
+  updatedAt: string;
+}
+
+export const ClaimStatus = z.enum(["reserved", "claimed", "redeemed", "expired", "cancelled"]);
+export type ClaimStatus = z.infer<typeof ClaimStatus>;
+
+export interface RewardClaim {
+  id: string;
+  reward: { id: string; name: string; type: RewardType };
+  /** Display label only (first name + initial, or a nickname). Never a phone or email. */
+  customer: { id: string; label: string };
+  status: ClaimStatus;
+  pointsSpent: number;
+  claimedAt: string;
+  expiresAt: string | null;
+  redeemedAt: string | null;
+  location: { id: string; name: string } | null;
+  verifiedBy: string | null;
+  method: "token_scan" | "staff_code" | "automatic" | null;
+  cancelledReason: string | null;
+}
+
+export const LedgerReason = z.enum([
+  "checkpoint_verified",
+  "campaign_rule",
+  "reward_claim",
+  "claim_refund",
+  "points_reward",
+  "adjustment",
+  "expiry",
+]);
+export type LedgerReason = z.infer<typeof LedgerReason>;
+
+export interface LedgerEntry {
+  id: string;
+  customer: { id: string; label: string };
+  delta: number;
+  balanceAfter: number;
+  reason: LedgerReason;
+  source: string;
+  createdAt: string;
+}
+
+export interface Paged<T> {
+  items: T[];
+  total: number;
+}
+
+const optInt = (min: number, msg: string) => z.coerce.number({ error: msg }).int(msg).min(min, msg);
+
+export const EligibilityRuleInput = z
+  .object({
+    type: EligibilityCondition,
+    min: z.coerce.number().int().min(0).optional(),
+    days: z.coerce.number().int().min(0).optional(),
+    refId: z.string(),
+  })
+  .superRefine((r, ctx) => {
+    const numeric = !["campaign_joined", "hunt_completed", "loyalty_tier"].includes(r.type);
+    if (numeric && (!r.min || r.min < 1))
+      ctx.addIssue({ code: "custom", path: ["min"], message: "Enter 1 or more" });
+    if (!numeric && !r.refId)
+      ctx.addIssue({ code: "custom", path: ["refId"], message: "Choose one" });
+  });
+
+export const RewardInput = z
+  .object({
+    name: z.string().trim().min(2, "Give the reward a name").max(80),
+    description: z.string().trim().max(300),
+    type: RewardType,
+    pointsCost: optInt(0, "0 or more"),
+    discountKind: z.enum(["percent", "amount"]),
+    discountValue: z.coerce.number().min(0),
+    minSpend: z.coerce.number().min(0),
+    pointsAmount: z.coerce.number().int().min(0),
+    sponsor: z.string().trim().max(80),
+    fulfilment: z.enum(["pickup", "digital", "automatic"]),
+    redeemAt: z.array(z.string()),
+    unlimited: z.boolean(),
+    total: z.coerce.number().int().min(0),
+    perCustomerLimit: optInt(1, "At least 1"),
+    claimValidDays: optInt(1, "At least 1 day"),
+    validFrom: z.string(),
+    validUntil: z.string(),
+    match: z.enum(["all", "any"]),
+    rules: z.array(EligibilityRuleInput).max(8, "Up to 8 conditions"),
+  })
+  .superRefine((r, ctx) => {
+    const issue = (path: string, message: string) =>
+      ctx.addIssue({ code: "custom", path: [path], message });
+    if (r.type === "discount_coupon") {
+      if (r.discountValue <= 0) issue("discountValue", "Enter the discount");
+      if (r.discountKind === "percent" && r.discountValue > 100)
+        issue("discountValue", "100% at most");
+    }
+    if (r.type === "points" && r.pointsAmount < 1) issue("pointsAmount", "Enter the points");
+    if (r.type === "sponsor" && !r.sponsor) issue("sponsor", "Name the sponsor");
+    if (r.fulfilment === "pickup" && r.redeemAt.length === 0)
+      issue("redeemAt", "Choose at least one location");
+    if (!r.unlimited && r.total < 1) issue("total", "Enter at least 1");
+    if (r.validFrom && r.validUntil && r.validUntil < r.validFrom)
+      issue("validUntil", "Ends before it starts");
+  });
+export type RewardInput = z.input<typeof RewardInput>;
+export type RewardInputParsed = z.output<typeof RewardInput>;
+
+export const InventoryAdjustInput = z.object({
+  change: z.coerce
+    .number({ error: "Enter a number" })
+    .int("Whole numbers only")
+    .refine((n) => n !== 0, "Enter a change other than 0"),
+  reason: z.string().trim().min(3, "Say why, for the audit log").max(200),
+});
+export type InventoryAdjustInput = z.input<typeof InventoryAdjustInput>;
+
+/* ---------------- Loyalty programme (M5) ----------------
+ * Proposed. Tier changes and points are computed by the API from the immutable ledger;
+ * the dashboard edits programme settings only.
+ */
+
+export type LoyaltyTierId = (typeof LOYALTY_TIERS)[number];
+
+export interface LoyaltyTier {
+  id: LoyaltyTierId;
+  name: string;
+  /** Points earned (not spent) needed to reach the tier. Bronze is always 0. */
+  threshold: number;
+  /** Earning multiplier, e.g. 1.25 = 25% more points on every earning rule. */
+  multiplier: number;
+  benefits: string[];
+  /** Members in the tier right now. null until analytics (M6) in live mode. */
+  members: number | null;
+}
+
+export const EarningEvent = z.enum([
+  "verified_visit",
+  "verified_purchase",
+  "campaign_joined",
+  "checkpoint_verified",
+]);
+export type EarningEvent = z.infer<typeof EarningEvent>;
+
+export interface EarningRule {
+  event: EarningEvent;
+  enabled: boolean;
+  /** Fixed points, or points per ₹100 spent for purchases. */
+  points: number;
+  /** Max points from this rule per customer per day. null = no cap. */
+  dailyCap: number | null;
+}
+
+export interface LoyaltyProgram {
+  name: string;
+  qualifyBy: "lifetime" | "rolling_12m";
+  expiry: { enabled: boolean; months: number };
+  tiers: LoyaltyTier[];
+  rules: EarningRule[];
+  stats: {
+    members: number | null;
+    pointsIssued30d: number | null;
+    pointsSpent30d: number | null;
+    /** Points sitting in wallets, which customers can still spend. */
+    outstanding: number | null;
+  };
+  updatedAt: string;
+}
+
+const int0 = (msg: string) => z.coerce.number({ error: msg }).int(msg).min(0, msg);
+
+export const LoyaltyInput = z
+  .object({
+    name: z.string().trim().min(2, "Name the programme").max(60),
+    qualifyBy: z.enum(["lifetime", "rolling_12m"]),
+    expiryEnabled: z.boolean(),
+    expiryMonths: z.coerce.number().int().min(3, "3 months or more").max(60, "60 months at most"),
+    tiers: z
+      .array(
+        z.object({
+          id: z.enum(LOYALTY_TIERS),
+          name: z.string().trim().min(2, "Name the tier").max(30),
+          threshold: int0("0 or more"),
+          multiplier: z.coerce
+            .number({ error: "Enter a number" })
+            .min(1, "At least 1×")
+            .max(5, "5× at most"),
+          benefits: z.array(z.object({ text: z.string().trim().max(120) })).max(8),
+        }),
+      )
+      .length(3),
+    rules: z.array(
+      z.object({
+        event: EarningEvent,
+        enabled: z.boolean(),
+        points: z.coerce.number().int().min(1, "At least 1").max(10_000),
+        capped: z.boolean(),
+        dailyCap: z.coerce.number().int().min(1, "At least 1"),
+      }),
+    ),
+  })
+  .superRefine((v, ctx) => {
+    v.tiers.forEach((t, i) => {
+      if (i === 0 && t.threshold !== 0)
+        ctx.addIssue({
+          code: "custom",
+          path: ["tiers", 0, "threshold"],
+          message: "The first tier starts at 0",
+        });
+      if (i > 0 && t.threshold <= v.tiers[i - 1].threshold)
+        ctx.addIssue({
+          code: "custom",
+          path: ["tiers", i, "threshold"],
+          message: `Must be more than ${v.tiers[i - 1].name}`,
+        });
+      if (i > 0 && t.multiplier < v.tiers[i - 1].multiplier)
+        ctx.addIssue({
+          code: "custom",
+          path: ["tiers", i, "multiplier"],
+          message: `Can’t be lower than ${v.tiers[i - 1].name}`,
+        });
+    });
+  });
+export type LoyaltyInput = z.input<typeof LoyaltyInput>;
+export type LoyaltyInputParsed = z.output<typeof LoyaltyInput>;
+
+/* ---------------- Coupons (M5) ----------------
+ * Proposed. Codes are generated and validated by the API; a code is redeemed by inserting a
+ * unique redemption row in the same transaction, so a single-use code can't be used twice.
+ */
+
+export const CouponKind = z.enum(["single_use", "shared"]);
+export type CouponKind = z.infer<typeof CouponKind>;
+export const CouponStatus = z.enum(["active", "paused", "ended"]);
+export type CouponStatus = z.infer<typeof CouponStatus>;
+
+export interface CouponSummary {
+  id: string;
+  name: string;
+  kind: CouponKind;
+  /** Shared code, or the prefix of single-use codes. */
+  code: string;
+  source: { kind: "manual" } | { kind: "reward"; id: string; name: string };
+  discount: { kind: "percent" | "amount"; value: number; minSpend: number | null };
+  businesses: { id: string; name: string }[] | "all";
+  campaign: { id: string; name: string } | null;
+  status: CouponStatus;
+  validFrom: string | null;
+  validUntil: string | null;
+  /** Shared codes only. null = unlimited. */
+  usageLimit: number | null;
+  perCustomer: number;
+  stats: { issued: number; redeemed: number; expired: number };
+  createdAt: string;
+}
+
+export interface CouponCode {
+  code: string;
+  status: "issued" | "redeemed" | "expired" | "void";
+  customer: { id: string; label: string } | null;
+  issuedAt: string;
+  redeemedAt: string | null;
+  location: { id: string; name: string } | null;
+  verifiedBy: string | null;
+}
+
+export interface CouponAnalytics {
+  series: { date: string; redeemed: number }[];
+  byLocation: { id: string; name: string; redeemed: number }[];
+}
+
+export const CouponInput = z
+  .object({
+    name: z.string().trim().min(2, "Name the coupon").max(80),
+    kind: CouponKind,
+    code: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9-]{3,20}$/, "3–20 letters, numbers or dashes"),
+    quantity: z.coerce.number().int().min(1, "At least 1").max(5000, "5,000 per batch at most"),
+    discountKind: z.enum(["percent", "amount"]),
+    discountValue: z.coerce.number().min(0),
+    minSpend: z.coerce.number().min(0),
+    scope: z.enum(["all", "some"]),
+    businessIds: z.array(z.string()),
+    campaignId: z.string(),
+    validFrom: z.string(),
+    validUntil: z.string(),
+    limited: z.boolean(),
+    usageLimit: z.coerce.number().int().min(1, "At least 1"),
+    perCustomer: z.coerce.number().int().min(1, "At least 1").max(20),
+  })
+  .superRefine((v, ctx) => {
+    const issue = (path: string, message: string) =>
+      ctx.addIssue({ code: "custom", path: [path], message });
+    if (v.discountValue <= 0) issue("discountValue", "Enter the discount");
+    if (v.discountKind === "percent" && v.discountValue > 100)
+      issue("discountValue", "100% at most");
+    if (v.scope === "some" && v.businessIds.length === 0)
+      issue("businessIds", "Choose at least one business");
+    if (v.validFrom && v.validUntil && v.validUntil < v.validFrom)
+      issue("validUntil", "Ends before it starts");
+  });
+export type CouponInput = z.input<typeof CouponInput>;
+export type CouponInputParsed = z.output<typeof CouponInput>;
+
+/* ---------- Campaign detail (M4, proposed) ---------- */
+/*
+ * GET /campaigns/:id returns the summary plus the current config and its version history.
+ * Saving a change (PUT /campaigns/:id/config) never edits a version in place: the API writes
+ * version N+1 in one transaction, and actions already recorded keep the version they ran under.
+ */
+
+export interface CampaignVersion {
+  version: number;
+  savedAt: string;
+  /** Display name of the team member, resolved by the API. */
+  savedBy: string;
+  /** Top-level config sections that differ from the previous version. Empty for version 1. */
+  changed: string[];
+}
+
+export interface CampaignDetail extends CampaignSummary {
+  /** null when the campaign was created before configs were versioned. */
+  config: CampaignConfig | null;
+  versions: CampaignVersion[];
+}
+
+export interface CampaignAnalytics {
+  /** One row per day the campaign has run, oldest first. Empty before it starts. */
+  daily: { date: string; joined: number; engagements: number; verified: number }[];
+  byLocation: { id: string; name: string; verifiedVisits: number }[];
+}
+
+/** Things in other modules that point at this campaign. */
+export interface CampaignLinks {
+  hunts: { id: string; name: string; status: string }[];
+  qrCodes: { id: string; name: string; type: string; scans: number | null; status: string }[];
+  rewards: { id: string; name: string; status: string; via: "config" | "eligibility" }[];
+  coupons: { id: string; name: string; code: string; status: string }[];
+}
+
+/* ---------- Customers (M3, proposed) ---------- */
+/*
+ * The dashboard never receives raw contact details. `label` is first name + initial, and
+ * contact fields arrive already masked. Full details need a separate, audited endpoint
+ * restricted to the customers.pii permission, which the dashboard does not call.
+ */
+
+export const ConsentChannel = z.enum(["email", "sms", "whatsapp"]);
+export type ConsentChannel = z.infer<typeof ConsentChannel>;
+
+export const CustomerActivity = z.enum(["new", "active", "lapsed"]);
+export type CustomerActivity = z.infer<typeof CustomerActivity>;
+
+export interface CustomerSummary {
+  id: string;
+  label: string;
+  firstSeenAt: string;
+  lastActiveAt: string;
+  /** new = first seen in the last 7 days; lapsed = nothing in the last 21 days. */
+  activity: CustomerActivity;
+  /** null when the customer has never earned or spent points. */
+  loyalty: { tierId: LoyaltyTierId; tierName: string; balance: number; earned: number } | null;
+  counts: { verifiedActions: number; rewardsClaimed: number; couponsRedeemed: number };
+  /** Current marketing consent per channel. */
+  consent: Record<ConsentChannel, boolean>;
+}
+
+export interface ConsentEvent {
+  id: string;
+  channel: ConsentChannel;
+  granted: boolean;
+  at: string;
+  /** Where it happened: a campaign sign-up, an unsubscribe link, or a staff member. */
+  source: string;
+}
+
+export interface CustomerDetail extends CustomerSummary {
+  contact: { phone: string | null; email: string | null };
+  consentHistory: ConsentEvent[];
+  /** Points to the next tier, or null at the top tier / without a programme. */
+  nextTier: { name: string; pointsNeeded: number } | null;
+}
+
+export type TimelineKind =
+  | "points_earned"
+  | "points_spent"
+  | "points_adjusted"
+  | "reward_claimed"
+  | "reward_redeemed"
+  | "reward_cancelled"
+  | "coupon_redeemed"
+  | "consent";
+
+export interface TimelineItem {
+  id: string;
+  at: string;
+  kind: TimelineKind;
+  title: string;
+  detail: string | null;
+  points: number | null;
+  href: string | null;
+}
+
+export const PointsAdjustmentInput = z.object({
+  direction: z.enum(["add", "remove"]),
+  points: z.coerce
+    .number({ error: "Enter a number" })
+    .int("Whole points only")
+    .min(1, "At least 1 point")
+    .max(10_000, "10,000 points at most per adjustment"),
+  reason: z.string().trim().min(8, "Say why, in a few words").max(200),
+});
+export type PointsAdjustmentInput = z.input<typeof PointsAdjustmentInput>;
+export type PointsAdjustmentParsed = z.output<typeof PointsAdjustmentInput>;
+
+/* ---------- Location and business activity (read-only roll-ups) ---------- */
+
+/** Who was seen at a place, from reward pickups and coupon uses there. */
+export interface PlaceCustomers {
+  total: number;
+  /** Most frequent first, at most 5. */
+  top: { id: string; label: string; visits: number; lastSeenAt: string }[];
+}
+
+export interface LocationActivity {
+  qrCodes: { id: string; name: string; type: string; scans: number | null; status: string }[];
+  checkpoints: {
+    id: string;
+    name: string;
+    points: number;
+    reached: number | null;
+    hunt: { id: string; name: string; status: string };
+  }[];
+  /** Rewards customers can pick up here. */
+  rewards: { id: string; name: string; status: string }[];
+  /** Latest 10; `total` counts all of them. */
+  pickups: {
+    total: number;
+    items: {
+      id: string;
+      reward: { id: string; name: string };
+      customer: { id: string; label: string };
+      redeemedAt: string;
+      verifiedBy: string | null;
+    }[];
+  };
+  couponUses: {
+    total: number;
+    items: {
+      coupon: { id: string; name: string };
+      code: string;
+      customer: { id: string; label: string };
+      redeemedAt: string;
+    }[];
+  };
+  customers: PlaceCustomers;
+}
+
+export interface BusinessActivity {
+  /** Rewards redeemable at one or more of this business's locations. */
+  rewards: { id: string; name: string; status: string; locations: number }[];
+  /** Coupons valid here, either network-wide or naming this business. */
+  coupons: {
+    id: string;
+    name: string;
+    code: string;
+    status: string;
+    scope: "all" | "business";
+  }[];
+  customers: PlaceCustomers;
+}
