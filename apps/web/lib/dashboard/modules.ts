@@ -184,7 +184,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Leaderboards",
         href: "/dashboard/leaderboards",
         icon: Medal,
-        status: "planned",
+        status: "ready",
         milestone: "M6",
         permission: "campaigns.read",
         description: "Live rankings across campaigns and hunts.",

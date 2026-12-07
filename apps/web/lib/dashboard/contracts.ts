@@ -1408,6 +1408,7 @@ export const AuditCategory = z.enum([
   "festival",
   "contests",
   "challenges",
+  "leaderboards",
 ]);
 export type AuditCategory = z.infer<typeof AuditCategory>;
 
@@ -2037,3 +2038,116 @@ export const ChallengeInput = z
   });
 export type ChallengeInput = z.input<typeof ChallengeInput>;
 export type ChallengeInputParsed = z.output<typeof ChallengeInput>;
+
+/* ---------- Leaderboards ---------- */
+
+export type LeaderboardStatus = "draft" | "live" | "closed";
+export type LeaderboardSourceKind = "hunt" | "challenges" | "loyalty";
+export type LeaderboardPeriod = "all_time" | "this_month" | "this_week" | "custom";
+export type LeaderboardRankBy = "points" | "checkpoints" | "fastest";
+
+export type LeaderboardSource =
+  /** Ranks the players of one treasure hunt; it follows the hunt's own dates. */
+  | { kind: "hunt"; hunt: { id: string; name: string }; rankBy: LeaderboardRankBy }
+  /** Counts challenge completions. Empty list = every challenge. */
+  | { kind: "challenges"; challenges: { id: string; name: string }[] }
+  /** Loyalty points earned (not the spendable balance) in the period. */
+  | { kind: "loyalty" };
+
+export interface LeaderboardPrize {
+  fromRank: number;
+  toRank: number;
+  reward: { id: string; name: string };
+}
+
+export interface Leaderboard {
+  id: string;
+  name: string;
+  description: string;
+  status: LeaderboardStatus;
+  source: LeaderboardSource;
+  /** Ignored for hunt boards. Custom uses startsAt/endsAt (YYYY-MM-DD). */
+  period: LeaderboardPeriod;
+  startsAt: string | null;
+  endsAt: string | null;
+  /** How many places are shown. */
+  size: number;
+  /** public = anyone with the link; participants = signed-in players; staff = this dashboard only */
+  visibility: "public" | "participants" | "staff";
+  display: "nickname" | "anonymous";
+  prizes: LeaderboardPrize[];
+  stats: { players: number | null };
+  closedAt: string | null;
+  updatedAt: string;
+}
+
+export interface LeaderboardStanding {
+  rank: number;
+  /** What players see: a nickname, or "Player 1234" when the board is anonymous. */
+  player: string;
+  /** Only returned to staff who can read customers. */
+  customer: { id: string; label: string } | null;
+  score: number;
+  /** e.g. "6 of 6 checkpoints · finished 3 Dec" */
+  detail: string;
+  prize: { id: string; name: string } | null;
+}
+
+export interface LeaderboardStandings {
+  /** Frozen when the board closed; otherwise when the server last ranked it. */
+  asOf: string;
+  scoreLabel: string;
+  rows: LeaderboardStanding[];
+}
+
+const LeaderboardPrizeInput = z.object({
+  fromRank: intField(1, 100, "From rank"),
+  toRank: intField(1, 100, "To rank"),
+  rewardId: z.string().min(1, "Choose a reward"),
+});
+
+export const LeaderboardInput = z
+  .object({
+    name: z.string().trim().min(3, "Use at least 3 characters").max(80),
+    description: z.string().trim().max(300, "Keep it under 300 characters"),
+    source: z.enum(["hunt", "challenges", "loyalty"]),
+    huntId: z.string(),
+    rankBy: z.enum(["points", "checkpoints", "fastest"]),
+    challengeIds: z.array(z.string()),
+    period: z.enum(["all_time", "this_month", "this_week", "custom"]),
+    startsAt: z.string(),
+    endsAt: z.string(),
+    size: z.coerce
+      .number()
+      .int()
+      .refine((n) => [10, 25, 50].includes(n), "Choose 10, 25 or 50"),
+    visibility: z.enum(["public", "participants", "staff"]),
+    display: z.enum(["nickname", "anonymous"]),
+    prizes: z.array(LeaderboardPrizeInput).max(5, "Up to 5 prize bands"),
+  })
+  .superRefine((b, ctx) => {
+    const add = (path: (string | number)[], message: string) =>
+      ctx.addIssue({ code: "custom", path, message });
+    if (b.source === "hunt" && !b.huntId) add(["huntId"], "Choose a hunt");
+    if (b.source !== "hunt" && b.period === "custom") {
+      if (!b.startsAt) add(["startsAt"], "Choose a start date");
+      if (!b.endsAt) add(["endsAt"], "Choose an end date");
+      if (b.startsAt && b.endsAt && b.endsAt < b.startsAt)
+        add(["endsAt"], "End date must be after the start");
+    }
+    const taken = new Set<number>();
+    b.prizes.forEach((p, i) => {
+      if (p.toRank < p.fromRank) add(["prizes", i, "toRank"], "Must be at least the from rank");
+      else if (p.toRank > b.size) add(["prizes", i, "toRank"], `The board shows ${b.size} places`);
+      else
+        for (let r = p.fromRank; r <= p.toRank; r++) {
+          if (taken.has(r)) {
+            add(["prizes", i, "fromRank"], `Rank ${r} already has a prize`);
+            break;
+          }
+          taken.add(r);
+        }
+    });
+  });
+export type LeaderboardInput = z.input<typeof LeaderboardInput>;
+export type LeaderboardInputParsed = z.output<typeof LeaderboardInput>;

@@ -253,17 +253,19 @@ const NICKNAMES = [
   "NightOwl",
 ];
 
-/** Deterministic leaderboard for an active demo hunt. */
-export function demoLeaderboard(hunt: TreasureHunt): LeaderboardEntry[] {
+/** Deterministic leaderboard for an active demo hunt. The first 10 places match the hunt page. */
+export function demoLeaderboard(hunt: TreasureHunt, limit = 10): LeaderboardEntry[] {
   if (!hunt.leaderboard.enabled || hunt.stats.participants === null) return [];
   const maxPoints = hunt.checkpoints.reduce((a, c) => a + c.points, 0) + hunt.rules.completionBonus;
-  return NICKNAMES.map((nick, i) => {
+  return Array.from({ length: limit }, (_, i) => {
+    const nick = NICKNAMES[i % 10] + (i >= 10 ? String(Math.floor(i / 10) + 1) : "");
     const checkpoints = Math.max(1, hunt.checkpoints.length - Math.floor(i / 3));
     const finished = checkpoints >= (hunt.rules.required ?? hunt.checkpoints.length);
+    const drop = i < 10 ? i * 35 : 315 + (i - 9) * 8;
     return {
       rank: i + 1,
       player: hunt.leaderboard.display === "anonymous" ? `Player ${4821 - i * 137}` : nick,
-      points: Math.max(0, maxPoints - i * 35 - (finished ? 0 : hunt.rules.completionBonus)),
+      points: Math.max(0, maxPoints - drop - (finished ? 0 : hunt.rules.completionBonus)),
       checkpoints,
       finishedAt: finished ? `2026-12-0${1 + (i % 6)}T1${i % 10}:2${i % 6}:00Z` : null,
     };

@@ -25,6 +25,7 @@ export const LIVE_WRITES = {
   festival: { live: false, milestone: "M7" },
   contests: { live: false, milestone: "Later" },
   challenges: { live: false, milestone: "Later" },
+  leaderboards: { live: false, milestone: "M6" },
 } as const;
 
 export type WriteCapability = keyof typeof LIVE_WRITES;
