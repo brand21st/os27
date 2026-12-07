@@ -1410,6 +1410,7 @@ export const AuditCategory = z.enum([
   "challenges",
   "leaderboards",
   "gamification",
+  "sponsors",
 ]);
 export type AuditCategory = z.infer<typeof AuditCategory>;
 
@@ -2289,3 +2290,181 @@ export const AchievementInput = z.object({
 });
 export type AchievementInput = z.input<typeof AchievementInput>;
 export type AchievementInputParsed = z.output<typeof AchievementInput>;
+
+/* ---------- Sponsors ---------- */
+
+export const PLACEMENT_KINDS = [
+  "app_logo",
+  "reward_card",
+  "push_message",
+  "hunt_checkpoint",
+  "qr_poster",
+  "big_screen",
+  "venue_banner",
+] as const;
+export type PlacementKind = (typeof PLACEMENT_KINDS)[number];
+
+export type SponsorStatus = "prospect" | "active" | "ended";
+
+export interface SponsorPackage {
+  id: string;
+  name: string;
+  /** Rupees. */
+  price: number;
+  benefits: string[];
+  placements: PlacementKind[];
+  /** null = no limit */
+  slots: number | null;
+  sold: number;
+  updatedAt: string;
+}
+
+export interface SponsorPlacement {
+  id: string;
+  kind: PlacementKind;
+  label: string;
+  /** null when it can't be measured (print, banners) or hasn't run yet. */
+  impressions: number | null;
+}
+
+export interface SponsorContribution {
+  id: string;
+  campaign: { id: string; name: string };
+  kind: "cash" | "in_kind";
+  /** Rupees; for in-kind, the agreed value. */
+  amount: number;
+  note: string;
+}
+
+export interface Sponsor {
+  id: string;
+  name: string;
+  website: string;
+  contact: { name: string; email: string; phone: string };
+  status: SponsorStatus;
+  package: { id: string; name: string } | null;
+  /** Rupees; null until agreed. */
+  contractValue: number | null;
+  startsAt: string | null;
+  endsAt: string | null;
+  placements: SponsorPlacement[];
+  contributions: SponsorContribution[];
+  /** Rewards whose sponsor field matches this sponsor's name. */
+  rewards: { id: string; name: string }[];
+  notes: string;
+  updatedAt: string;
+}
+
+export type ReportValueKind = "measured" | "estimated" | "unavailable" | "suppressed";
+
+export interface SponsorReportMetric {
+  key: string;
+  label: string;
+  value: number | null;
+  kind: ReportValueKind;
+  note: string;
+}
+
+/** Aggregate figures only. Counts under the privacy threshold are suppressed. */
+export interface SponsorReport {
+  sponsor: { id: string; name: string };
+  period: { from: string | null; to: string };
+  generatedAt: string;
+  privacyThreshold: number;
+  metrics: SponsorReportMetric[];
+  placements: {
+    label: string;
+    kind: PlacementKind;
+    impressions: number | null;
+    measurable: boolean;
+  }[];
+  rewards: {
+    id: string;
+    name: string;
+    claims: number | null;
+    redeemed: number | null;
+    suppressed: boolean;
+  }[];
+  campaigns: { id: string; name: string; contributed: number }[];
+}
+
+const rupees = (label: string) =>
+  z.coerce
+    .number({ message: `${label} must be a number` })
+    .int(`${label} must be in whole rupees`)
+    .min(0, `${label} can’t be negative`)
+    .max(100_000_000, `${label} is too large`);
+
+export const SponsorPackageInput = z.object({
+  name: z.string().trim().min(2, "Name the package").max(40),
+  price: rupees("Price"),
+  slots: z.string().refine((v) => !v || (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 100), {
+    message: "Between 1 and 100, or empty for no limit",
+  }),
+  benefits: z.string().trim().max(600, "Keep it under 600 characters"),
+  placements: z.array(z.enum(PLACEMENT_KINDS)).min(1, "Include at least one placement"),
+});
+export type SponsorPackageInput = z.input<typeof SponsorPackageInput>;
+export type SponsorPackageInputParsed = z.output<typeof SponsorPackageInput>;
+
+export const SponsorInput = z
+  .object({
+    name: z.string().trim().min(2, "Name the sponsor").max(80),
+    website: z
+      .string()
+      .trim()
+      .max(200)
+      .refine((v) => !v || /^https:\/\/[^\s]+\.[^\s]+$/.test(v), "Use a full https:// address"),
+    contactName: z.string().trim().max(80),
+    contactEmail: z
+      .string()
+      .trim()
+      .max(120)
+      .refine((v) => !v || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), "That email doesn’t look right"),
+    contactPhone: z
+      .string()
+      .trim()
+      .max(20)
+      .refine((v) => !v || /^\+?[\d\s-]{7,20}$/.test(v), "That number doesn’t look right"),
+    status: z.enum(["prospect", "active", "ended"]),
+    packageId: z.string(),
+    contractValue: z.string().refine((v) => !v || /^\d+$/.test(v), "Use whole rupees"),
+    startsAt: z.string(),
+    endsAt: z.string(),
+    placements: z
+      .array(
+        z.object({
+          id: z.string().optional(),
+          kind: z.enum(PLACEMENT_KINDS),
+          label: z.string().trim().min(2, "Say where it appears").max(80),
+        }),
+      )
+      .max(20, "Up to 20 placements"),
+    contributions: z
+      .array(
+        z.object({
+          id: z.string().optional(),
+          campaignId: z.string().min(1, "Choose a campaign"),
+          kind: z.enum(["cash", "in_kind"]),
+          amount: rupees("Amount"),
+          note: z.string().trim().max(120),
+        }),
+      )
+      .max(20, "Up to 20 contributions"),
+    notes: z.string().trim().max(500, "Keep notes under 500 characters"),
+  })
+  .superRefine((s, ctx) => {
+    const add = (path: (string | number)[], message: string) =>
+      ctx.addIssue({ code: "custom", path, message });
+    if (s.startsAt && s.endsAt && s.endsAt < s.startsAt)
+      add(["endsAt"], "End date must be after the start");
+    if (s.status === "active") {
+      if (!s.startsAt) add(["startsAt"], "An active sponsor needs a start date");
+      if (!s.contactName) add(["contactName"], "Add a contact for an active sponsor");
+    }
+    s.contributions.forEach((c, i) => {
+      if (c.amount === 0) add(["contributions", i, "amount"], "Enter the amount or value");
+    });
+  });
+export type SponsorInput = z.input<typeof SponsorInput>;
+export type SponsorInputParsed = z.output<typeof SponsorInput>;

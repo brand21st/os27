@@ -66,6 +66,8 @@ const SUB_PAGES: Record<string, string> = {
   reports: "Reports",
   levels: "Levels",
   achievements: "Achievements",
+  packages: "Packages",
+  report: "Report",
 };
 
 function Breadcrumbs() {

@@ -151,8 +151,10 @@ function Sponsors({ o }: { o: FestivalOverview }) {
           ))}
         </ul>
       )}
-      <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
-        Sponsor accounts and reports <ComingSoonPill />
+      <p className="mt-3 text-xs">
+        <Link href="/dashboard/sponsors" className="text-muted-foreground hover:underline">
+          Sponsor profiles and reports
+        </Link>
       </p>
     </>
   );
@@ -196,7 +198,7 @@ const MANAGE = [
   { label: "Rewards and gifts", href: "/dashboard/rewards", ready: true },
   { label: "Campaigns", href: "/dashboard/campaigns", ready: true },
   { label: "Contests", href: "/dashboard/contests", ready: true },
-  { label: "Sponsors", href: "/dashboard/sponsors", ready: false },
+  { label: "Sponsors", href: "/dashboard/sponsors", ready: true },
 ];
 
 function Overview() {

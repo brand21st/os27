@@ -260,7 +260,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Sponsors",
         href: "/dashboard/sponsors",
         icon: Handshake,
-        status: "planned",
+        status: "ready",
         milestone: "M6",
         endpoint: "GET /sponsors",
         permission: "sponsors.read",
