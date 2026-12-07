@@ -1406,6 +1406,7 @@ export const AuditCategory = z.enum([
   "rewards",
   "integrations",
   "festival",
+  "contests",
 ]);
 export type AuditCategory = z.infer<typeof AuditCategory>;
 
@@ -1755,3 +1756,162 @@ export const FraudReviewInput = z.object({
     .max(300, "Keep it under 300 characters"),
 });
 export type FraudReviewInput = z.infer<typeof FraudReviewInput>;
+
+/* ---------- Contests (Later, proposed) ---------- */
+
+export type ContestStatus = "draft" | "scheduled" | "open" | "judging" | "published";
+export type ContestKind = "photo" | "creative";
+
+export interface ContestCriterion {
+  id: string;
+  name: string;
+  description: string;
+  /** Share of the total score, in percent. Weights add up to 100. */
+  weight: number;
+}
+
+export interface ContestPrize {
+  rank: number;
+  reward: { id: string; name: string } | null;
+  /** What winners see when no reward is linked, e.g. "Certificate". */
+  label: string;
+}
+
+export interface ContestJudge {
+  id: string;
+  name: string;
+  isYou: boolean;
+  /** Approved entries this judge has scored. */
+  scored: number;
+}
+
+export interface Contest {
+  id: string;
+  name: string;
+  kind: ContestKind;
+  description: string;
+  rules: string;
+  status: ContestStatus;
+  /** Dates are YYYY-MM-DD in the organisation's time zone. */
+  entryOpensAt: string;
+  entryClosesAt: string;
+  judgingEndsAt: string;
+  maxEntriesPerPerson: number;
+  criteria: ContestCriterion[];
+  judges: ContestJudge[];
+  prizes: ContestPrize[];
+  stats: { entries: number; pending: number; approved: number; rejected: number };
+  /** Approved entries every judge has scored. */
+  fullyScored: number;
+  resultsPublishedAt: string | null;
+  updatedAt: string;
+}
+
+export type EntryModeration = "pending" | "approved" | "rejected";
+
+export interface ContestScore {
+  judge: { id: string; name: string };
+  /** criterionId -> 0..10 */
+  scores: Record<string, number>;
+  note: string;
+  at: string;
+}
+
+export interface ContestEntry {
+  id: string;
+  contestId: string;
+  /** Hidden from judges by the API; organisers see it. */
+  customer: { id: string; label: string } | null;
+  title: string;
+  caption: string;
+  /** Signed storage URL for photo entries; null until uploads ship. */
+  photoUrl: string | null;
+  submittedAt: string;
+  moderation: EntryModeration;
+  rejectReason: string | null;
+  scores: ContestScore[];
+  /** Weighted average of all judges' scores, out of 100. Null until someone scores it. */
+  total: number | null;
+  rank: number | null;
+}
+
+export const ContestCriterionInput = z.object({
+  id: z.string().optional(),
+  name: z.string().trim().min(2, "Name the criterion").max(40, "Keep it under 40 characters"),
+  description: z.string().trim().max(160, "Keep it under 160 characters"),
+  weight: intField(5, 100, "Weight"),
+});
+
+export const ContestInput = z
+  .object({
+    name: z.string().trim().min(3, "Use at least 3 characters").max(80),
+    kind: z.enum(["photo", "creative"]),
+    description: z.string().trim().max(500, "Keep it under 500 characters"),
+    rules: z.string().trim().max(2000, "Keep it under 2,000 characters"),
+    entryOpensAt: z.string().min(1, "Choose when entries open"),
+    entryClosesAt: z.string().min(1, "Choose when entries close"),
+    judgingEndsAt: z.string().min(1, "Choose when judging ends"),
+    maxEntriesPerPerson: intField(1, 10, "Entries per person"),
+    criteria: z
+      .array(ContestCriterionInput)
+      .min(1, "Add at least one criterion")
+      .max(6, "Up to 6 criteria"),
+    judgeIds: z.array(z.string()).min(1, "Choose at least one judge").max(10, "Up to 10 judges"),
+    prizes: z
+      .array(z.object({ rewardId: z.string(), label: z.string().trim().max(60) }))
+      .min(1, "Add at least one prize")
+      .max(10, "Up to 10 prizes"),
+  })
+  .superRefine((c, ctx) => {
+    if (c.entryOpensAt && c.entryClosesAt && c.entryClosesAt <= c.entryOpensAt)
+      ctx.addIssue({
+        code: "custom",
+        path: ["entryClosesAt"],
+        message: "Entries must close after they open",
+      });
+    if (c.entryClosesAt && c.judgingEndsAt && c.judgingEndsAt < c.entryClosesAt)
+      ctx.addIssue({
+        code: "custom",
+        path: ["judgingEndsAt"],
+        message: "Judging can’t end before entries close",
+      });
+    const sum = c.criteria.reduce((a, x) => a + (Number(x.weight) || 0), 0);
+    if (c.criteria.length && sum !== 100)
+      ctx.addIssue({
+        code: "custom",
+        path: ["criteria"],
+        message: `Weights add up to ${sum}%. Make them add up to 100%.`,
+      });
+    c.prizes.forEach((p, i) => {
+      if (!p.rewardId && !p.label)
+        ctx.addIssue({
+          code: "custom",
+          path: ["prizes", i, "label"],
+          message: "Link a reward or describe the prize",
+        });
+    });
+  });
+export type ContestInput = z.input<typeof ContestInput>;
+export type ContestInputParsed = z.output<typeof ContestInput>;
+
+export const ModerationInput = z
+  .object({
+    decision: z.enum(["approved", "rejected"]),
+    reason: z.string().trim().max(200, "Keep it under 200 characters"),
+  })
+  .superRefine((m, ctx) => {
+    if (m.decision === "rejected" && m.reason.length < 5)
+      ctx.addIssue({
+        code: "custom",
+        path: ["reason"],
+        message: "Tell the entrant why, in a few words",
+      });
+  });
+export type ModerationInput = z.infer<typeof ModerationInput>;
+
+export const ScoreInput = z.object({
+  scores: z.record(z.string(), z.coerce.number().int().min(0).max(10)),
+  note: z.string().trim().max(300, "Keep it under 300 characters"),
+});
+export type ScoreInput = z.input<typeof ScoreInput>;
+export type ScoreInputParsed = z.output<typeof ScoreInput>;

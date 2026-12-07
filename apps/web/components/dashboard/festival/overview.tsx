@@ -195,7 +195,7 @@ const MANAGE = [
   { label: "Participating businesses", href: "/dashboard/businesses", ready: true },
   { label: "Rewards and gifts", href: "/dashboard/rewards", ready: true },
   { label: "Campaigns", href: "/dashboard/campaigns", ready: true },
-  { label: "Contests", href: "/dashboard/contests", ready: false },
+  { label: "Contests", href: "/dashboard/contests", ready: true },
   { label: "Sponsors", href: "/dashboard/sponsors", ready: false },
 ];
 
