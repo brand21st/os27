@@ -33,6 +33,8 @@ Other commands: `pnpm build`, `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm 
 - Validation: zod schemas on route params via `@Body({ schema })` (NestJS 12 Standard Schema), also used for OpenAPI.
 - Errors: `{ error: { code, message, details?, requestId } }` with stable codes (`VALIDATION_FAILED`, `NOT_FOUND`, …).
 - Every response carries `x-request-id` (a valid incoming one is reused) and logs use the same ID.
+- Auth: `Authorization: Bearer <InsForge access token>`; organization routes also need
+  `X-Organization-Id`. POSTs accept `Idempotency-Key`. Endpoints and error codes are in [docs/API.md](docs/API.md).
 - The API is ESM (`"type": "module"`); relative imports end in `.js`.
 
 ## Database

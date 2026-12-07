@@ -7,6 +7,7 @@ import {
   Logger,
 } from "@nestjs/common";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { asPgError, isEngageMessage, PgCode } from "./db-errors.js";
 import {
   type ErrorBody,
   ErrorCode,
@@ -84,6 +85,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
       return this.envelope(status, code, message, requestId);
     }
 
+    const pg = asPgError(exception);
+    if (pg) {
+      const mapped = this.fromDatabase(pg.code, isEngageMessage(pg) ? pg.message : undefined);
+      if (mapped) return this.envelope(mapped.status, mapped.code, mapped.message, requestId);
+    }
+
     // Errors raised by Fastify itself (malformed JSON, body too large, unsupported media type…).
     if (isFastifyError(exception) && exception.statusCode >= 400 && exception.statusCode < 500) {
       return this.envelope(exception.statusCode, undefined, exception.message, requestId);
@@ -95,6 +102,54 @@ export class AllExceptionsFilter implements ExceptionFilter {
       GENERIC_SERVER_MESSAGE,
       requestId,
     );
+  }
+
+  /** Database errors that reach the filter unhandled by a service. */
+  private fromDatabase(
+    code: string,
+    safeMessage: string | undefined,
+  ): { status: number; code: string; message: string } | null {
+    switch (code) {
+      case PgCode.UNIQUE_VIOLATION:
+        return {
+          status: HttpStatus.CONFLICT,
+          code: ErrorCode.CONFLICT,
+          message: "That already exists.",
+        };
+      case PgCode.FOREIGN_KEY_VIOLATION:
+        return {
+          status: HttpStatus.UNPROCESSABLE_ENTITY,
+          code: ErrorCode.VALIDATION_FAILED,
+          message: "Something this refers to doesn't exist.",
+        };
+      case PgCode.CHECK_VIOLATION:
+      case PgCode.NOT_NULL_VIOLATION:
+      case PgCode.INVALID_TEXT:
+      case PgCode.NUMERIC_OUT_OF_RANGE:
+        return {
+          status: HttpStatus.BAD_REQUEST,
+          code: ErrorCode.VALIDATION_FAILED,
+          message: "One of the values isn't allowed. Check the fields and try again.",
+        };
+      case PgCode.INSUFFICIENT_PRIVILEGE:
+        return {
+          status: HttpStatus.FORBIDDEN,
+          code: ErrorCode.FORBIDDEN,
+          message: safeMessage ?? "You don't have permission to do that.",
+        };
+      case PgCode.RAISE_EXCEPTION:
+        return safeMessage
+          ? { status: HttpStatus.CONFLICT, code: ErrorCode.CONFLICT, message: safeMessage }
+          : null;
+      case PgCode.NO_DATA_FOUND:
+        return {
+          status: HttpStatus.NOT_FOUND,
+          code: ErrorCode.NOT_FOUND,
+          message: safeMessage ?? "Not found.",
+        };
+      default:
+        return null;
+    }
   }
 
   private envelope(status: number, code: string | undefined, message: string, requestId: string) {

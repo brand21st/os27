@@ -32,6 +32,7 @@ const ENGAGE_TABLES = [
   "domain_events",
   "outbox",
   "idempotency_keys",
+  "invitations",
 ];
 
 let admin: pg.Pool;

@@ -8,6 +8,8 @@ create schema auth;
 create table auth.users (
   id uuid primary key default gen_random_uuid(),
   email text,
+  email_verified boolean not null default false,
+  profile jsonb,
   created_at timestamptz not null default now()
 );
 grant usage on schema auth to project_admin, anon, authenticated;

@@ -23,7 +23,7 @@ afterAll(async () => {
 
 describe("Drizzle schema matches the migrations", () => {
   it("covers at least the core tables", () => {
-    expect(tables.length).toBeGreaterThanOrEqual(13);
+    expect(tables.length).toBeGreaterThanOrEqual(14);
   });
 
   for (const table of tables) {

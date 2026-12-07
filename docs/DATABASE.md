@@ -27,15 +27,34 @@ Policies call `SECURITY DEFINER` helpers (`engage_is_org_member`, `engage_has_or
 Child tables use composite `(organization_id, id)` foreign keys, so a row can never point at
 another organization's parent.
 
-## Tables (M2)
+## Tables
 
 - Tenancy: `organizations`, `org_members`, `role_permissions`, `platform_admins`, `businesses`,
   `business_members`, `locations`
 - Customers: `customers`, `consents` (append-only history) and the `consent_current` view
 - Events and audit: `audit_logs` and `domain_events` (both append-only), `outbox`, `idempotency_keys`
+- Access: `invitations` (M3)
 
 Organizations are created only through `engage_create_organization(slug, name)`, which also makes
 the caller the owner. A trigger stops anyone from removing or demoting the last owner.
+
+## Access rules added in M3
+
+Triggers stop privilege escalation through the API role, even if an API check is missed:
+
+- Only an organization owner can grant, change or remove the `org_owner` role. Admins with
+  `members.manage` manage everyone else.
+- Only staff with `businesses.manage` can change a business's status. A business owner can edit
+  their profile but can't approve or reactivate their own business.
+- Membership and business rows can't be moved to another organization or user.
+
+`invitations` holds email invitations to an org role or a business role. Only the SHA-256 of the
+token is stored. `engage_accept_invitation(token)` is the only way to join: it checks that the
+signed-in user's email matches and is verified in `auth.users`, then adds the membership. It runs
+as the migration owner, which is also why the guards above skip it.
+
+`engage_org_member_directory` and `engage_business_member_directory` return names and emails
+from `auth.users` to callers allowed to see the roster. The API role can't read `auth.users` itself.
 
 ## Writing migrations
 

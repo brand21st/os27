@@ -31,6 +31,13 @@ export const envSchema = z
     /** Restricted `engage_api` role. Never the superuser or project_admin URL. */
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
     DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(40).default(10),
+    /** InsForge project URL. Access tokens are verified against its JWKS. */
+    INSFORGE_URL: z.url({ protocol: /^https?$/ }).transform((url) => url.replace(/\/+$/, "")),
+    /** Public URL of the web app, used to build invitation links. */
+    WEB_APP_URL: z
+      .url({ protocol: /^https?$/ })
+      .default("http://localhost:3002")
+      .transform((url) => url.replace(/\/+$/, "")),
   })
   .transform((env) => ({
     ...env,

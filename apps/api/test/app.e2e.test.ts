@@ -4,6 +4,7 @@ import { Test } from "@nestjs/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { AppModule } from "../src/app.module.js";
+import { Public } from "../src/auth/decorators.js";
 import { configureApp, createFastifyAdapter } from "../src/bootstrap.js";
 import { loadEnv } from "../src/config/env.js";
 import { DATABASE } from "../src/database/database.tokens.js";
@@ -15,6 +16,8 @@ const createThingSchema = z.object({
 });
 
 // Test-only routes that exercise validation and the error envelope.
+// Public: these routes test HTTP plumbing, not auth.
+@Public()
 @Controller("fixtures")
 class FixturesController {
   @Post()
@@ -60,6 +63,7 @@ describe("API foundation", () => {
       LOG_LEVEL: "silent",
       CORS_ORIGINS: "http://localhost:3002",
       DATABASE_URL: "postgresql://engage_api:unused@localhost:5432/engage",
+      INSFORGE_URL: "https://insforge.test",
     });
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule.register(env), FixturesModule],
@@ -219,6 +223,22 @@ describe("API foundation", () => {
       });
       expect(res.headers["access-control-allow-origin"]).toBe("http://localhost:3002");
       expect(res.headers["access-control-expose-headers"]).toContain("x-request-id");
+    });
+
+    it("allows the dashboard's PATCH and DELETE calls with auth and org headers", async () => {
+      const res = await app.inject({
+        method: "OPTIONS",
+        url: "/api/v1/locations/x",
+        headers: {
+          origin: "http://localhost:3002",
+          "access-control-request-method": "PATCH",
+          "access-control-request-headers": "authorization,x-organization-id,content-type",
+        },
+      });
+      expect(res.statusCode).toBe(204);
+      expect(res.headers["access-control-allow-methods"]).toContain("PATCH");
+      expect(res.headers["access-control-allow-methods"]).toContain("DELETE");
+      expect(res.headers["access-control-allow-headers"]).toContain("x-organization-id");
     });
 
     it("does not allow other origins", async () => {

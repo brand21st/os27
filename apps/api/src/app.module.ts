@@ -4,8 +4,11 @@ import { LoggerModule } from "nestjs-pino";
 import { REQUEST_ID_HEADER, resolveRequestId } from "./common/request-id.js";
 import { ConfigModule } from "./config/config.module.js";
 import type { Env } from "./config/env.js";
+import { AuthModule } from "./auth/auth.module.js";
+import { BusinessesModule } from "./businesses/businesses.module.js";
 import { DatabaseModule } from "./database/database.module.js";
 import { HealthModule } from "./health/health.module.js";
+import { OrganizationsModule } from "./organizations/organizations.module.js";
 
 @Module({})
 export class AppModule {
@@ -54,7 +57,10 @@ export class AppModule {
           },
         }),
         DatabaseModule,
+        AuthModule,
         HealthModule,
+        OrganizationsModule,
+        BusinessesModule,
       ],
     };
   }

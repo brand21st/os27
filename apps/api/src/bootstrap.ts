@@ -33,6 +33,7 @@ export async function configureApp(app: NestFastifyApplication, env: Env): Promi
   app.enableCors({
     origin: env.CORS_ORIGINS.length > 0 ? env.CORS_ORIGINS : false,
     credentials: true,
+    methods: ["GET", "HEAD", "POST", "PATCH", "DELETE"],
     exposedHeaders: [REQUEST_ID_HEADER],
   });
 
