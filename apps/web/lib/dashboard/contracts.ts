@@ -1407,6 +1407,7 @@ export const AuditCategory = z.enum([
   "integrations",
   "festival",
   "contests",
+  "challenges",
 ]);
 export type AuditCategory = z.infer<typeof AuditCategory>;
 
@@ -1915,3 +1916,124 @@ export const ScoreInput = z.object({
 });
 export type ScoreInput = z.input<typeof ScoreInput>;
 export type ScoreInputParsed = z.output<typeof ScoreInput>;
+
+/* ---------- Challenges (Later, proposed) ---------- */
+
+export type ChallengeStatus = "draft" | "scheduled" | "active" | "paused" | "ended";
+export type ChallengeKind = "quiz" | "visits" | "secret_code";
+export type ChallengeRepeat = "once" | "daily" | "weekly";
+
+export interface QuizQuestion {
+  id: string;
+  prompt: string;
+  options: string[];
+  /** Index into options. Returned to organisers only; players never receive it. */
+  correct: number;
+}
+
+export type ChallengeGoal =
+  | { kind: "quiz"; questions: QuizQuestion[]; passMark: number }
+  | { kind: "visits"; visits: number; distinctBusinesses: boolean; withinDays: number | null }
+  | { kind: "secret_code"; code: string; hint: string };
+
+export interface Challenge {
+  id: string;
+  name: string;
+  description: string;
+  status: ChallengeStatus;
+  /** YYYY-MM-DD; null = no limit. */
+  startsAt: string | null;
+  endsAt: string | null;
+  goal: ChallengeGoal;
+  points: number;
+  reward: { id: string; name: string } | null;
+  repeat: ChallengeRepeat;
+  /** Empty = every participating business. Visits only count at these. */
+  businesses: { id: string; name: string }[];
+  stats: {
+    started: number | null;
+    completions: number | null;
+    pointsAwarded: number | null;
+  };
+  updatedAt: string;
+}
+
+export interface ChallengeResults {
+  /** quiz: share of attempts that got each question right, in question order */
+  questions: { id: string; prompt: string; correctRate: number; attempts: number }[] | null;
+  /** visits: how many people reached each step, from 1 visit to the goal */
+  progress: { step: number; people: number }[] | null;
+  /** secret_code: wrong guesses, to spot a code being shared or brute-forced */
+  wrongGuesses: number | null;
+  recent: { id: string; customer: { id: string; label: string }; at: string; detail: string }[];
+}
+
+/** Checked in ChallengeInput only when the challenge is a quiz. */
+export const QuizQuestionInput = z.object({
+  id: z.string().optional(),
+  prompt: z.string().trim().max(200, "Keep it under 200 characters"),
+  options: z
+    .array(z.object({ text: z.string().trim().max(80, "Keep answers under 80 characters") }))
+    .min(2)
+    .max(5),
+  correct: z.coerce.number().int().min(0),
+});
+
+export const ChallengeInput = z
+  .object({
+    name: z.string().trim().min(3, "Use at least 3 characters").max(80),
+    description: z.string().trim().max(300, "Keep it under 300 characters"),
+    kind: z.enum(["quiz", "visits", "secret_code"]),
+    startsAt: z.string(),
+    endsAt: z.string(),
+    points: intField(0, 10_000, "Points"),
+    rewardId: z.string(),
+    repeat: z.enum(["once", "daily", "weekly"]),
+    businessIds: z.array(z.string()),
+    questions: z.array(QuizQuestionInput).max(10, "Up to 10 questions"),
+    passMark: intField(1, 10, "Pass mark"),
+    visits: intField(1, 20, "Visits"),
+    distinctBusinesses: z.boolean(),
+    withinDays: z.string(),
+    code: z.string().trim().max(24, "Keep the code under 24 characters"),
+    hint: z.string().trim().max(160, "Keep the hint under 160 characters"),
+  })
+  .superRefine((c, ctx) => {
+    const add = (path: (string | number)[], message: string) =>
+      ctx.addIssue({ code: "custom", path, message });
+    if (c.startsAt && c.endsAt && c.endsAt < c.startsAt)
+      add(["endsAt"], "End date must be after the start");
+    if (c.points === 0 && !c.rewardId) add(["points"], "Give points, a reward, or both");
+    if (c.kind === "quiz") {
+      c.questions.forEach((q, i) => {
+        if (q.prompt.length < 5) add(["questions", i, "prompt"], "Write the question");
+        const seen = new Set<string>();
+        q.options.forEach((o, k) => {
+          const key = o.text.toLowerCase();
+          if (!key) add(["questions", i, "options", k, "text"], "Fill in the answer");
+          else if (seen.has(key))
+            add(["questions", i, "options", k, "text"], "Same as another answer");
+          seen.add(key);
+        });
+        if (q.correct >= q.options.length)
+          add(["questions", i, "correct"], "Choose the right answer");
+      });
+      if (c.questions.length === 0) add(["questions"], "Add at least one question");
+      else if (c.passMark > c.questions.length)
+        add(["passMark"], `There are only ${c.questions.length} questions`);
+    }
+    if (c.kind === "visits") {
+      if (c.withinDays && !/^\d+$/.test(c.withinDays)) add(["withinDays"], "Use a number of days");
+      else if (c.withinDays && (Number(c.withinDays) < 1 || Number(c.withinDays) > 365))
+        add(["withinDays"], "Between 1 and 365 days");
+      if (c.distinctBusinesses && c.businessIds.length > 0 && c.visits > c.businessIds.length)
+        add(["visits"], `Only ${c.businessIds.length} businesses are included`);
+    }
+    if (c.kind === "secret_code") {
+      if (c.code.length < 4) add(["code"], "Use at least 4 characters");
+      else if (!/^[A-Za-z0-9-]+$/.test(c.code)) add(["code"], "Letters, numbers and dashes only");
+      if (c.repeat !== "once") add(["repeat"], "A secret code can only be used once per person");
+    }
+  });
+export type ChallengeInput = z.input<typeof ChallengeInput>;
+export type ChallengeInputParsed = z.output<typeof ChallengeInput>;

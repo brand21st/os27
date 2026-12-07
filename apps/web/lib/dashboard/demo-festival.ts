@@ -17,6 +17,7 @@ import type {
   SponsorEngagement,
 } from "./contracts";
 import { DEMO_ORGS, DEMO_USER } from "./demo";
+import { demoChallengeCompletions } from "./demo-challenges";
 import { demoCustomers } from "./demo-customers";
 import { DEMO_NOW, deriveInventory } from "./demo-rewards";
 import { recordDemoAudit } from "./demo-settings";
@@ -122,9 +123,9 @@ export function demoFestivalOverview(orgId: string, scope: string): FestivalOver
     },
     {
       key: "completedChallenges",
-      value: null,
+      value: all ? demoChallengeCompletions(orgId) : null,
       period: "edition",
-      note: "Challenges isn’t built yet",
+      note: all ? null : festivalOnly,
     },
     {
       key: "huntCompletions",
