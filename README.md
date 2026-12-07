@@ -5,14 +5,14 @@ campaigns, rewards and gamification.
 
 ## Layout
 
-| Path | What |
-|---|---|
-| `apps/web` | Next.js marketing site and (later) customer, merchant and admin apps |
-| `apps/api` | NestJS 12 + Fastify API — `/api/v1/*`, health at `/health/live` and `/health/ready`, Swagger at `/docs` |
-| `apps/worker` | BullMQ background workers (coming in M6) |
-| `packages/*` | Shared packages (database, events, validation, sdk …) |
-| `insforge/` | InsForge migrations, RLS policies and seeds |
-| `docs/` | Architecture and implementation plan |
+| Path          | What                                                                                                    |
+| ------------- | ------------------------------------------------------------------------------------------------------- |
+| `apps/web`    | Next.js marketing site and (later) customer, merchant and admin apps                                    |
+| `apps/api`    | NestJS 12 + Fastify API — `/api/v1/*`, health at `/health/live` and `/health/ready`, Swagger at `/docs` |
+| `apps/worker` | BullMQ background workers (coming in M6)                                                                |
+| `packages/*`  | Shared packages (database, events, validation, sdk …)                                                   |
+| `insforge/`   | InsForge migrations, RLS policies and seeds                                                             |
+| `docs/`       | Architecture and implementation plan                                                                    |
 
 ## Getting started
 
@@ -44,3 +44,8 @@ Migrations live in `insforge/migrations` and are applied with the InsForge CLI f
 pnpm db:migration:new <hyphen-name>
 pnpm db:migrate
 ```
+
+The API connects as the restricted `engage_api` role, never the superuser. Create or rotate it with
+`pnpm db:provision` (needs `DATABASE_ADMIN_URL` and `ENGAGE_API_DB_PASSWORD` in the shell; it writes nothing
+to disk). `pnpm --dir packages/database test` runs the tenant-isolation suite against an embedded
+Postgres 15 that mimics InsForge — no Docker needed. See [docs/DATABASE.md](docs/DATABASE.md).

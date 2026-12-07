@@ -28,6 +28,9 @@ export const envSchema = z
     SWAGGER_ENABLED: booleanString.optional(),
     SHUTDOWN_DRAIN_MS: z.coerce.number().int().min(0).max(60_000).default(5_000),
     SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(25_000),
+    /** Restricted `engage_api` role. Never the superuser or project_admin URL. */
+    DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+    DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(40).default(10),
   })
   .transform((env) => ({
     ...env,
