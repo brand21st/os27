@@ -209,7 +209,10 @@ function generated(org: string, s: Seed, n: number): CouponCode[] {
       issuedAt: iso(s.kind === "shared" ? at : created),
       redeemedAt: redeemed ? iso(s.kind === "shared" ? at : Math.max(created + DAY, at)) : null,
       location: redeemed ? { id: loc.id, name: loc.name } : null,
-      verifiedBy: redeemed ? loc.staff[i % loc.staff.length] : null,
+      // Rotate staff per use at this location, so it doesn't sync with the location pick.
+      verifiedBy: redeemed
+        ? loc.staff[Math.floor(i / s.locations.length) % loc.staff.length]
+        : null,
     });
   }
   return out.sort((a, b) => (b.redeemedAt ?? b.issuedAt).localeCompare(a.redeemedAt ?? a.issuedAt));

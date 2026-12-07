@@ -1242,3 +1242,86 @@ export interface BusinessActivity {
   }[];
   customers: PlaceCustomers;
 }
+
+/* ---------- Team (M3, proposed) ---------- */
+/*
+ * Mirrors org_members, business_members and role_permissions. A person can hold one org role,
+ * one role per business, or both. Roles map to permissions in the database; the dashboard
+ * only displays that mapping. Every change is checked again by the API.
+ */
+
+export const OrgRole = z.enum([
+  "org_owner",
+  "org_admin",
+  "festival_admin",
+  "sponsor",
+  "contest_judge",
+]);
+export type OrgRole = z.infer<typeof OrgRole>;
+export const BusinessRole = z.enum(["business_owner", "business_staff"]);
+export type BusinessRole = z.infer<typeof BusinessRole>;
+export type TeamRole = OrgRole | BusinessRole;
+
+export const MemberStatus = z.enum(["active", "suspended"]);
+export type MemberStatus = z.infer<typeof MemberStatus>;
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  /** Work email of the member. Members are staff, not customers. */
+  email: string;
+  orgRole: OrgRole | null;
+  businesses: { id: string; name: string; role: BusinessRole }[];
+  status: MemberStatus;
+  joinedAt: string;
+  lastActiveAt: string | null;
+  invitedBy: string | null;
+  /** True for the signed-in user. */
+  isYou: boolean;
+}
+
+export interface TeamInvite {
+  id: string;
+  email: string;
+  orgRole: OrgRole | null;
+  business: { id: string; name: string; role: BusinessRole } | null;
+  invitedBy: string;
+  sentAt: string;
+  expiresAt: string;
+}
+
+/** What a member has done that others can check: pickups and coupon uses they confirmed. */
+export interface MemberActivity {
+  confirmed: {
+    total: number;
+    items: {
+      key: string;
+      kind: "pickup" | "coupon";
+      what: { id: string; name: string };
+      customer: { id: string; label: string };
+      location: { id: string; name: string } | null;
+      at: string;
+    }[];
+  };
+}
+
+export const InviteInput = z
+  .object({
+    email: z.string().trim().toLowerCase().email("Enter a valid email address"),
+    scope: z.enum(["org", "business"]),
+    orgRole: OrgRole.optional(),
+    businessId: z.string().optional(),
+    businessRole: BusinessRole.optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.scope === "org" && !v.orgRole)
+      ctx.addIssue({ code: "custom", path: ["orgRole"], message: "Choose a role" });
+    if (v.scope === "business") {
+      if (!v.businessId)
+        ctx.addIssue({ code: "custom", path: ["businessId"], message: "Choose a business" });
+      if (!v.businessRole)
+        ctx.addIssue({ code: "custom", path: ["businessRole"], message: "Choose a role" });
+    }
+  });
+export type InviteInput = z.input<typeof InviteInput>;
+export type InviteParsed = z.output<typeof InviteInput>;

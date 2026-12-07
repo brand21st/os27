@@ -56,6 +56,7 @@ const SUB_PAGES: Record<string, string> = {
   templates: "Templates",
   new: "New",
   edit: "Edit",
+  roles: "Roles",
 };
 
 function Breadcrumbs() {
