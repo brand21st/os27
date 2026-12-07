@@ -198,7 +198,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Rewards",
         href: "/dashboard/rewards",
         icon: Gift,
-        status: "planned",
+        status: "ready",
         milestone: "M5",
         endpoint: "GET /rewards",
         permission: "rewards.read",

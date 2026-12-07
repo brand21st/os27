@@ -694,3 +694,193 @@ export function huntPublishIssues(h: {
     issues.push("Add at least one physical checkpoint, so the hunt brings people to a place.");
   return issues;
 }
+
+/* ---------------- Rewards, claims and the points ledger (M5) ----------------
+ * Proposed. Claims, redemptions, inventory changes and points are written only by the API,
+ * each in one Postgres transaction (ledger append + guarded inventory UPDATE + domain event).
+ * The dashboard edits reward configuration and reads results.
+ */
+
+export const RewardType = z.enum([
+  "physical_gift",
+  "discount_coupon",
+  "digital",
+  "points",
+  "sponsor",
+  "loyalty_benefit",
+]);
+export type RewardType = z.infer<typeof RewardType>;
+
+export const RewardStatus = z.enum(["draft", "active", "paused", "archived"]);
+export type RewardStatus = z.infer<typeof RewardStatus>;
+
+export const EligibilityCondition = z.enum([
+  "points_balance",
+  "verified_visits",
+  "unique_businesses",
+  "verified_purchases",
+  "campaign_joined",
+  "hunt_completed",
+  "loyalty_tier",
+]);
+export type EligibilityCondition = z.infer<typeof EligibilityCondition>;
+
+export const LOYALTY_TIERS = ["bronze", "silver", "gold"] as const;
+
+export interface EligibilityRule {
+  type: EligibilityCondition;
+  /** Minimum count or balance for numeric conditions. */
+  min: number | null;
+  /** Look-back window in days for visit and purchase counts; null means all time. */
+  days: number | null;
+  /** Campaign id, hunt id or loyalty tier, depending on the condition. */
+  refId: string | null;
+  refName: string | null;
+}
+
+export interface RewardInventory {
+  /** null = unlimited. */
+  total: number | null;
+  /** null when unlimited. */
+  available: number | null;
+  /** Held while a claim is being confirmed. Released automatically if not confirmed. */
+  reserved: number;
+  /** Claimed and waiting to be redeemed. */
+  claimed: number;
+  redeemed: number;
+}
+
+export interface Reward {
+  id: string;
+  name: string;
+  description: string;
+  type: RewardType;
+  status: RewardStatus;
+  /** Points a customer spends to claim it. 0 = free once eligible. */
+  pointsCost: number;
+  discount: { kind: "percent" | "amount"; value: number; minSpend: number | null } | null;
+  /** For "points" rewards: the points granted. */
+  pointsAmount: number | null;
+  sponsor: string | null;
+  fulfilment: "pickup" | "digital" | "automatic";
+  redeemAt: { id: string; name: string }[];
+  perCustomerLimit: number;
+  claimValidDays: number;
+  validFrom: string | null;
+  validUntil: string | null;
+  eligibility: { match: "all" | "any"; rules: EligibilityRule[] };
+  inventory: RewardInventory;
+  updatedAt: string;
+}
+
+export const ClaimStatus = z.enum(["reserved", "claimed", "redeemed", "expired", "cancelled"]);
+export type ClaimStatus = z.infer<typeof ClaimStatus>;
+
+export interface RewardClaim {
+  id: string;
+  reward: { id: string; name: string; type: RewardType };
+  /** Display label only (first name + initial, or a nickname). Never a phone or email. */
+  customer: { id: string; label: string };
+  status: ClaimStatus;
+  pointsSpent: number;
+  claimedAt: string;
+  expiresAt: string | null;
+  redeemedAt: string | null;
+  location: { id: string; name: string } | null;
+  verifiedBy: string | null;
+  method: "token_scan" | "staff_code" | "automatic" | null;
+  cancelledReason: string | null;
+}
+
+export const LedgerReason = z.enum([
+  "checkpoint_verified",
+  "campaign_rule",
+  "reward_claim",
+  "claim_refund",
+  "points_reward",
+  "adjustment",
+  "expiry",
+]);
+export type LedgerReason = z.infer<typeof LedgerReason>;
+
+export interface LedgerEntry {
+  id: string;
+  customer: { id: string; label: string };
+  delta: number;
+  balanceAfter: number;
+  reason: LedgerReason;
+  source: string;
+  createdAt: string;
+}
+
+export interface Paged<T> {
+  items: T[];
+  total: number;
+}
+
+const optInt = (min: number, msg: string) => z.coerce.number({ error: msg }).int(msg).min(min, msg);
+
+export const EligibilityRuleInput = z
+  .object({
+    type: EligibilityCondition,
+    min: z.coerce.number().int().min(0).optional(),
+    days: z.coerce.number().int().min(0).optional(),
+    refId: z.string(),
+  })
+  .superRefine((r, ctx) => {
+    const numeric = !["campaign_joined", "hunt_completed", "loyalty_tier"].includes(r.type);
+    if (numeric && (!r.min || r.min < 1))
+      ctx.addIssue({ code: "custom", path: ["min"], message: "Enter 1 or more" });
+    if (!numeric && !r.refId)
+      ctx.addIssue({ code: "custom", path: ["refId"], message: "Choose one" });
+  });
+
+export const RewardInput = z
+  .object({
+    name: z.string().trim().min(2, "Give the reward a name").max(80),
+    description: z.string().trim().max(300),
+    type: RewardType,
+    pointsCost: optInt(0, "0 or more"),
+    discountKind: z.enum(["percent", "amount"]),
+    discountValue: z.coerce.number().min(0),
+    minSpend: z.coerce.number().min(0),
+    pointsAmount: z.coerce.number().int().min(0),
+    sponsor: z.string().trim().max(80),
+    fulfilment: z.enum(["pickup", "digital", "automatic"]),
+    redeemAt: z.array(z.string()),
+    unlimited: z.boolean(),
+    total: z.coerce.number().int().min(0),
+    perCustomerLimit: optInt(1, "At least 1"),
+    claimValidDays: optInt(1, "At least 1 day"),
+    validFrom: z.string(),
+    validUntil: z.string(),
+    match: z.enum(["all", "any"]),
+    rules: z.array(EligibilityRuleInput).max(8, "Up to 8 conditions"),
+  })
+  .superRefine((r, ctx) => {
+    const issue = (path: string, message: string) =>
+      ctx.addIssue({ code: "custom", path: [path], message });
+    if (r.type === "discount_coupon") {
+      if (r.discountValue <= 0) issue("discountValue", "Enter the discount");
+      if (r.discountKind === "percent" && r.discountValue > 100)
+        issue("discountValue", "100% at most");
+    }
+    if (r.type === "points" && r.pointsAmount < 1) issue("pointsAmount", "Enter the points");
+    if (r.type === "sponsor" && !r.sponsor) issue("sponsor", "Name the sponsor");
+    if (r.fulfilment === "pickup" && r.redeemAt.length === 0)
+      issue("redeemAt", "Choose at least one location");
+    if (!r.unlimited && r.total < 1) issue("total", "Enter at least 1");
+    if (r.validFrom && r.validUntil && r.validUntil < r.validFrom)
+      issue("validUntil", "Ends before it starts");
+  });
+export type RewardInput = z.input<typeof RewardInput>;
+export type RewardInputParsed = z.output<typeof RewardInput>;
+
+export const InventoryAdjustInput = z.object({
+  change: z.coerce
+    .number({ error: "Enter a number" })
+    .int("Whole numbers only")
+    .refine((n) => n !== 0, "Enter a change other than 0"),
+  reason: z.string().trim().min(3, "Say why, for the audit log").max(200),
+});
+export type InventoryAdjustInput = z.input<typeof InventoryAdjustInput>;
