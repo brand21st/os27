@@ -181,3 +181,138 @@ export const CampaignConfig = z.object({
 });
 export type CampaignConfig = z.infer<typeof CampaignConfig>;
 export type CampaignConfigInput = z.input<typeof CampaignConfig>;
+
+/* ---------- Businesses and locations (M3) ---------- */
+/*
+ * Column names and enums mirror insforge/migrations/*_platform-foundation.sql.
+ * Fields marked "proposed" are in the product spec but not yet in that migration; they need a
+ * follow-up migration before the API can return them, so the UI treats them as optional.
+ */
+
+export const BusinessStatus = z.enum(["pending", "active", "suspended", "archived"]);
+export type BusinessStatus = z.infer<typeof BusinessStatus>;
+
+export const BUSINESS_CATEGORIES = [
+  "Café & restaurant",
+  "Retail",
+  "Fashion",
+  "Grocery",
+  "Health & beauty",
+  "Services",
+  "Entertainment",
+  "Other",
+] as const;
+
+export const OpeningHours = z.array(
+  z.object({
+    day: z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]),
+    opens: z.string().nullable(),
+    closes: z.string().nullable(),
+  }),
+);
+
+export const BusinessSummary = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  category: z.string().nullable(),
+  description: z.string().nullable(),
+  status: BusinessStatus,
+  createdAt: z.string(),
+  /** proposed */
+  logoUrl: z.string().nullable().optional(),
+  /** proposed */
+  contact: z
+    .object({
+      phone: z.string().nullable(),
+      email: z.string().nullable(),
+      website: z.string().nullable(),
+    })
+    .nullable()
+    .optional(),
+  /** proposed */
+  openingHours: OpeningHours.nullable().optional(),
+  stats: z.object({
+    locations: z.number().int(),
+    activeCampaigns: z.number().int(),
+    /** Last 30 days; null until analytics (M6) is live. */
+    verifiedVisits30d: z.number().int().nullable(),
+  }),
+});
+export type BusinessSummary = z.infer<typeof BusinessSummary>;
+
+export const LocationStatus = z.enum(["active", "inactive"]);
+export type LocationStatus = z.infer<typeof LocationStatus>;
+
+export const LocationSummary = z.object({
+  id: z.string(),
+  businessId: z.string(),
+  businessName: z.string(),
+  name: z.string(),
+  address: z.string().nullable(),
+  latitude: z.number().nullable(),
+  longitude: z.number().nullable(),
+  timezone: z.string(),
+  status: LocationStatus,
+  stats: z.object({
+    checkpoints: z.number().int(),
+    staff: z.number().int(),
+    verifiedVisits30d: z.number().int().nullable(),
+    qrScans30d: z.number().int().nullable(),
+  }),
+  campaigns: z.array(
+    z.object({ id: z.string(), name: z.string(), verifiedVisits: z.number().int() }),
+  ),
+});
+export type LocationSummary = z.infer<typeof LocationSummary>;
+
+const slugPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+export const BusinessInput = z.object({
+  name: z.string().trim().min(1, "Enter the business name").max(200),
+  slug: z.string().trim().regex(slugPattern, "Use lowercase letters, numbers and hyphens (max 63)"),
+  category: z.string().min(1, "Choose a category"),
+  description: z.string().trim().max(500, "Keep it under 500 characters"),
+  contact: z.object({
+    phone: z
+      .string()
+      .trim()
+      .regex(/^$|^\+?[0-9 ()-]{7,20}$/, "Enter a valid phone number"),
+    email: z.union([z.literal(""), z.string().trim().email("Enter a valid email")]),
+    website: z.union([z.literal(""), z.string().trim().url("Include https://")]),
+  }),
+});
+export type BusinessInput = z.infer<typeof BusinessInput>;
+
+const coord = (min: number, max: number, label: string) =>
+  z
+    .string()
+    .trim()
+    .refine((v) => v === "" || (!Number.isNaN(Number(v)) && Number(v) >= min && Number(v) <= max), {
+      message: `${label} must be between ${min} and ${max}`,
+    });
+
+export const LocationInput = z
+  .object({
+    businessId: z.string().min(1, "Choose a business"),
+    name: z.string().trim().min(1, "Enter a location name").max(200),
+    address: z.string().trim().max(300),
+    latitude: coord(-90, 90, "Latitude"),
+    longitude: coord(-180, 180, "Longitude"),
+    timezone: z.string().min(1),
+  })
+  .refine((v) => (v.latitude === "") === (v.longitude === ""), {
+    message: "Enter both latitude and longitude, or neither",
+    path: ["longitude"],
+  });
+export type LocationInput = z.infer<typeof LocationInput>;
+
+export function slugify(name: string) {
+  return name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 63)
+    .replace(/-+$/, "");
+}

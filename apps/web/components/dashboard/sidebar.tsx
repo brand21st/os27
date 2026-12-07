@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Suspense } from "react";
 import { usePathname } from "next/navigation";
 import {
   ChevronDown,
@@ -147,16 +148,34 @@ function NavItem({
   );
 }
 
-export function SidebarNav({
-  collapsed,
-  onNavigate,
-}: {
+interface SidebarNavProps {
   collapsed: boolean;
   onNavigate?: () => void;
-}) {
+}
+
+/**
+ * The active item depends on the URL, which isn't known while a dynamic route prerenders.
+ * The Suspense fallback renders the same nav with no active item, then the real one streams in.
+ */
+export function SidebarNav(props: SidebarNavProps) {
+  return (
+    <Suspense fallback={<NavList {...props} activeId={undefined} />}>
+      <SidebarNavWithPath {...props} />
+    </Suspense>
+  );
+}
+
+function SidebarNavWithPath(props: SidebarNavProps) {
   const pathname = usePathname();
+  return <NavList {...props} activeId={findModuleByPath(pathname)?.id} />;
+}
+
+function NavList({
+  collapsed,
+  onNavigate,
+  activeId,
+}: SidebarNavProps & { activeId: string | undefined }) {
   const { viewer } = useWorkspace();
-  const activeId = findModuleByPath(pathname)?.id;
   const groups = visibleGroups(viewer);
 
   return (

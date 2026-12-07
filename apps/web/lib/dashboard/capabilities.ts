@@ -10,6 +10,8 @@ import { useWorkspace } from "@/components/dashboard/workspace-context";
 export const LIVE_WRITES = {
   campaigns: { live: false, milestone: "M4" },
   recommendations: { live: false, milestone: "Later" },
+  businesses: { live: false, milestone: "M3" },
+  locations: { live: false, milestone: "M3" },
 } as const;
 
 export type WriteCapability = keyof typeof LIVE_WRITES;

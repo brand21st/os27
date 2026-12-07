@@ -19,7 +19,7 @@ import {
   Store,
   Sun,
 } from "lucide-react";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -63,7 +63,7 @@ function Breadcrumbs() {
   if (mod && mod.href !== "/dashboard") crumbs.push({ label: mod.label, href: mod.href });
   if (mod?.id === "overview") crumbs.push({ label: "Overview" });
   const rest = mod ? pathname.slice(mod.href.length).split("/").filter(Boolean) : [];
-  rest.forEach((seg) => crumbs.push({ label: SUB_PAGES[seg] ?? decodeURIComponent(seg) }));
+  rest.forEach((seg) => crumbs.push({ label: SUB_PAGES[seg] ?? "Details" }));
 
   return (
     <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1 text-sm md:flex">
@@ -279,7 +279,10 @@ export function Topbar({
       <div className="lg:hidden">
         <Logo />
       </div>
-      <Breadcrumbs />
+      {/* Breadcrumbs read the URL, which streams in after prerendering on dynamic routes. */}
+      <Suspense fallback={null}>
+        <Breadcrumbs />
+      </Suspense>
       {demo && <DemoBadge className="hidden md:inline-flex" label="Demo mode" />}
 
       <div className="ml-auto flex items-center gap-1.5">
