@@ -1,0 +1,24 @@
+"use client";
+
+import { useWorkspace } from "@/components/dashboard/workspace-context";
+
+/**
+ * Write capabilities that the live API supports today. Each flag flips to `true` when the
+ * matching NestJS endpoint ships. While a flag is false, the action is shown disabled with
+ * the milestone it is waiting for — never as a button that pretends to work.
+ */
+export const LIVE_WRITES = {
+  campaigns: { live: false, milestone: "M4" },
+  recommendations: { live: false, milestone: "Later" },
+} as const;
+
+export type WriteCapability = keyof typeof LIVE_WRITES;
+
+export function useCanWrite(cap: WriteCapability): { allowed: boolean; reason?: string } {
+  const { demo } = useWorkspace();
+  if (demo || LIVE_WRITES[cap].live) return { allowed: true };
+  return {
+    allowed: false,
+    reason: `Available once the API ships this action (${LIVE_WRITES[cap].milestone}). Turn on demo mode to try it.`,
+  };
+}
