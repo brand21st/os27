@@ -303,15 +303,21 @@ function claimsFor(org: string, seed: Seed, counts: Counts, offset: number): Rew
         claimedAt = NOW - Math.floor(rand() * 20 * DAY) - 3_600_000;
         if (!auto) expiresAt = claimedAt + seed.claimValidDays * DAY;
         if (status === "redeemed")
+          // Picked up within 3 days of claiming, but never after "now" (recent claims
+          // squeeze into the time left rather than all landing on the same minute).
           redeemedAt = auto
             ? claimedAt
-            : Math.min(NOW - 60_000, claimedAt + Math.floor(rand() * 3 * DAY) + 600_000);
+            : claimedAt +
+              600_000 +
+              Math.floor(rand() * Math.min(3 * DAY, NOW - 660_000 - claimedAt));
       }
       const loc =
         status === "redeemed" && seed.redeemAt.length
           ? seed.redeemAt[n % seed.redeemAt.length]
           : null;
-      const staff = loc ? STAFF[loc.id]?.[n % (STAFF[loc.id]?.length ?? 1)] : null;
+      // Rotate staff per visit to this location, not per claim, so it doesn't sync with `loc`.
+      const turn = Math.floor(n / Math.max(1, seed.redeemAt.length));
+      const staff = loc ? STAFF[loc.id]?.[turn % (STAFF[loc.id]?.length ?? 1)] : null;
       out.push({
         id: `cl-${seed.id.slice(2)}-${n + 1}`,
         reward: { id: seed.id, name: seed.name, type: seed.type },

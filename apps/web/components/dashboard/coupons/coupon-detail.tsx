@@ -129,7 +129,9 @@ function Trend({ id }: { id: string }) {
             {data.byLocation.map((l) => (
               <li key={l.id} className="space-y-1">
                 <div className="flex justify-between gap-2 text-sm">
-                  <span className="truncate">{l.name}</span>
+                  <Link href={`/dashboard/locations/${l.id}`} className="truncate hover:underline">
+                    {l.name}
+                  </Link>
                   <span className="font-medium tabular">{formatNumber(l.redeemed)}</span>
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -253,7 +255,12 @@ function Codes({ coupon }: { coupon: CouponSummary }) {
                     <TableCell className="pr-4">
                       {x.location ? (
                         <>
-                          <span className="block">{x.location.name}</span>
+                          <Link
+                            href={`/dashboard/locations/${x.location.id}`}
+                            className="block hover:underline"
+                          >
+                            {x.location.name}
+                          </Link>
                           {x.verifiedBy && (
                             <span className="block text-xs text-muted-foreground">
                               by {x.verifiedBy}

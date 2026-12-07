@@ -245,7 +245,16 @@ export function RewardDetail() {
           {r.sponsor && <Row label="Sponsor">{r.sponsor}</Row>}
           <Row label="Fulfilment">{FULFILMENT[r.fulfilment]}</Row>
           {r.redeemAt.length > 0 && (
-            <Row label="Redeem at">{r.redeemAt.map((l) => l.name).join(", ")}</Row>
+            <Row label="Redeem at">
+              {r.redeemAt.map((l, i) => (
+                <span key={l.id}>
+                  {i > 0 && ", "}
+                  <Link href={`/dashboard/locations/${l.id}`} className="hover:underline">
+                    {l.name}
+                  </Link>
+                </span>
+              ))}
+            </Row>
           )}
           <Row label="Per customer">
             Up to {r.perCustomerLimit} {r.perCustomerLimit === 1 ? "claim" : "claims"}

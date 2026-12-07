@@ -43,6 +43,7 @@ import { useCampaignAction, type CampaignAction } from "@/lib/dashboard/queries"
 import { useRewards } from "@/lib/dashboard/reward-queries";
 import { CampaignStatusBadge } from "../campaign-status";
 import { Panel } from "../overview/panels";
+import { cap, LinkList } from "../link-list";
 import { useQrOptions } from "../qr/qr-form";
 import { DemoBadge, EmptyState, QueryErrorState, StatePanel } from "../states";
 import { useWorkspace } from "../workspace-context";
@@ -60,7 +61,6 @@ const VERIFICATION: Record<string, string> = {
   purchase_receipt: "Purchase receipt",
 };
 
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : "—");
 
 function Stat({ label, value, sub }: { label: string; value: string; sub: string }) {
@@ -191,7 +191,9 @@ function Activity({ campaign }: { campaign: Campaign }) {
             {data.byLocation.map((l) => (
               <li key={l.id} className="space-y-1">
                 <div className="flex justify-between gap-2 text-sm">
-                  <span className="truncate">{l.name}</span>
+                  <Link href={`/dashboard/locations/${l.id}`} className="truncate hover:underline">
+                    {l.name}
+                  </Link>
                   <span className="font-medium tabular">{formatNumber(l.verifiedVisits)}</span>
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -315,40 +317,6 @@ function Setup({ campaign, canEdit }: { campaign: Campaign; canEdit: boolean }) 
 }
 
 /* ---------- Linked ---------- */
-
-function LinkList({
-  title,
-  icon,
-  items,
-  empty,
-}: {
-  title: string;
-  icon: React.ReactNode;
-  items: { key: string; href: string; name: string; meta: string }[];
-  empty: React.ReactNode;
-}) {
-  return (
-    <Panel title={`${title} · ${items.length}`}>
-      {items.length === 0 ? (
-        <p className="flex items-start gap-2 text-sm text-muted-foreground [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0">
-          {icon}
-          <span>{empty}</span>
-        </p>
-      ) : (
-        <ul className="-my-1.5 divide-y">
-          {items.map((i) => (
-            <li key={i.key} className="flex items-center justify-between gap-3 py-1.5 text-sm">
-              <Link href={i.href} className="min-w-0 truncate font-medium hover:underline">
-                {i.name}
-              </Link>
-              <span className="shrink-0 text-right text-xs text-muted-foreground">{i.meta}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Panel>
-  );
-}
 
 function Linked({ links }: { links: CampaignLinks }) {
   return (

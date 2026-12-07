@@ -13,18 +13,24 @@ import {
   Megaphone,
   Phone,
   Plus,
+  Ticket,
+  Gift,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/dashboard/api";
 import type { BusinessSummary } from "@/lib/dashboard/contracts";
+import { DEMO_NOW } from "@/lib/dashboard/demo-rewards";
 import { formatNumber } from "@/lib/dashboard/format";
 import { useBusiness, useBusinessAction, useLocations } from "@/lib/dashboard/network-queries";
+import { useBusinessActivity } from "@/lib/dashboard/place-queries";
+import { cap, LinkList } from "../link-list";
 import { Panel } from "../overview/panels";
 import { DemoBadge, EmptyState, QueryErrorState, StatePanel } from "../states";
 import { useWorkspace } from "../workspace-context";
 import { ArchiveBusinessDialog, BusinessActionsMenu } from "./businesses-page";
 import { LocationFormSheet } from "./location-form";
+import { PlaceCustomersPanel } from "./place-customers";
 import { BusinessMark, Measured, NetworkStatusBadge } from "./shared";
 
 const DAYS: Record<string, string> = {
@@ -109,8 +115,12 @@ export function BusinessProfile() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const { demo } = useWorkspace();
+  // Demo data is pinned to its own "today"; live data uses the clock at page load.
+  const [clock] = useState(() => Date.now());
+  const now = demo ? DEMO_NOW : clock;
   const { data: b, error, isPending, refetch } = useBusiness(id);
   const locations = useLocations({ q: "", businessId: id, status: "all" });
+  const activity = useBusinessActivity(id);
   const action = useBusinessAction();
   const [archiving, setArchiving] = useState(false);
   const [addingLocation, setAddingLocation] = useState(false);
@@ -266,7 +276,12 @@ export function BusinessProfile() {
                   <li key={l.id} className="flex items-center gap-3 py-2.5">
                     <MapPin className="size-4 shrink-0 text-muted-foreground" />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{l.name}</p>
+                      <Link
+                        href={`/dashboard/locations/${l.id}`}
+                        className="block truncate text-sm font-medium hover:underline"
+                      >
+                        {l.name}
+                      </Link>
                       <p className="truncate text-xs text-muted-foreground">
                         {l.address ?? "No address"}
                       </p>
@@ -288,7 +303,12 @@ export function BusinessProfile() {
                 {[...participation].map(([cid, c]) => (
                   <li key={cid} className="flex items-center gap-3 py-2.5 text-sm">
                     <Megaphone className="size-4 text-muted-foreground" />
-                    <span className="flex-1 truncate">{c.name}</span>
+                    <Link
+                      href={`/dashboard/campaigns/${cid}`}
+                      className="flex-1 truncate font-medium hover:underline"
+                    >
+                      {c.name}
+                    </Link>
                     <span className="text-xs text-muted-foreground">
                       <span className="font-medium text-foreground tabular">
                         {formatNumber(c.visits)}
@@ -300,8 +320,44 @@ export function BusinessProfile() {
               </ul>
             )}
           </Panel>
+          {activity.isPending ? (
+            <Skeleton className="h-40 w-full" />
+          ) : activity.error ? (
+            <QueryErrorState
+              error={activity.error}
+              endpoint="GET /api/v1/businesses/:id/activity"
+              onRetry={() => activity.refetch()}
+              className="py-6"
+            />
+          ) : (
+            <div className="grid items-start gap-3 md:grid-cols-2">
+              <LinkList
+                title="Rewards to pick up here"
+                icon={<Gift />}
+                items={activity.data.rewards.map((r) => ({
+                  key: r.id,
+                  href: `/dashboard/rewards/${r.id}`,
+                  name: r.name,
+                  meta: `${cap(r.status)} · ${r.locations} ${r.locations === 1 ? "location" : "locations"}`,
+                }))}
+                empty="No pickup reward lists any of these locations."
+              />
+              <LinkList
+                title="Coupons valid here"
+                icon={<Ticket />}
+                items={activity.data.coupons.map((c) => ({
+                  key: c.id,
+                  href: `/dashboard/coupons/${c.id}`,
+                  name: c.name,
+                  meta: `${c.scope === "all" ? "Network-wide" : "This business"} · ${cap(c.status)}`,
+                }))}
+                empty="No coupon names this business, and none is network-wide."
+              />
+            </div>
+          )}
         </div>
         <div className="space-y-3">
+          {activity.data && <PlaceCustomersPanel customers={activity.data.customers} now={now} />}
           <ContactPanel b={b} />
           <HoursPanel b={b} />
           <Panel title="Staff">

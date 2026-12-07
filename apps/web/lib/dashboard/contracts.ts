@@ -1185,3 +1185,60 @@ export const PointsAdjustmentInput = z.object({
 });
 export type PointsAdjustmentInput = z.input<typeof PointsAdjustmentInput>;
 export type PointsAdjustmentParsed = z.output<typeof PointsAdjustmentInput>;
+
+/* ---------- Location and business activity (read-only roll-ups) ---------- */
+
+/** Who was seen at a place, from reward pickups and coupon uses there. */
+export interface PlaceCustomers {
+  total: number;
+  /** Most frequent first, at most 5. */
+  top: { id: string; label: string; visits: number; lastSeenAt: string }[];
+}
+
+export interface LocationActivity {
+  qrCodes: { id: string; name: string; type: string; scans: number | null; status: string }[];
+  checkpoints: {
+    id: string;
+    name: string;
+    points: number;
+    reached: number | null;
+    hunt: { id: string; name: string; status: string };
+  }[];
+  /** Rewards customers can pick up here. */
+  rewards: { id: string; name: string; status: string }[];
+  /** Latest 10; `total` counts all of them. */
+  pickups: {
+    total: number;
+    items: {
+      id: string;
+      reward: { id: string; name: string };
+      customer: { id: string; label: string };
+      redeemedAt: string;
+      verifiedBy: string | null;
+    }[];
+  };
+  couponUses: {
+    total: number;
+    items: {
+      coupon: { id: string; name: string };
+      code: string;
+      customer: { id: string; label: string };
+      redeemedAt: string;
+    }[];
+  };
+  customers: PlaceCustomers;
+}
+
+export interface BusinessActivity {
+  /** Rewards redeemable at one or more of this business's locations. */
+  rewards: { id: string; name: string; status: string; locations: number }[];
+  /** Coupons valid here, either network-wide or naming this business. */
+  coupons: {
+    id: string;
+    name: string;
+    code: string;
+    status: string;
+    scope: "all" | "business";
+  }[];
+  customers: PlaceCustomers;
+}

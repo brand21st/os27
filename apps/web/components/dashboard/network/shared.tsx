@@ -1,7 +1,8 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import type { BusinessStatus, LocationStatus } from "@/lib/dashboard/contracts";
+import { ExternalLink } from "lucide-react";
+import type { BusinessStatus, LocationStatus, LocationSummary } from "@/lib/dashboard/contracts";
 
 const STYLE: Record<BusinessStatus | LocationStatus, string> = {
   active: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 before:bg-emerald-500",
@@ -93,3 +94,26 @@ export const TIMEZONES = [
   "America/New_York",
   "UTC",
 ] as const;
+
+export function mapUrl(l: LocationSummary) {
+  return l.latitude !== null && l.longitude !== null
+    ? `https://www.openstreetmap.org/?mlat=${l.latitude}&mlon=${l.longitude}#map=17/${l.latitude}/${l.longitude}`
+    : null;
+}
+
+export function Coordinates({ l }: { l: LocationSummary }) {
+  const url = mapUrl(l);
+  if (!url) return <span className="text-xs text-amber-700 dark:text-amber-300">Not set</span>;
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex items-center gap-1 font-mono text-xs hover:underline"
+    >
+      {l.latitude!.toFixed(4)}, {l.longitude!.toFixed(4)}
+      <ExternalLink className="size-3" />
+      <span className="sr-only">(opens OpenStreetMap)</span>
+    </a>
+  );
+}

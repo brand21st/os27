@@ -125,7 +125,18 @@ export function RedemptionsTab() {
                         {c.reward.name}
                       </Link>
                     </TableCell>
-                    <TableCell>{c.location?.name ?? "In app"}</TableCell>
+                    <TableCell>
+                      {c.location ? (
+                        <Link
+                          href={`/dashboard/locations/${c.location.id}`}
+                          className="hover:underline"
+                        >
+                          {c.location.name}
+                        </Link>
+                      ) : (
+                        "In app"
+                      )}
+                    </TableCell>
                     <TableCell className="pr-4">
                       <span className="block">{c.method ? METHOD[c.method] : "—"}</span>
                       {c.verifiedBy && (

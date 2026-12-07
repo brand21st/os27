@@ -58,7 +58,13 @@ function Checkpoints({ hunt }: { hunt: TreasureHunt }) {
             <p className="truncate text-sm font-medium">{c.name}</p>
             <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
               <CheckpointKind kind={c.kind} />
-              <span>{c.location?.name ?? "No location"}</span>
+              {c.location ? (
+                <Link href={`/dashboard/locations/${c.location.id}`} className="hover:underline">
+                  {c.location.name}
+                </Link>
+              ) : (
+                <span>No location</span>
+              )}
               <span>· {verificationLabel(c.verification)}</span>
             </p>
             {c.reached !== null && (

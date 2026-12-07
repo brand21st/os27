@@ -213,6 +213,19 @@ export function useLocations(params: LocationListParams) {
   });
 }
 
+export function useLocation(id: string) {
+  const { demo, orgKey, orgId } = useMode();
+  return useQuery({
+    queryKey: ["location", orgKey, id],
+    queryFn: () => {
+      if (!demo) return apiFetch<LocationSummary>(`/locations/${encodeURIComponent(id)}`);
+      const l = demoLocations[orgId]?.find((x) => x.id === id);
+      if (!l) throw new ApiError("not-implemented", "Location not found", 404, "NOT_FOUND");
+      return delay({ ...l });
+    },
+  });
+}
+
 function toPayload(input: LocationInput) {
   return {
     businessId: input.businessId,
@@ -263,6 +276,7 @@ export function useSaveLocation() {
     },
     onSuccess: (l, v) => {
       qc.invalidateQueries({ queryKey: ["locations"] });
+      qc.invalidateQueries({ queryKey: ["location"] });
       qc.invalidateQueries({ queryKey: ["businesses"] });
       qc.invalidateQueries({ queryKey: ["business"] });
       toast.success(v.id ? `${l.name} updated` : `${l.name} added`, demo ? DEMO_NOTE : undefined);
@@ -289,6 +303,7 @@ export function useSetLocationStatus() {
     },
     onSuccess: (l) => {
       qc.invalidateQueries({ queryKey: ["locations"] });
+      qc.invalidateQueries({ queryKey: ["location"] });
       toast.success(
         l.status === "active" ? `${l.name} reactivated` : `${l.name} deactivated`,
         demo ? DEMO_NOTE : undefined,

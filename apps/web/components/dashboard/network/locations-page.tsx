@@ -3,19 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useDeferredValue, useState } from "react";
-import {
-  ExternalLink,
-  MapPin,
-  Megaphone,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  Power,
-  PowerOff,
-  QrCode,
-  Search,
-  Users,
-} from "lucide-react";
+import { MapPin, MoreHorizontal, Pencil, Plus, Power, PowerOff, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,13 +20,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -55,149 +36,13 @@ import { useBusinesses, useLocations, useSetLocationStatus } from "@/lib/dashboa
 import { DemoBadge, EmptyState, PageHeader, QueryErrorState } from "../states";
 import { useWorkspace } from "../workspace-context";
 import { LocationFormSheet } from "./location-form";
-import { Measured, NetworkStatusBadge } from "./shared";
+import { Coordinates, Measured, NetworkStatusBadge } from "./shared";
 
 const STATUS_OPTIONS = [
   { value: "all", label: "All statuses" },
   { value: "active", label: "Active" },
   { value: "inactive", label: "Inactive" },
 ] as const;
-
-function mapUrl(l: LocationSummary) {
-  return l.latitude !== null && l.longitude !== null
-    ? `https://www.openstreetmap.org/?mlat=${l.latitude}&mlon=${l.longitude}#map=17/${l.latitude}/${l.longitude}`
-    : null;
-}
-
-function Coordinates({ l }: { l: LocationSummary }) {
-  const url = mapUrl(l);
-  if (!url) return <span className="text-xs text-amber-700 dark:text-amber-300">Not set</span>;
-  return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noreferrer"
-      className="inline-flex items-center gap-1 font-mono text-xs hover:underline"
-    >
-      {l.latitude!.toFixed(4)}, {l.longitude!.toFixed(4)}
-      <ExternalLink className="size-3" />
-      <span className="sr-only">(opens OpenStreetMap)</span>
-    </a>
-  );
-}
-
-function LocationDetail({
-  location,
-  onOpenChange,
-  onEdit,
-}: {
-  location: LocationSummary | null;
-  onOpenChange: (open: boolean) => void;
-  onEdit: () => void;
-}) {
-  const l = location;
-  return (
-    <Sheet open={!!l} onOpenChange={onOpenChange}>
-      <SheetContent
-        side="right"
-        className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md"
-      >
-        {l && (
-          <>
-            <SheetHeader className="border-b">
-              <SheetTitle className="flex items-center gap-2">
-                {l.name} <NetworkStatusBadge status={l.status} />
-              </SheetTitle>
-              <SheetDescription>
-                <Link href={`/dashboard/businesses/${l.businessId}`} className="hover:underline">
-                  {l.businessName}
-                </Link>{" "}
-                · {l.timezone}
-              </SheetDescription>
-            </SheetHeader>
-            <div className="flex-1 space-y-5 overflow-y-auto p-4 text-sm">
-              <section className="space-y-1">
-                <h3 className="text-xs font-medium text-muted-foreground uppercase">Address</h3>
-                <p>{l.address ?? "No address"}</p>
-                <Coordinates l={l} />
-                {!mapUrl(l) && (
-                  <p className="text-xs text-muted-foreground">
-                    Add coordinates so this location appears on campaign maps.
-                  </p>
-                )}
-              </section>
-              <section className="grid grid-cols-2 gap-2">
-                {[
-                  { label: "Verified visits · 30d", value: l.stats.verifiedVisits30d },
-                  { label: "QR scans · 30d", value: l.stats.qrScans30d },
-                ].map((s) => (
-                  <div key={s.label} className="rounded-lg border p-3">
-                    <p className="text-xs text-muted-foreground">{s.label}</p>
-                    <p className="text-lg font-semibold">
-                      <Measured value={s.value} />
-                    </p>
-                  </div>
-                ))}
-                <p className="col-span-2 text-xs text-muted-foreground">
-                  Scans and verified visits are counted separately. A scan alone never counts as a
-                  visit.
-                </p>
-              </section>
-              <section className="space-y-2">
-                <h3 className="text-xs font-medium text-muted-foreground uppercase">Setup</h3>
-                <div className="flex items-center gap-2">
-                  <QrCode className="size-4 text-muted-foreground" />
-                  <span className="flex-1">{formatNumber(l.stats.checkpoints)} QR checkpoints</span>
-                  <Link
-                    href={`/dashboard/qr?location=${l.id}`}
-                    className="text-xs text-primary hover:underline"
-                  >
-                    View codes
-                  </Link>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Users className="size-4 text-muted-foreground" />
-                  <span className="flex-1">{formatNumber(l.stats.staff)} staff</span>
-                  <Link href="/dashboard/team" className="text-xs text-primary hover:underline">
-                    Team
-                  </Link>
-                </div>
-              </section>
-              <section className="space-y-2">
-                <h3 className="text-xs font-medium text-muted-foreground uppercase">
-                  Campaign performance
-                </h3>
-                {l.campaigns.length === 0 ? (
-                  <p className="text-muted-foreground">Not part of any campaign yet.</p>
-                ) : (
-                  <ul className="divide-y rounded-lg border">
-                    {l.campaigns.map((c) => (
-                      <li key={c.id} className="flex items-center gap-2 px-3 py-2">
-                        <Megaphone className="size-3.5 text-muted-foreground" />
-                        <span className="flex-1 truncate">{c.name}</span>
-                        <span className="text-xs text-muted-foreground">
-                          <span className="font-medium text-foreground tabular">
-                            {formatNumber(c.verifiedVisits)}
-                          </span>{" "}
-                          verified
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            </div>
-            <div className="border-t p-4">
-              <Button variant="outline" className="w-full" onClick={onEdit}>
-                <Pencil /> Edit location
-              </Button>
-            </div>
-          </>
-        )}
-      </SheetContent>
-    </Sheet>
-  );
-}
 
 export function LocationsPage() {
   const { demo } = useWorkspace();
@@ -208,7 +53,6 @@ export function LocationsPage() {
   const [query, setQuery] = useState("");
   const q = useDeferredValue(query.trim());
   const [status, setStatus] = useState<LocationStatus | "all">("all");
-  const [viewing, setViewing] = useState<LocationSummary | null>(null);
   const [editing, setEditing] = useState<LocationSummary | null>(null);
   const [formOpen, setFormOpen] = useState(false);
 
@@ -240,7 +84,6 @@ export function LocationsPage() {
 
   const openForm = (l: LocationSummary | null) => {
     setEditing(l);
-    setViewing(null);
     setFormOpen(true);
   };
 
@@ -373,10 +216,9 @@ export function LocationsPage() {
               {data.map((l) => (
                 <TableRow key={l.id}>
                   <TableCell className="pl-4">
-                    <button
-                      type="button"
-                      onClick={() => setViewing(l)}
-                      className="flex items-start gap-2 text-left outline-none hover:underline focus-visible:underline"
+                    <Link
+                      href={`/dashboard/locations/${l.id}`}
+                      className="flex items-start gap-2 outline-none hover:underline focus-visible:underline"
                     >
                       <MapPin className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                       <span className="min-w-0">
@@ -385,7 +227,7 @@ export function LocationsPage() {
                           {l.address ?? "No address"}
                         </span>
                       </span>
-                    </button>
+                    </Link>
                   </TableCell>
                   <TableCell>
                     <Link
@@ -427,7 +269,7 @@ export function LocationsPage() {
                         <MoreHorizontal />
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="w-48">
-                        <DropdownMenuItem onClick={() => setViewing(l)}>
+                        <DropdownMenuItem render={<Link href={`/dashboard/locations/${l.id}`} />}>
                           <MapPin /> View details
                         </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => openForm(l)}>
@@ -458,11 +300,6 @@ export function LocationsPage() {
         </div>
       )}
 
-      <LocationDetail
-        location={viewing}
-        onOpenChange={(o) => !o && setViewing(null)}
-        onEdit={() => openForm(viewing)}
-      />
       <LocationFormSheet
         open={formOpen}
         onOpenChange={setFormOpen}
