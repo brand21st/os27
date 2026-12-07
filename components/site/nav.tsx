@@ -48,27 +48,27 @@ export function Nav() {
   return (
     <header
       className={cn(
-        "dark fixed inset-x-0 top-0 z-50 bg-transparent transition-colors duration-300",
-        (scrolled || open) && "bg-ink/90 backdrop-blur-xl supports-[backdrop-filter]:bg-ink/80",
+        "fixed inset-x-0 top-0 z-50 bg-transparent text-ink transition-colors duration-300",
+        (scrolled || open) && "bg-white/90 backdrop-blur-xl supports-[backdrop-filter]:bg-white/75",
       )}
     >
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:z-50 focus:rounded-md focus:bg-paper focus:px-3 focus:py-2 focus:text-ink"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:z-50 focus:rounded-md focus:bg-ink focus:px-3 focus:py-2 focus:text-paper"
       >
         Skip to content
       </a>
       <div
         className={cn(
           "border-b transition-colors duration-300",
-          scrolled || open ? "border-white/10" : "border-transparent",
+          scrolled || open ? "border-rule" : "border-transparent",
         )}
       >
         <nav
           aria-label="Main"
           className="mx-auto flex h-16 w-full max-w-[1200px] items-center gap-6 px-5 sm:px-8"
         >
-          <a href="#top" aria-label="Engage OS home" className="rounded-md text-paper focus-visible:outline-2 focus-visible:outline-violet">
+          <a href="#top" aria-label="Engage OS home" className="rounded-md text-ink focus-visible:outline-2 focus-visible:outline-violet">
             <Logo />
           </a>
 
@@ -77,7 +77,7 @@ export function Nav() {
               <li key={l.href}>
                 <a
                   href={l.href}
-                  className="rounded-full px-3 py-2 text-[13.5px] text-paper/65 transition-colors hover:text-paper focus-visible:outline-2 focus-visible:outline-violet"
+                  className="rounded-full px-3 py-2 text-[13.5px] text-ink/60 transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-violet"
                 >
                   {l.label}
                 </a>
@@ -89,7 +89,7 @@ export function Nav() {
             <button
               type="button"
               onClick={() => setSignInOpen(true)}
-              className={cn(ctaClasses("ghost", "sm"), "text-paper/80 hover:text-paper")}
+              className={cn(ctaClasses("ghost", "sm"), "text-ink/75 hover:text-ink")}
             >
               Sign in
             </button>
@@ -98,7 +98,7 @@ export function Nav() {
 
           <button
             type="button"
-            className="ml-auto inline-flex size-10 items-center justify-center rounded-full text-paper hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-violet lg:hidden"
+            className="ml-auto inline-flex size-10 items-center justify-center rounded-full text-ink hover:bg-ink/5 focus-visible:outline-2 focus-visible:outline-violet lg:hidden"
             aria-expanded={open}
             aria-controls="mobile-menu"
             aria-label={open ? "Close menu" : "Open menu"}
@@ -113,15 +113,15 @@ export function Nav() {
       <div
         id="mobile-menu"
         hidden={!open}
-        className="h-[calc(100dvh-4rem)] overflow-y-auto bg-ink px-5 pb-10 pt-4 sm:px-8 lg:hidden"
+        className="h-[calc(100dvh-4rem)] overflow-y-auto bg-white px-5 pb-10 pt-4 sm:px-8 lg:hidden"
       >
-        <ul className="divide-y divide-white/10 border-y border-white/10">
+        <ul className="divide-y divide-rule border-y border-rule">
           {navLinks.map((l) => (
             <li key={l.href}>
               <a
                 href={l.href}
                 onClick={() => setOpen(false)}
-                className="flex items-center justify-between py-4 text-2xl font-medium tracking-tight text-paper"
+                className="flex items-center justify-between py-4 text-2xl font-medium tracking-tight text-ink"
               >
                 {l.label}
               </a>
@@ -138,7 +138,7 @@ export function Nav() {
               setOpen(false);
               setSignInOpen(true);
             }}
-            className={cn(ctaClasses("secondary", "lg"), "text-paper")}
+            className={ctaClasses("secondary", "lg")}
           >
             Sign in
           </button>
@@ -146,12 +146,12 @@ export function Nav() {
       </div>
 
       <Dialog open={signInOpen} onOpenChange={setSignInOpen}>
-        <DialogContent className="dark border-white/10 bg-[#0d0d10] text-paper sm:max-w-md">
+        <DialogContent className="bg-white text-ink sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-xl tracking-tight">
               Sign-in opens at launch
             </DialogTitle>
-            <DialogDescription className="text-paper/60">
+            <DialogDescription className="text-graphite">
               Engage OS is in private early access. Accounts are created for
               waitlist members as we open the platform, and you&apos;ll get a
               sign-in link by email.
@@ -164,7 +164,7 @@ export function Nav() {
             <button
               type="button"
               onClick={() => setSignInOpen(false)}
-              className={cn(ctaClasses("ghost"), "text-paper/70")}
+              className={cn(ctaClasses("ghost"), "text-ink/70")}
             >
               Close
             </button>

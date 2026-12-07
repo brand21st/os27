@@ -14,6 +14,15 @@ export const kpis = [
   { label: "Reward redemptions", value: "2,912", delta: "−4.0%", up: false },
 ] as const;
 
+/** Social accounts grown through campaign follow / subscribe / review steps. */
+export const socialGrowth = [
+  { platform: "Instagram", gained: "+1,240", unit: "followers" },
+  { platform: "WhatsApp", gained: "+860", unit: "opted-in contacts" },
+  { platform: "Facebook", gained: "+540", unit: "page followers" },
+  { platform: "YouTube", gained: "+312", unit: "subscribers" },
+  { platform: "Google", gained: "+96", unit: "new reviews" },
+] as const;
+
 export const weekly = [
   { day: "Mon", engagements: 4820, scans: 2210, conversions: 290 },
   { day: "Tue", engagements: 5310, scans: 2480, conversions: 332 },

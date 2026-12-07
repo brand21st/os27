@@ -17,7 +17,7 @@ type Step = { icon: LucideIcon; short: string; title: string; body: string };
 
 const steps: Step[] = [
   { icon: QrCode, short: "Scan", title: "Customer scans a QR code", body: "At the counter, on a poster, or on a product." },
-  { icon: UserPlus, short: "Join", title: "Customer joins the campaign", body: "No app download. A profile is created in seconds." },
+  { icon: UserPlus, short: "Join", title: "Customer joins and follows", body: "They join the campaign and follow your social accounts. No app needed." },
   { icon: Gift, short: "Earn", title: "Customer earns a reward", body: "Points, coupons or a prize, issued instantly." },
   { icon: Activity, short: "Analyse", title: "Engage OS analyses behaviour", body: "Visits, interests and redemptions join one profile." },
   { icon: Sparkles, short: "Recommend", title: "AI recommends the next action", body: "The right offer, to the right person, at the right time." },
@@ -58,22 +58,16 @@ export function GrowthLoop() {
       onMouseLeave={() => setPaused(false)}
     >
       {/* soft light behind the core */}
-      <div aria-hidden className="absolute inset-[18%] rounded-full bg-violet/20 blur-3xl" />
+      <div aria-hidden className="absolute inset-[18%] rounded-full bg-violet/15 blur-3xl" />
 
       <svg viewBox="0 0 100 100" className="absolute inset-0 size-full" aria-hidden>
-        <defs>
-          <linearGradient id="spoke" x1="0" x2="1">
-            <stop offset="0" stopColor="#7B61FF" stopOpacity="0" />
-            <stop offset="1" stopColor="#7B61FF" stopOpacity="0.9" />
-          </linearGradient>
-        </defs>
-        <circle cx="50" cy="50" r={R} fill="none" stroke="rgb(255 255 255 / 0.1)" strokeWidth="0.35" />
+        <circle cx="50" cy="50" r={R} fill="none" stroke="rgb(0 0 0 / 0.08)" strokeWidth="0.35" />
         <circle
           cx="50"
           cy="50"
           r={R}
           fill="none"
-          stroke="rgb(255 255 255 / 0.18)"
+          stroke="rgb(0 0 0 / 0.18)"
           strokeWidth="0.35"
           strokeDasharray="0.6 2.4"
           className="motion-safe:animate-[spin_60s_linear_infinite] [transform-origin:50%_50%]"
@@ -90,7 +84,7 @@ export function GrowthLoop() {
               y1={p.y}
               x2="50"
               y2="50"
-              stroke={on ? "#7B61FF" : "rgb(255 255 255 / 0.06)"}
+              stroke={on ? "#7B61FF" : "rgb(0 0 0 / 0.06)"}
               strokeWidth={on ? 0.5 : 0.3}
               strokeDasharray="1 1.6"
               className={cn(on && "motion-safe:animate-[flow_0.9s_linear_infinite]")}
@@ -135,8 +129,8 @@ export function GrowthLoop() {
                   className={cn(
                     "flex size-10 items-center justify-center rounded-full border transition-all duration-300 sm:size-12",
                     on
-                      ? "scale-110 border-violet bg-violet text-white shadow-[0_0_32px_rgb(123_97_255/0.6)]"
-                      : "border-white/15 bg-ink text-paper/70 group-hover:border-white/35 group-hover:text-paper",
+                      ? "scale-110 border-violet bg-violet text-white shadow-[0_8px_28px_rgb(123_97_255/0.45)]"
+                      : "border-rule bg-white text-ink/60 shadow-sm group-hover:border-ink/25 group-hover:text-ink",
                   )}
                 >
                   <Icon className="size-[18px] sm:size-5" strokeWidth={1.75} />
@@ -144,7 +138,7 @@ export function GrowthLoop() {
                 <span
                   className={cn(
                     "text-[11px] font-medium transition-colors sm:text-xs",
-                    on ? "text-paper" : "text-paper/45",
+                    on ? "text-ink" : "text-ink/45",
                   )}
                 >
                   {s.short}
@@ -156,8 +150,8 @@ export function GrowthLoop() {
       </ol>
 
       {/* core */}
-      <div className="absolute inset-[27%] flex flex-col items-center justify-center rounded-full border border-white/10 bg-ink/80 p-4 text-center backdrop-blur-sm sm:p-6">
-        <span className="text-[10px] font-medium text-violet sm:text-[11px]">
+      <div className="absolute inset-[27%] flex flex-col items-center justify-center rounded-full border border-rule bg-white/85 p-4 text-center shadow-[0_20px_60px_-30px_rgb(0_0_0/0.25)] backdrop-blur-sm sm:p-6">
+        <span className="text-[10px] font-medium text-violet-deep sm:text-[11px]">
           Step {active + 1} of 6
         </span>
         <AnimatePresence mode="wait" initial={false}>
@@ -169,10 +163,10 @@ export function GrowthLoop() {
             transition={{ duration: 0.25 }}
             className="mt-1.5"
           >
-            <p className="text-balance text-[13px] font-medium leading-snug text-paper sm:text-[15px]">
+            <p className="text-balance text-[13px] font-medium leading-snug text-ink sm:text-[15px]">
               {step.title}
             </p>
-            <p className="mt-1.5 hidden text-pretty text-xs leading-snug text-paper/50 sm:block">
+            <p className="mt-1.5 hidden text-pretty text-xs leading-snug text-graphite sm:block">
               {step.body}
             </p>
           </motion.div>
