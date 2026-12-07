@@ -5,13 +5,14 @@ Postgres 15 on InsForge. The SQL in `insforge/migrations` is the source of truth
 
 ## Roles
 
-| Role                    | Login | Bypasses RLS    | Used by                                                                                                         |
-| ----------------------- | ----- | --------------- | --------------------------------------------------------------------------------------------------------------- |
-| `postgres`              | yes   | yes (superuser) | Nobody at runtime. Only `pnpm db:provision`.                                                                    |
-| `project_admin`         | yes   | yes             | InsForge migrations (`pnpm db:migrate`).                                                                        |
-| `engage_app`            | no    | no              | Group role. Holds every table grant and is the target of every policy.                                          |
-| `engage_api`            | yes   | no              | The API and workers. Inherits `engage_app`. 40 connections max, 15 s statement timeout.                         |
-| `anon`, `authenticated` | —     | no              | InsForge's PostgREST roles. They have **no** access to Engage tables; all business access goes through the API. |
+| Role                    | Login | Bypasses RLS    | Used by                                                                                                          |
+| ----------------------- | ----- | --------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `postgres`              | yes   | yes (superuser) | Nobody at runtime. Only `pnpm db:provision`.                                                                     |
+| `project_admin`         | yes   | yes             | InsForge migrations (`pnpm db:migrate`).                                                                         |
+| `engage_app`            | no    | no              | Group role. Holds every table grant and is the target of every policy.                                           |
+| `engage_api`            | yes   | no              | The API. Inherits `engage_app`. 40 connections max, 15 s statement timeout.                                      |
+| `engage_worker`         | yes   | no              | `apps/worker`. Not in `engage_app`: no table access, only EXECUTE on the worker functions. 10 connections, 60 s. |
+| `anon`, `authenticated` | —     | no              | InsForge's PostgREST roles. They have **no** access to Engage tables; all business access goes through the API.  |
 
 The API refuses to start in production if `DATABASE_URL` connects as a role that bypasses RLS.
 
@@ -139,6 +140,30 @@ through `engage_my_wallets`, `engage_my_ledger`, `engage_my_reward_claims` and
 **Known simplifications.** Claims are confirmed immediately, so `reserved` is always 0. Expired
 claims keep their stock (cancel them to release it). Points don't expire yet (`expiry` is
 reserved in the ledger reasons).
+
+## Events, worker and analytics (M6)
+
+**Tables.** `processed_events (consumer, event_id)` records which consumer has applied which
+event. `failed_jobs` holds dead letters from the relay and the consumers. `campaign_daily_stats`
+and `org_daily_stats` are the aggregates; `analytics_channels` holds each organization's secret
+realtime channel key. Only the two stats tables are granted to `engage_app` (SELECT, with RLS:
+the current organization and `engage_can_read_stats`, i.e. `analytics.read` or
+`analytics.aggregate.read`). The other three have RLS on and no grants; they are reached only
+through functions.
+
+**Worker functions** (granted to `engage_worker` only): `engage_outbox_claim`,
+`engage_outbox_mark_published`, `engage_outbox_mark_retry`, `engage_record_failed_job`,
+`engage_consume_analytics`, `engage_refresh_recent_stats` and `engage_rebuild_stats`.
+**API functions** (granted to `engage_app`): `engage_can_read_stats`, `engage_analytics_channel`,
+`engage_campaign_timezone`, `engage_org_timezone`, `engage_list_failed_jobs` and
+`engage_replay_failed_job` (the last two check `engage_is_platform_admin`). Recomputing a day and
+publishing to realtime (`engage_refresh_campaign_day`, `engage_refresh_org_day`,
+`engage_publish_stats`) are private.
+
+**Aggregates are recomputed**, not incremented: each refresh rebuilds one (campaign, day) or
+(organization, day) row from the source tables, so running it twice is harmless. The migration
+also inserts the `analytics:%` pattern into `realtime.channels`. The relay, retries and replay
+are described in [EVENTS.md](EVENTS.md).
 
 ## Writing migrations
 

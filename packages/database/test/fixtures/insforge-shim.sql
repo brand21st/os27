@@ -29,3 +29,30 @@ create function auth.uid() returns uuid language sql stable
   as $$ select nullif(auth.jwt() ->> 'sub', '')::uuid $$;
 create function auth.role() returns text language sql stable
   as $$ select nullif(auth.jwt() ->> 'role', '')::text $$;
+
+-- Realtime (owned by postgres in InsForge, as here). publish() records messages so tests can
+-- check what live dashboards would receive.
+create schema realtime;
+create table realtime.channels (
+  id uuid primary key default gen_random_uuid(),
+  pattern text not null unique,
+  description text,
+  webhook_urls text[],
+  enabled boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create table realtime.messages (
+  id uuid primary key default gen_random_uuid(),
+  event_name text not null,
+  channel_name text not null,
+  payload jsonb not null,
+  created_at timestamptz not null default now()
+);
+create function realtime.publish(p_channel text, p_event text, p_payload jsonb) returns uuid
+language sql security definer
+as $$ insert into realtime.messages (event_name, channel_name, payload)
+      values (p_event, p_channel, p_payload) returning id $$;
+grant usage on schema realtime to project_admin, anon, authenticated;
+grant select, insert on realtime.channels to project_admin;
+grant execute on function realtime.publish(text, text, jsonb) to project_admin;

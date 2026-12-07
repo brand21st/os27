@@ -48,6 +48,11 @@ const ENGAGE_TABLES = [
   "rewards",
   "reward_locations",
   "reward_claims",
+  "processed_events",
+  "failed_jobs",
+  "campaign_daily_stats",
+  "org_daily_stats",
+  "analytics_channels",
 ];
 
 let admin: pg.Pool;

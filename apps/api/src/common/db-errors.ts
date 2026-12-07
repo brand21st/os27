@@ -61,6 +61,12 @@ export const DOMAIN_ERROR_STATUS: Record<string, number> = {
   CLAIM_EXPIRED: 410,
   LOCATION_NOT_ALLOWED: 403,
   INVALID_ADJUSTMENT: 422,
+  // M6: event pipeline
+  FORBIDDEN: 403,
+  FAILED_JOB_NOT_FOUND: 404,
+  ALREADY_REPLAYED: 409,
+  EVENT_GONE: 410,
+  INVALID_RANGE: 422,
 };
 
 /** Splits `CODE: message`. Returns null for other messages. */

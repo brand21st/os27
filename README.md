@@ -9,7 +9,7 @@ campaigns, rewards and gamification.
 | ------------- | ------------------------------------------------------------------------------------------------------- |
 | `apps/web`    | Next.js marketing site and (later) customer, merchant and admin apps                                    |
 | `apps/api`    | NestJS 12 + Fastify API — `/api/v1/*`, health at `/health/live` and `/health/ready`, Swagger at `/docs` |
-| `apps/worker` | BullMQ background workers (coming in M6)                                                                |
+| `apps/worker` | BullMQ worker: outbox relay, event consumers and analytics roll-ups ([docs/EVENTS.md](docs/EVENTS.md))  |
 | `packages/*`  | Shared packages (database, events, validation, sdk …)                                                   |
 | `insforge/`   | InsForge migrations, RLS policies and seeds                                                             |
 | `docs/`       | Architecture and implementation plan                                                                    |
@@ -23,6 +23,8 @@ pnpm install
 cp apps/web/.env.example apps/web/.env.local   # fill in InsForge values
 cp apps/api/.env.example apps/api/.env
 pnpm dev                                        # web on :3002, API on :4000
+cp apps/worker/.env.example apps/worker/.env    # optional: needs Redis
+pnpm worker:dev                                 # outbox relay + consumers, health on :4100
 ```
 
 Other commands: `pnpm build`, `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm format`.
@@ -48,7 +50,8 @@ pnpm db:migration:new <hyphen-name>
 pnpm db:migrate
 ```
 
-The API connects as the restricted `engage_api` role, never the superuser. Create or rotate it with
-`pnpm db:provision` (needs `DATABASE_ADMIN_URL` and `ENGAGE_API_DB_PASSWORD` in the shell; it writes nothing
-to disk). `pnpm --dir packages/database test` runs the tenant-isolation suite against an embedded
+The API connects as the restricted `engage_api` role and the worker as `engage_worker`, never the
+superuser. Create them or rotate a password with `pnpm db:provision` (needs `DATABASE_ADMIN_URL`, plus
+`ENGAGE_API_DB_PASSWORD` and/or `ENGAGE_WORKER_DB_PASSWORD`, in the shell; a role whose variable is
+unset keeps its password, and nothing is written to disk). `pnpm --dir packages/database test` runs the tenant-isolation suite against an embedded
 Postgres 15 that mimics InsForge — no Docker needed. See [docs/DATABASE.md](docs/DATABASE.md).

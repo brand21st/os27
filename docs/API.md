@@ -213,6 +213,37 @@ Events: `reward.created`, `reward.updated`, `reward.activated`, `reward.paused`,
 `reward.draft`, `reward.inventory_adjusted`, `reward.claimed`, `reward.redeemed`,
 `reward_claim.cancelled`. Point postings are in the ledger, not the event stream.
 
+## Analytics and the event pipeline (M6)
+
+Numbers come from daily aggregates the worker keeps current (see [EVENTS.md](EVENTS.md)), so they
+can lag a live action by a second or two; QR scans are rolled up every few minutes.
+
+### Dashboard (organization header)
+
+| Method and path                 | Who                                            | Notes                                                                                                                                                                               |
+| ------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /campaigns/:id/analytics`  | `analytics.read`                               | `CampaignAnalytics`: `daily` has one zero-filled row per day from the start to today (or the end) in the campaign's timezone, empty before it starts; `byLocation` is counted live. |
+| `GET /analytics/overview`       | `analytics.read`                               | `?range=7d\|30d\|90d` (default 30d) → `{ range, from, to, timezone, totals, daily[], campaigns[] }`. Days are in the organization's timezone; top 20 campaigns.                     |
+| `GET /analytics/sponsor-report` | `analytics.read` or `analytics.aggregate.read` | Same `?range`. Totals and per-campaign `joined`/`verified` only, no daily series. Any count under `minimumCount` (5) is `null`.                                                     |
+| `GET /analytics/live`           | `analytics.read`                               | `{ channel, event: "stats_updated" }`. Subscribe with the InsForge Realtime SDK; each message carries the day's organization row and the campaign's counts.                         |
+
+### Platform admins (no organization header)
+
+| Method and path                      | Notes                                                                                                       |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `GET /admin/failed-jobs`             | `?includeReplayed=true&limit` (≤ 500) → `{ items: FailedJob[] }`, newest first. Open jobs only by default.  |
+| `POST /admin/failed-jobs/:id/replay` | Requeues the job's event for every consumer; consumers skip work they already did. Returns the updated job. |
+
+### Error codes added in M6
+
+| Code                   | Status | Meaning                                                                |
+| ---------------------- | ------ | ---------------------------------------------------------------------- |
+| `FORBIDDEN`            | 403    | Not a platform admin (failed jobs), or no analytics permission.        |
+| `FAILED_JOB_NOT_FOUND` | 404    |                                                                        |
+| `ALREADY_REPLAYED`     | 409    |                                                                        |
+| `EVENT_GONE`           | 410    | The job's event was deleted (its organization was removed).            |
+| `INVALID_RANGE`        | 422    | Stats rebuild range is reversed or longer than 400 days (worker only). |
+
 ## Invitations without email (for now)
 
 SMTP isn't configured yet (decision D6), so `POST /invitations` returns `acceptUrl`
