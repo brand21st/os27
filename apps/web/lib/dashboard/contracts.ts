@@ -488,3 +488,209 @@ export const QrBulkInput = z
       });
   });
 export type QrBulkInput = z.infer<typeof QrBulkInput>;
+
+/* ---------------- Treasure hunts (M4) ----------------
+ * Proposed. A hunt is the game configuration behind a treasure-hunt campaign. Points,
+ * verifications and reward claims are written only by the API in atomic transactions;
+ * the dashboard edits configuration and reads results.
+ */
+
+export const HuntStatus = z.enum(["draft", "scheduled", "active", "paused", "completed"]);
+export type HuntStatus = z.infer<typeof HuntStatus>;
+
+export const PhysicalVerification = z.enum(["merchant_confirm", "rotating_qr", "purchase_receipt"]);
+export type PhysicalVerification = z.infer<typeof PhysicalVerification>;
+export const DigitalVerification = z.enum(["quiz", "secret_code"]);
+export type DigitalVerification = z.infer<typeof DigitalVerification>;
+
+export const HuntCheckpoint = z.object({
+  id: z.string(),
+  kind: z.enum(["physical", "digital"]),
+  name: z.string(),
+  clue: z.string(),
+  points: z.number().int(),
+  location: z
+    .object({
+      id: z.string(),
+      name: z.string(),
+      businessId: z.string(),
+      latitude: z.number().nullable(),
+      longitude: z.number().nullable(),
+    })
+    .nullable(),
+  verification: z.union([PhysicalVerification, DigitalVerification]),
+  /** digital quiz only; answers are returned to organisers, never to players */
+  question: z.string().nullable(),
+  answer: z.string().nullable(),
+  /** players who verified this checkpoint; null until analytics (M6) */
+  reached: z.number().int().nullable(),
+});
+export type HuntCheckpoint = z.infer<typeof HuntCheckpoint>;
+
+export const HuntRules = z.object({
+  order: z.enum(["any", "sequential"]),
+  /** checkpoints needed to finish; null = all of them */
+  required: z.number().int().nullable(),
+  completionBonus: z.number().int(),
+});
+
+export const HuntReward = z.object({
+  enabled: z.boolean(),
+  description: z.string(),
+  minCheckpoints: z.number().int(),
+  /** null = unlimited */
+  quantity: z.number().int().nullable(),
+});
+
+export const HuntLeaderboard = z.object({
+  enabled: z.boolean(),
+  rankBy: z.enum(["points", "checkpoints", "fastest"]),
+  visibility: z.enum(["public", "participants"]),
+  display: z.enum(["nickname", "anonymous"]),
+});
+
+export const TreasureHunt = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  status: HuntStatus,
+  startsAt: z.string().nullable(),
+  endsAt: z.string().nullable(),
+  campaign: z.object({ id: z.string(), name: z.string() }).nullable(),
+  businesses: z.array(z.object({ id: z.string(), name: z.string() })),
+  checkpoints: z.array(HuntCheckpoint),
+  rules: HuntRules,
+  reward: HuntReward,
+  leaderboard: HuntLeaderboard,
+  stats: z.object({
+    participants: z.number().int().nullable(),
+    completions: z.number().int().nullable(),
+    verifiedVisits: z.number().int().nullable(),
+  }),
+  updatedAt: z.string(),
+});
+export type TreasureHunt = z.infer<typeof TreasureHunt>;
+
+export const LeaderboardEntry = z.object({
+  rank: z.number().int(),
+  /** nickname the player chose, or "Player 1234" when the hunt shows anonymous names */
+  player: z.string(),
+  points: z.number().int(),
+  checkpoints: z.number().int(),
+  finishedAt: z.string().nullable(),
+});
+export type LeaderboardEntry = z.infer<typeof LeaderboardEntry>;
+
+const intField = (min: number, max: number, label: string) =>
+  z.coerce
+    .number({ message: `${label} must be a number` })
+    .int(`${label} must be a whole number`)
+    .min(min, `${label} must be at least ${min}`)
+    .max(max, `${label} must be at most ${max}`);
+
+export const HuntCheckpointInput = z
+  .object({
+    id: z.string().optional(),
+    kind: z.enum(["physical", "digital"]),
+    name: z.string().trim().min(1, "Name the checkpoint").max(60),
+    clue: z.string().trim().max(200, "Keep the clue under 200 characters"),
+    points: intField(0, 10_000, "Points"),
+    locationId: z.string(),
+    verification: z.union([PhysicalVerification, DigitalVerification]),
+    question: z.string().trim().max(200),
+    answer: z.string().trim().max(60),
+  })
+  .superRefine((c, ctx) => {
+    if (c.kind === "physical") {
+      if (!c.locationId)
+        ctx.addIssue({ code: "custom", path: ["locationId"], message: "Choose a location" });
+      if (!PhysicalVerification.safeParse(c.verification).success)
+        ctx.addIssue({
+          code: "custom",
+          path: ["verification"],
+          message: "Choose how it’s verified",
+        });
+    } else {
+      if (!DigitalVerification.safeParse(c.verification).success)
+        ctx.addIssue({
+          code: "custom",
+          path: ["verification"],
+          message: "Choose how it’s verified",
+        });
+      if (c.verification === "quiz" && !c.question)
+        ctx.addIssue({ code: "custom", path: ["question"], message: "Write the question" });
+      if (!c.answer)
+        ctx.addIssue({
+          code: "custom",
+          path: ["answer"],
+          message: c.verification === "quiz" ? "Add the answer" : "Set the secret code",
+        });
+    }
+  });
+export type HuntCheckpointInput = z.input<typeof HuntCheckpointInput>;
+
+export const HuntInput = z
+  .object({
+    name: z.string().trim().min(3, "Use at least 3 characters").max(80),
+    description: z.string().trim().max(500, "Keep it under 500 characters"),
+    startsAt: z.string(),
+    endsAt: z.string(),
+    businessIds: z.array(z.string()).min(1, "Choose at least one participating business"),
+    checkpoints: z.array(HuntCheckpointInput).max(50, "A hunt can have up to 50 checkpoints"),
+    rules: z.object({
+      order: z.enum(["any", "sequential"]),
+      requireAll: z.boolean(),
+      required: intField(1, 50, "Checkpoints needed"),
+      completionBonus: intField(0, 10_000, "Completion bonus"),
+    }),
+    reward: z.object({
+      enabled: z.boolean(),
+      description: z.string().trim().max(120),
+      minCheckpoints: intField(1, 50, "Checkpoints needed"),
+      limited: z.boolean(),
+      quantity: intField(1, 1_000_000, "Quantity"),
+    }),
+    leaderboard: HuntLeaderboard,
+  })
+  .superRefine((h, ctx) => {
+    if (h.startsAt && h.endsAt && h.endsAt < h.startsAt)
+      ctx.addIssue({
+        code: "custom",
+        path: ["endsAt"],
+        message: "End date must be after the start",
+      });
+    if (!h.rules.requireAll && h.rules.required > h.checkpoints.length)
+      ctx.addIssue({
+        code: "custom",
+        path: ["rules", "required"],
+        message: `There are only ${h.checkpoints.length} checkpoints`,
+      });
+    if (h.reward.enabled && !h.reward.description)
+      ctx.addIssue({
+        code: "custom",
+        path: ["reward", "description"],
+        message: "Describe the reward",
+      });
+    if (h.reward.enabled && h.reward.minCheckpoints > Math.max(h.checkpoints.length, 1))
+      ctx.addIssue({
+        code: "custom",
+        path: ["reward", "minCheckpoints"],
+        message: `There are only ${h.checkpoints.length} checkpoints`,
+      });
+  });
+export type HuntInput = z.input<typeof HuntInput>;
+export type HuntInputParsed = z.output<typeof HuntInput>;
+
+/** Extra checks before a hunt can go live. Drafts may be incomplete. */
+export function huntPublishIssues(h: {
+  checkpoints: { kind: string }[];
+  startsAt?: string | null;
+  endsAt?: string | null;
+}): string[] {
+  const issues: string[] = [];
+  if (h.checkpoints.length < 2) issues.push("Add at least two checkpoints.");
+  if (!h.startsAt || !h.endsAt) issues.push("Set a start and end date.");
+  if (h.checkpoints.every((c) => c.kind === "digital"))
+    issues.push("Add at least one physical checkpoint, so the hunt brings people to a place.");
+  return issues;
+}

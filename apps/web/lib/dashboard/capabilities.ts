@@ -13,6 +13,7 @@ export const LIVE_WRITES = {
   businesses: { live: false, milestone: "M3" },
   locations: { live: false, milestone: "M3" },
   qr: { live: false, milestone: "M4" },
+  hunts: { live: false, milestone: "M4" },
 } as const;
 
 export type WriteCapability = keyof typeof LIVE_WRITES;

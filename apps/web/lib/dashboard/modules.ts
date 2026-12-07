@@ -151,7 +151,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Treasure Hunts",
         href: "/dashboard/treasure-hunts",
         icon: MapIcon,
-        status: "planned",
+        status: "ready",
         milestone: "M4",
         permission: "campaigns.read",
         description:

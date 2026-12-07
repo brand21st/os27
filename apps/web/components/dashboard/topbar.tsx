@@ -54,6 +54,8 @@ import { useWorkspace } from "./workspace-context";
 const SUB_PAGES: Record<string, string> = {
   create: "Create campaign",
   templates: "Templates",
+  new: "New",
+  edit: "Edit",
 };
 
 function Breadcrumbs() {
