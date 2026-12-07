@@ -8,7 +8,7 @@ Production runs on InsForge:
 | Worker         | InsForge Compute (Fly.io), region `sin`, always on | service `engage-worker`                   |
 | Web app        | InsForge Compute (Fly.io), region `sin`, always on | service `engage-web` (Next.js standalone) |
 | Database       | The InsForge project's Postgres (ap-southeast)     | roles `engage_api`, `engage_worker`       |
-| Redis          | Upstash, Singapore, TLS (`rediss://`)              | BullMQ queues, prefix `engage`            |
+| Redis          | Upstash, Mumbai (`ap-south-1`), TLS (`rediss://`)  | BullMQ queues, prefix `engage`            |
 | Auth, realtime | The InsForge project                               | `INSFORGE_URL`                            |
 
 Live URLs are recorded in [Current deployment](#current-deployment) below.
@@ -155,25 +155,24 @@ the relay enqueues them, and consumers skip work they already did.
 
 As of 2026-12-07:
 
-| Service         | Status                                             | URL                                                             |
-| --------------- | -------------------------------------------------- | --------------------------------------------------------------- |
-| `engage-api`    | Running; `/health/ready` 200 with database up      | https://engage-api-e8f5456a-399d-4b1d-9e0d-5f103ed9b49e.fly.dev |
-| `engage-web`    | Running; pages 200, bundle points at the API above | https://engage-web-e8f5456a-399d-4b1d-9e0d-5f103ed9b49e.fly.dev |
-| `engage-worker` | Not deployed: waiting for the Upstash `REDIS_URL`  | –                                                               |
+| Service         | Status                                                  | URL                                                                |
+| --------------- | ------------------------------------------------------- | ------------------------------------------------------------------ |
+| `engage-api`    | Running; `/health/ready` 200 with database up           | https://engage-api-e8f5456a-399d-4b1d-9e0d-5f103ed9b49e.fly.dev    |
+| `engage-web`    | Running; pages 200, bundle points at the API above      | https://engage-web-e8f5456a-399d-4b1d-9e0d-5f103ed9b49e.fly.dev    |
+| `engage-worker` | Running; `/health/ready` 200 with database and Redis up | https://engage-worker-e8f5456a-399d-4b1d-9e0d-5f103ed9b49e.fly.dev |
+
+Redis is the Upstash database `EngageOyes` (free tier, AWS `ap-south-1` Mumbai, TLS). The free tier
+allows 500k commands a month; check usage on the database's page in the Upstash console before the
+festival and upgrade if it's close.
 
 The API's `CORS_ORIGINS` and `WEB_APP_URL` are the web URL above, and `SHORT_LINK_BASE_URL` is
 `<API URL>/q`. Cross-origin requests from any other origin are refused.
 
 Open items:
 
-1. Create the Upstash Redis (Singapore, TLS), put its URL in `apps/worker/.env.production`, then
-   deploy `engage-worker`.
-2. Add the web URL to InsForge's allowed auth redirect URLs so Google sign-in can return to it.
-3. Log the CLI in to the platform (`npx -y @insforge/cli login`) so backups can be listed and
+1. Add the web URL to InsForge's allowed auth redirect URLs so Google sign-in can return to it.
+2. Log the CLI in to the platform (`npx -y @insforge/cli login`) so backups can be listed and
    taken.
-4. The waitlist form needs `INSFORGE_BASE_URL` and `INSFORGE_API_KEY` on `engage-web`.
-5. Before printing festival QR codes, move the API and web app to their final domains: printed
+3. The waitlist form needs `INSFORGE_BASE_URL` and `INSFORGE_API_KEY` on `engage-web`.
+4. Before printing festival QR codes, move the API and web app to their final domains: printed
    codes keep the address they were made with.
-
-Until the worker runs, events wait in the database outbox: visits, claims and redemptions work,
-but analytics figures and live updates don't move.
