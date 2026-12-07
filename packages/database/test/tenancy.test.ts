@@ -43,6 +43,11 @@ const ENGAGE_TABLES = [
   "visit_tokens",
   "visit_claims",
   "visits",
+  "point_wallets",
+  "point_ledger",
+  "rewards",
+  "reward_locations",
+  "reward_claims",
 ];
 
 let admin: pg.Pool;

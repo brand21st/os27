@@ -148,6 +148,71 @@ Events: `campaign.created`, `campaign.config_updated`, `campaign.published`, `ca
 `checkpoint.updated`, `qr_code.created`, `qr_code.bulk_created`, `qr_code.updated`,
 `qr_code.enabled`, `qr_code.disabled`, `participation.created`, `visit.verified`.
 
+## Rewards, points and redemption (M5)
+
+### Dashboard (organization header)
+
+| Method and path                    | Who              | Notes                                                                                                                                |
+| ---------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /rewards`                     | `rewards.read`   | `?q&type&status` → `{ items: Reward[] }` with `inventory` counts and `redeemAt` names.                                               |
+| `GET /rewards/:id`                 | `rewards.read`   | One `Reward`. Eligibility rules carry `refName` for campaign references.                                                             |
+| `POST /rewards`                    | `rewards.manage` | The reward form payload. Created as `draft`. Fields that don't apply to the type are dropped.                                        |
+| `PATCH /rewards/:id`               | `rewards.manage` | Same payload. Stock (`total`) can't go below what's claimed or redeemed (`INVENTORY_BELOW_CLAIMED`); the type is fixed once claimed. |
+| `POST /rewards/:id/status`         | `rewards.manage` | `{ status }`. Claimed rewards can't return to draft; archived rewards can't change.                                                  |
+| `POST /rewards/:id/inventory`      | `rewards.manage` | `{ change, reason }`. Adds or removes stock; never below what's held.                                                                |
+| `GET /rewards/eligibility-options` | `rewards.read`   | `{ campaigns, hunts }` for the rule builder.                                                                                         |
+| `GET /rewards/claims`              | `rewards.read`   | `?q&status&rewardId&page&pageSize` → `{ items: RewardClaim[], total }`. Customer and staff names are masked.                         |
+| `GET /rewards/redemptions`         | `rewards.read`   | `?rewardId&locationId&page&pageSize`; `locationId=online` = redeemed without a location.                                             |
+| `POST /rewards/claims/:id/cancel`  | `rewards.manage` | `{ reason }`. Unredeemed claims only; refunds the points and returns the stock.                                                      |
+| `GET /points/ledger`               | `rewards.read`   | `?q&reason&customerId&page&pageSize` → `{ items: LedgerEntry[], total }`, newest first.                                              |
+| `POST /points/adjustments`         | `rewards.manage` | `{ customerId, delta, note }` → new balance. Audited; never below zero.                                                              |
+
+Eligibility conditions that work today: `points_balance`, `verified_visits` (optional `days`),
+`unique_businesses` and `campaign_joined`. Saving `verified_purchases`, `hunt_completed` or
+`loyalty_tier` answers `422 CONDITION_NOT_AVAILABLE`. Publishing a campaign checks that
+`rewards.rewardIds` are existing, non-archived rewards (`UNKNOWN_REWARD`).
+
+### Staff at a location (organization header)
+
+| Method and path           | Notes                                                                                                                                                                 |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /redemptions/lookup` | `?token=` (scanned) or `?code=` (typed, 6 characters, any case) → the claim with a masked name, status and allowed pickup locations. 404 if none.                     |
+| `POST /redemptions`       | `{ token \| staffCode, locationId? }`. Redeems once. `redemptions.verify` holders, or staff of the business that owns `locationId`. Pickup rewards need `locationId`. |
+
+### Customers (signed in, no organization header)
+
+| Method and path                     | Notes                                                                                                                                                                                                      |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /public/campaigns/:id/rewards` | No sign-in. Rewards the published campaign offers, with stock left.                                                                                                                                        |
+| `GET /me/campaigns/:id/rewards`     | Same, plus `me: { eligible, rules[], claimed, limit, balance }`.                                                                                                                                           |
+| `POST /rewards/:id/claim`           | → `{ claim, balance, redemptionToken, redeemUrl, staffCode }`. The token is returned once; show `redeemUrl` (`<WEB_APP_URL>/r/<token>`) as a QR code. Points rewards come back `redeemed` without a token. |
+| `GET /me/reward-claims`             | The caller's claims; open ones include `staffCode`.                                                                                                                                                        |
+| `POST /me/reward-claims/:id/token`  | A new token for an open claim; the old one stops working.                                                                                                                                                  |
+| `GET /me/wallets`                   | Balance per organization.                                                                                                                                                                                  |
+| `GET /me/wallets/:orgId/ledger`     | `?limit` (≤ 200). The caller's points history.                                                                                                                                                             |
+
+Verified visits add their checkpoint's points automatically. The web app must serve `/r/:token`
+(the customer's redemption QR page).
+
+### Error codes added in M5
+
+| Code                                                                                                                   | Status  | Meaning                                                            |
+| ---------------------------------------------------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------ |
+| `REWARD_NOT_FOUND`, `CUSTOMER_NOT_FOUND`, `CLAIM_NOT_FOUND`                                                            | 404     | Includes drafts, archived rewards and other organizations' claims. |
+| `NOT_ELIGIBLE`                                                                                                         | 409     | Conditions not met, or not a customer of the organization yet.     |
+| `INSUFFICIENT_POINTS`                                                                                                  | 409     | The message says how many more points are needed.                  |
+| `REWARD_NOT_AVAILABLE`                                                                                                 | 409     | Paused, or outside its valid dates.                                |
+| `CLAIM_LIMIT`, `OUT_OF_STOCK`                                                                                          | 409     | Per-customer limit reached; no stock left.                         |
+| `ALREADY_REDEEMED`, `CLAIM_CANCELLED`, `CLAIM_NOT_CANCELLABLE`                                                         | 409     |                                                                    |
+| `CLAIM_EXPIRED`                                                                                                        | 410     |                                                                    |
+| `LOCATION_NOT_ALLOWED`                                                                                                 | 403     | Wrong pickup location, or the staff member doesn't work there.     |
+| `INVENTORY_BELOW_CLAIMED`, `INVENTORY_UNLIMITED`, `REWARD_TYPE_LOCKED`, `REWARD_ARCHIVED`, `INVALID_STATUS_TRANSITION` | 409/422 | Stock and status rules.                                            |
+| `CONDITION_NOT_AVAILABLE`, `UNKNOWN_CAMPAIGN`, `UNKNOWN_REWARD`, `INVALID_ADJUSTMENT`                                  | 422     |                                                                    |
+
+Events: `reward.created`, `reward.updated`, `reward.activated`, `reward.paused`, `reward.archived`,
+`reward.draft`, `reward.inventory_adjusted`, `reward.claimed`, `reward.redeemed`,
+`reward_claim.cancelled`. Point postings are in the ledger, not the event stream.
+
 ## Invitations without email (for now)
 
 SMTP isn't configured yet (decision D6), so `POST /invitations` returns `acceptUrl`

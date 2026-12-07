@@ -97,6 +97,49 @@ holders, staff at the location and the customer. Sponsors (`campaigns.read`) see
 aggregate counts (`engage_campaign_counts`) only. `visit_tokens` and `visit_claims` have no grants
 at all.
 
+## Points and rewards (M5)
+
+**Points.** Each customer has one `point_wallets` row per organization. The balance changes only
+through the private `engage_post_points`, which locks the wallet row, refuses to go below zero
+(`INSUFFICIENT_POINTS`) and appends an immutable `point_ledger` row with `balance_after`. Every
+posting carries an idempotency key unique per organization (`visit:<id>`, `claim:<id>`,
+`refund:<id>`, `adjust:<request id>`), so retries never pay out twice. The API role can only read
+both tables. A trigger on `visits` posts each verified visit's points (`checkpoint_verified`).
+Staff with `rewards.manage` can adjust a balance with `engage_adjust_points` (audited).
+
+**Rule engine (MVP).** A reward's `eligibility` is `{ match: all|any, rules[] }`, evaluated by
+`engage_evaluate_eligibility` from a closed list: `points_balance`, `verified_visits` (optional
+`days` window), `unique_businesses` and `campaign_joined`. Any other condition never passes, and
+the API refuses to save it (`CONDITION_NOT_AVAILABLE`). The action is "may claim"; points come
+from checkpoints. Configuration never runs code.
+
+**Claims.** `engage_claim_reward(reward, token_hash)` locks the reward row, so concurrent claims
+queue: stock (`inventory_total`, null = unlimited, against `inventory_used`) can't be oversold and
+`per_customer_limit` holds. It checks status and the `valid_from`/`valid_until` window (UTC days),
+eligibility and the limit, inserts the claim with a 6-character staff code, spends the points in
+the same transaction and emits `reward.claimed`. `points` rewards are redeemed at once and post
+their `points_amount`. Lock order is always reward, then wallet.
+
+**Redemption.** The customer shows a token (only its SHA-256 is stored; they can rotate it with
+`engage_rotate_claim_token`) or reads out the staff code. `engage_redeem_reward(token, code,
+location)` locks the claim: of two simultaneous redemptions one wins and the other gets
+`ALREADY_REDEEMED`. Staff need `redemptions.verify` or an active role at the business that owns
+the location (`LOCATION_NOT_ALLOWED`); pickup rewards must name a location and, when
+`reward_locations` has rows, one of those. `engage_cancel_reward_claim` (`rewards.manage`)
+refunds the points (`claim_refund`) and returns the stock.
+
+**Access.** `rewards` and `reward_locations` are readable with `rewards.read` (new; granted to
+`org_owner`, `org_admin`, `festival_admin`) or `rewards.manage`; writes need `rewards.manage`.
+The API role can't write `inventory_used` or `organization_id` (column grants). Claims, wallets
+and the ledger are readable by reward readers and by the customer themself; customers normally go
+through `engage_my_wallets`, `engage_my_ledger`, `engage_my_reward_claims` and
+`engage_campaign_rewards`. Lists show masked names only (`engage_customer_label`,
+`engage_staff_label`).
+
+**Known simplifications.** Claims are confirmed immediately, so `reserved` is always 0. Expired
+claims keep their stock (cancel them to release it). Points don't expire yet (`expiry` is
+reserved in the ledger reasons).
+
 ## Writing migrations
 
 - Additive only on the production database (decision D5).

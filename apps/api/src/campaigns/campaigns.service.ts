@@ -83,6 +83,8 @@ export const displayStatus = sql<CampaignStatus>`(case
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 @Injectable()
 export class CampaignsService {
   constructor(@Inject(DATABASE) private readonly database: DatabaseHandle) {}
@@ -478,6 +480,7 @@ export class CampaignsService {
       );
     }
     await this.assertLocations(tx, tenant, config.locationIds, true);
+    await this.assertRewards(tx, tenant, config.rewards.rewardIds);
     const window = await this.window(tx, tenant, config);
     if (window.endsAt <= new Date()) {
       throw new UnprocessableEntityException("The end date has passed. Choose a later end date.", {
@@ -618,6 +621,25 @@ export class CampaignsService {
    * Campaign window from the config. Whole days (`YYYY-MM-DD`) are read in the timezone of the
    * first location: the start of the first day to the end of the last.
    */
+  /** A published campaign may only offer rewards that exist and aren't archived. */
+  private async assertRewards(tx: Transaction, tenant: TenantAccess, ids: string[]) {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return;
+    const valid = unique.every((id) => UUID_RE.test(id));
+    const found = valid
+      ? await tx.execute<{ n: number }>(sql`
+          select count(*)::int as n from public.rewards r
+          where r.organization_id = ${tenant.organizationId}::uuid and r.status <> 'archived'
+            and r.id = any (${`{${unique.join(",")}}`}::uuid[])`)
+      : null;
+    if (!found || found.rows[0]!.n !== unique.length) {
+      throw new UnprocessableEntityException(
+        "One of the rewards doesn't exist or is archived. Remove it from the campaign.",
+        { errorCode: "UNKNOWN_REWARD" },
+      );
+    }
+  }
+
   private async window(tx: Transaction, tenant: TenantAccess, config: CampaignConfig) {
     const result = await tx.execute<{ starts_at: string; ends_at: string }>(sql`
       with tz as (
