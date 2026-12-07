@@ -16,7 +16,8 @@ import { demoCouponRedemptions } from "./coupon-queries";
 import { DEMO_NOW } from "./demo-rewards";
 import { demoNetworkSnapshot } from "./network-queries";
 import { demoState as demoRewards } from "./reward-queries";
-import { isInviteExpired } from "./team-roles";
+import { recordDemoAudit, demoAllowedDomains } from "./demo-settings";
+import { isInviteExpired, roleLabel } from "./team-roles";
 
 const DAY = 86_400_000;
 const iso = (t: number) => new Date(t).toISOString();
@@ -180,6 +181,10 @@ function guardLastOwner(orgId: string, m: TeamMember) {
     refuse("This is the only owner. Make someone else an owner first.");
 }
 
+const target = (m: TeamMember) => ({ type: "member", id: m.id, name: m.name });
+const access = (orgRole: OrgRole | null, b: { name: string; role: BusinessRole } | null) =>
+  b ? `${b.role === "business_owner" ? "owner" : "staff"} at ${b.name}` : roleLabel(orgRole!);
+
 export function demoTeam(orgId: string) {
   const s = state(orgId);
   return structuredClone({ members: s.members, invites: s.invites });
@@ -236,6 +241,9 @@ export function demoMemberActivity(orgId: string, id: string): MemberActivity {
 export function inviteDemo(orgId: string, input: InviteParsed, invitedBy: string): TeamInvite {
   const s = state(orgId);
   const email = input.email.trim().toLowerCase();
+  const domains = demoAllowedDomains(orgId);
+  if (domains.length && !domains.includes(email.split("@")[1]))
+    refuse(`Invites are limited to ${domains.join(", ")}. Change this in Settings → Security.`);
   if (s.members.some((m) => m.email === email))
     refuse(`${email} is already on the team. Change their roles from their profile instead.`);
   if (s.invites.some((i) => i.email === email && !isInviteExpired(i, DEMO_NOW)))
@@ -258,6 +266,11 @@ export function inviteDemo(orgId: string, input: InviteParsed, invitedBy: string
   };
   // Drop an expired invite for the same address; the new one replaces it.
   s.invites = [invite, ...s.invites.filter((i) => i.email !== email)];
+  recordDemoAudit(orgId, {
+    action: "invitation.sent",
+    category: "team",
+    summary: `Invited ${email} as ${access(invite.orgRole, invite.business)}`,
+  });
   return invite;
 }
 
@@ -265,6 +278,11 @@ export function resendDemoInvite(orgId: string, id: string): TeamInvite {
   const i = state(orgId).invites.find((x) => x.id === id) ?? refuse("Invite not found");
   i.sentAt = writeTime();
   i.expiresAt = iso(Date.parse(i.sentAt) + 7 * DAY);
+  recordDemoAudit(orgId, {
+    action: "invitation.resent",
+    category: "team",
+    summary: `Resent the invite to ${i.email}`,
+  });
   return { ...i };
 }
 
@@ -272,6 +290,11 @@ export function revokeDemoInvite(orgId: string, id: string): TeamInvite {
   const s = state(orgId);
   const i = s.invites.find((x) => x.id === id) ?? refuse("Invite not found");
   s.invites = s.invites.filter((x) => x.id !== id);
+  recordDemoAudit(orgId, {
+    action: "invitation.revoked",
+    category: "team",
+    summary: `Revoked the invite to ${i.email}`,
+  });
   return i;
 }
 
@@ -283,6 +306,14 @@ export function setDemoOrgRole(orgId: string, id: string, role: OrgRole | null):
   if (!role && m.businesses.length === 0)
     refuse("They’d have no access left. Remove them from the team instead.");
   m.orgRole = role;
+  recordDemoAudit(orgId, {
+    action: "member.role_changed",
+    category: "team",
+    summary: role
+      ? `Changed ${m.name}’s organisation role to ${roleLabel(role)}`
+      : `Removed ${m.name}’s organisation role`,
+    target: target(m),
+  });
   return structuredClone(m);
 }
 
@@ -297,7 +328,15 @@ export function setDemoBusinessRole(
   if (!role) {
     if (!m.orgRole && m.businesses.length === 1 && m.businesses[0].id === businessId)
       refuse("They’d have no access left. Remove them from the team instead.");
+    const gone = m.businesses.find((b) => b.id === businessId);
     m.businesses = m.businesses.filter((b) => b.id !== businessId);
+    if (gone)
+      recordDemoAudit(orgId, {
+        action: "member.business_removed",
+        category: "team",
+        summary: `Removed ${m.name}’s access to ${gone.name}`,
+        target: target(m),
+      });
     return structuredClone(m);
   }
   const existing = m.businesses.find((b) => b.id === businessId);
@@ -309,6 +348,13 @@ export function setDemoBusinessRole(
     if (b.status === "archived") refuse(`${b.name} is archived`);
     m.businesses.push({ id: b.id, name: b.name, role });
   }
+  const now = m.businesses.find((b) => b.id === businessId)!;
+  recordDemoAudit(orgId, {
+    action: "member.business_role_set",
+    category: "team",
+    summary: `Made ${m.name} ${access(null, now)}`,
+    target: target(m),
+  });
   return structuredClone(m);
 }
 
@@ -316,7 +362,14 @@ export function setDemoMemberStatus(orgId: string, id: string, status: MemberSta
   const m = find(orgId, id);
   guardOthers(m, "suspend");
   if (status === "suspended") guardLastOwner(orgId, m);
+  if (m.status === status) return structuredClone(m);
   m.status = status;
+  recordDemoAudit(orgId, {
+    action: "member.status_changed",
+    category: "team",
+    summary: `${status === "suspended" ? "Suspended" : "Reactivated"} ${m.name}`,
+    target: target(m),
+  });
   return structuredClone(m);
 }
 
@@ -326,5 +379,11 @@ export function removeDemoMember(orgId: string, id: string): TeamMember {
   guardOthers(m, "remove");
   guardLastOwner(orgId, m);
   s.members = s.members.filter((x) => x.id !== id);
+  recordDemoAudit(orgId, {
+    action: "member.removed",
+    category: "team",
+    summary: `Removed ${m.name} from the team`,
+    target: target(m),
+  });
   return m;
 }

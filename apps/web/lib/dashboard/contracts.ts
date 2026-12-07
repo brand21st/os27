@@ -1325,3 +1325,98 @@ export const InviteInput = z
   });
 export type InviteInput = z.input<typeof InviteInput>;
 export type InviteParsed = z.output<typeof InviteInput>;
+
+/* ---------- Organisation settings and audit log (M3, proposed) ---------- */
+/*
+ * organizations holds name, slug and status today. Contact, regional defaults and the invite
+ * domain rule are proposed columns; the API validates them again and writes an audit entry.
+ */
+
+/** A bare domain such as "example.com". */
+const DOMAIN = /^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/;
+
+export const CURRENCIES = ["INR", "AED", "SGD", "GBP", "USD", "EUR"] as const;
+export const COUNTRIES = [
+  { code: "IN", name: "India" },
+  { code: "AE", name: "United Arab Emirates" },
+  { code: "SG", name: "Singapore" },
+  { code: "GB", name: "United Kingdom" },
+  { code: "US", name: "United States" },
+] as const;
+
+export interface OrganizationSettings {
+  id: string;
+  name: string;
+  slug: string;
+  type: "business" | "festival" | "agency" | "enterprise";
+  status: "active" | "suspended" | "archived";
+  contactEmail: string | null;
+  website: string | null;
+  country: string;
+  timezone: string;
+  currency: (typeof CURRENCIES)[number];
+  security: {
+    /** Invites only go to these domains. Empty = any domain. */
+    allowedEmailDomains: string[];
+  };
+  createdAt: string;
+  updatedAt: string;
+  updatedBy: string | null;
+}
+
+export const OrganizationProfileInput = z.object({
+  name: z.string().trim().min(1, "Enter a name").max(200, "200 characters at most"),
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(slugPattern, "Lowercase letters, numbers and hyphens; can’t start or end with a hyphen"),
+  contactEmail: z.union([z.literal(""), z.string().trim().email("Enter a valid email")]),
+  website: z.union([
+    z.literal(""),
+    z.string().trim().url("Enter a full address, starting with https://"),
+  ]),
+  country: z.string().min(2),
+  timezone: z.string().min(1),
+  currency: z.enum(CURRENCIES),
+});
+export type OrganizationProfileInput = z.input<typeof OrganizationProfileInput>;
+export type OrganizationProfileParsed = z.output<typeof OrganizationProfileInput>;
+
+export const SecuritySettingsInput = z.object({
+  allowedEmailDomains: z
+    .array(
+      z
+        .string()
+        .trim()
+        .toLowerCase()
+        .regex(DOMAIN, "Enter a domain like example.com, without @ or https://"),
+    )
+    .max(10, "10 domains at most"),
+});
+export type SecuritySettingsInput = z.input<typeof SecuritySettingsInput>;
+
+export const AuditCategory = z.enum([
+  "team",
+  "settings",
+  "customers",
+  "campaigns",
+  "network",
+  "rewards",
+]);
+export type AuditCategory = z.infer<typeof AuditCategory>;
+
+/** One row of audit_logs, with names resolved by the API. Append-only. */
+export interface AuditEntry {
+  id: string;
+  at: string;
+  /** null for system actions (scheduled jobs, expiries). */
+  actor: { id: string; name: string } | null;
+  action: string;
+  category: AuditCategory;
+  /** Plain-language description, rendered by the API from action + metadata. */
+  summary: string;
+  target: { type: string; id: string; name: string } | null;
+  ip: string | null;
+  requestId: string | null;
+}

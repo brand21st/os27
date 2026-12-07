@@ -19,6 +19,7 @@ export const LIVE_WRITES = {
   coupons: { live: false, milestone: "M5" },
   customers: { live: false, milestone: "M3" },
   team: { live: false, milestone: "M3" },
+  settings: { live: false, milestone: "M3" },
 } as const;
 
 export type WriteCapability = keyof typeof LIVE_WRITES;

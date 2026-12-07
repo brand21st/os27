@@ -97,6 +97,7 @@ function useTeamMutation<V, R>(
     mutationFn: (v: V) => run(v, mode),
     onSuccess: (r, v) => {
       qc.invalidateQueries({ queryKey: ["team"] });
+      qc.invalidateQueries({ queryKey: ["audit-log"] });
       toast.success(success(r, v), mode.demo ? DEMO_NOTE : undefined);
     },
     onError: (e) => toast.error(failure, { description: e.message }),

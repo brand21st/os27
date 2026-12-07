@@ -19,6 +19,7 @@ import type {
 import { demoCouponRedemptions } from "./coupon-queries";
 import { DEMO_USER } from "./demo";
 import { DEMO_NOW } from "./demo-rewards";
+import { recordDemoAudit } from "./demo-settings";
 import { demoLoyaltySnapshot } from "./loyalty-queries";
 import { demoState as demoRewards } from "./reward-queries";
 
@@ -328,6 +329,12 @@ export function adjustDemoPoints(orgId: string, id: string, delta: number, reaso
     createdAt: writeTime(),
   };
   r.ledger.unshift(entry);
+  recordDemoAudit(orgId, {
+    action: "customer.points_adjusted",
+    category: "customers",
+    summary: `${delta > 0 ? "Added" : "Removed"} ${Math.abs(delta)} points: ${reason}`,
+    target: { type: "customer", id: c.id, name: c.label },
+  });
   return entry;
 }
 
@@ -348,5 +355,11 @@ export function withdrawDemoConsent(
     granted: false,
     at: writeTime(),
     source: `Recorded by ${STAFF_NAME}${note ? ` · ${note}` : ""}`,
+  });
+  recordDemoAudit(orgId, {
+    action: "customer.consent_withdrawn",
+    category: "customers",
+    summary: `Recorded a ${channel === "whatsapp" ? "WhatsApp" : channel === "sms" ? "SMS" : "email"} opt-out${note ? `: ${note}` : ""}`,
+    target: { type: "customer", id: c.id, name: c.label },
   });
 }
