@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspace } from "@/components/dashboard/workspace-context";
 import { apiFetch } from "./api";
@@ -197,5 +197,28 @@ export function useSendTest(id: string) {
     success: (event, _r, demo) =>
       demo ? `Test ${event} recorded, not sent` : `Test ${event} queued for delivery`,
     failure: "Couldn’t send the test",
+  });
+}
+
+/** Recent deliveries across every endpoint, newest first, for the integrations sync history. */
+export function useAllDeliveries(endpoints: WebhookEndpoint[] | undefined) {
+  const { demo, orgKey, orgId } = useMode();
+  return useQueries({
+    queries: (endpoints ?? []).map((e) => ({
+      queryKey: ["webhook-deliveries", orgKey, e.id],
+      queryFn: () =>
+        demo
+          ? demoCall(() => demoDeliveries(orgId, e.id))
+          : apiFetch<{ items: WebhookDelivery[] }>(
+              `/webhooks/${encodeURIComponent(e.id)}/deliveries`,
+            ).then((r) => r.items),
+    })),
+    combine: (results) => ({
+      isPending: results.some((r) => r.isPending),
+      error: results.find((r) => r.error)?.error ?? null,
+      data: results
+        .flatMap((r) => r.data ?? [])
+        .sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
+    }),
   });
 }

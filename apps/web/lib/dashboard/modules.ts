@@ -326,11 +326,11 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Integrations",
         href: "/dashboard/integrations",
         icon: Plug,
-        status: "planned",
+        status: "ready",
         milestone: "Later",
         endpoint: "GET /integrations",
         permission: "integrations.read",
-        description: "Vachat, Shopify, WhatsApp, POS, CRM and email.",
+        description: "Connectors, their status and sync history.",
       }),
       m({
         id: "team",
