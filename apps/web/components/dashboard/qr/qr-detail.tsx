@@ -132,7 +132,7 @@ function Details({ qr }: { qr: QrCodeSummary }) {
       </Row>
       {qr.campaign && (
         <Row label="Campaign">
-          <Link href="/dashboard/campaigns" className="hover:underline">
+          <Link href={`/dashboard/campaigns/${qr.campaign.id}`} className="hover:underline">
             {qr.campaign.name}
           </Link>
         </Row>

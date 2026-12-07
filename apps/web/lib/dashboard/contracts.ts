@@ -1074,3 +1074,39 @@ export const CouponInput = z
   });
 export type CouponInput = z.input<typeof CouponInput>;
 export type CouponInputParsed = z.output<typeof CouponInput>;
+
+/* ---------- Campaign detail (M4, proposed) ---------- */
+/*
+ * GET /campaigns/:id returns the summary plus the current config and its version history.
+ * Saving a change (PUT /campaigns/:id/config) never edits a version in place: the API writes
+ * version N+1 in one transaction, and actions already recorded keep the version they ran under.
+ */
+
+export interface CampaignVersion {
+  version: number;
+  savedAt: string;
+  /** Display name of the team member, resolved by the API. */
+  savedBy: string;
+  /** Top-level config sections that differ from the previous version. Empty for version 1. */
+  changed: string[];
+}
+
+export interface CampaignDetail extends CampaignSummary {
+  /** null when the campaign was created before configs were versioned. */
+  config: CampaignConfig | null;
+  versions: CampaignVersion[];
+}
+
+export interface CampaignAnalytics {
+  /** One row per day the campaign has run, oldest first. Empty before it starts. */
+  daily: { date: string; joined: number; engagements: number; verified: number }[];
+  byLocation: { id: string; name: string; verifiedVisits: number }[];
+}
+
+/** Things in other modules that point at this campaign. */
+export interface CampaignLinks {
+  hunts: { id: string; name: string; status: string }[];
+  qrCodes: { id: string; name: string; type: string; scans: number | null; status: string }[];
+  rewards: { id: string; name: string; status: string; via: "config" | "eligibility" }[];
+  coupons: { id: string; name: string; code: string; status: string }[];
+}

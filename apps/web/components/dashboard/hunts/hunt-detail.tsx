@@ -261,7 +261,7 @@ export function HuntDetail() {
             {h.campaign && (
               <>
                 {" · "}
-                <Link href="/dashboard/campaigns" className="hover:underline">
+                <Link href={`/dashboard/campaigns/${h.campaign.id}`} className="hover:underline">
                   {h.campaign.name}
                 </Link>
               </>

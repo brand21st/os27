@@ -104,12 +104,11 @@ function CampaignActions({
         <DropdownMenuItem onClick={onPreview}>
           <Eye /> Preview
         </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled
-          title="Editing creates a new config version; the editor ships with M4"
-        >
-          <Pencil /> Edit · M4
-        </DropdownMenuItem>
+        {s !== "completed" && s !== "archived" && (
+          <DropdownMenuItem render={<Link href={`/dashboard/campaigns/${campaign.id}/edit`} />}>
+            <Pencil /> Edit
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem disabled={!can.allowed} onClick={() => onRun("duplicate")}>
           <Copy /> Duplicate
         </DropdownMenuItem>
@@ -138,7 +137,7 @@ function CampaignActions({
   );
 }
 
-function PreviewDialog({
+export function PreviewDialog({
   campaign,
   onClose,
 }: {
@@ -179,7 +178,7 @@ function PreviewDialog({
   );
 }
 
-function ArchiveDialog({
+export function ArchiveDialog({
   campaign,
   onCancel,
   onConfirm,
@@ -253,7 +252,12 @@ function CampaignTable({
                       <Icon className="size-3.5 text-muted-foreground" />
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate font-medium">{c.name}</p>
+                      <Link
+                        href={`/dashboard/campaigns/${c.id}`}
+                        className="block truncate font-medium hover:underline"
+                      >
+                        {c.name}
+                      </Link>
                       <p className="text-xs text-muted-foreground">{info.label}</p>
                     </div>
                   </div>
@@ -298,7 +302,11 @@ function CampaignGrid({
                 <Icon className="size-4 text-muted-foreground" />
               </span>
               <div className="min-w-0 flex-1">
-                <h3 className="truncate text-sm font-medium">{c.name}</h3>
+                <h3 className="truncate text-sm font-medium">
+                  <Link href={`/dashboard/campaigns/${c.id}`} className="hover:underline">
+                    {c.name}
+                  </Link>
+                </h3>
                 <p className="text-xs text-muted-foreground">{info.label}</p>
               </div>
               {actions(c)}

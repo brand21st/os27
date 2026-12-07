@@ -181,7 +181,12 @@ export function ActiveCampaigns({
                   <Icon className="size-4 text-muted-foreground" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{c.name}</p>
+                  <Link
+                    href={`/dashboard/campaigns/${c.id}`}
+                    className="block truncate text-sm font-medium hover:underline"
+                  >
+                    {c.name}
+                  </Link>
                   <p className="text-xs text-muted-foreground">
                     {CAMPAIGN_TYPE_BY_ID[c.type].label} · {formatNumber(c.participants)}{" "}
                     participants

@@ -5,7 +5,16 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Controller, useForm, useWatch, type FieldPath } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ArrowLeft, ArrowRight, Check, Construction, MapPin, Rocket, Save } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Construction,
+  Gift,
+  MapPin,
+  Rocket,
+  Save,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,10 +35,13 @@ import {
   CampaignConfig,
   CampaignType,
   type CampaignConfigInput,
+  type CampaignDetail,
 } from "@/lib/dashboard/contracts";
-import { DEMO_LOCATIONS } from "@/lib/dashboard/demo";
-import { formatDate } from "@/lib/dashboard/format";
+import { useSaveCampaignConfig } from "@/lib/dashboard/campaign-queries";
+import { formatDate, formatNumber } from "@/lib/dashboard/format";
 import { useCreateCampaign } from "@/lib/dashboard/queries";
+import { useRewards } from "@/lib/dashboard/reward-queries";
+import { useQrOptions } from "../qr/qr-form";
 import { DemoBadge, PageHeader, StatePanel } from "../states";
 import { useWorkspace } from "../workspace-context";
 
@@ -130,13 +142,38 @@ function today(offset = 0) {
   return d.toISOString().slice(0, 10);
 }
 
-export function CampaignWizard() {
+function configFromSummary(c: CampaignDetail): CampaignConfigInput {
+  return {
+    schemaVersion: 1,
+    objective: undefined as unknown as CampaignConfigInput["objective"],
+    type: c.type,
+    name: c.name,
+    audience: { scope: "everyone", requireMarketingConsent: true },
+    rules: {
+      startsAt: c.startsAt ?? "",
+      endsAt: c.endsAt ?? "",
+      maxParticipationsPerCustomer: 1,
+      verification: "merchant_confirm",
+    },
+    locationIds: [],
+    rewards: { pointsPerAction: 10, rewardIds: [] },
+    branding: { headline: "", accentColor: "#7B61FF" },
+  };
+}
+
+/** Create a campaign, or (with `campaign`) edit it and save the result as a new version. */
+export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
   const router = useRouter();
   const params = useSearchParams();
   const { demo } = useWorkspace();
   const can = useCanWrite("campaigns");
   const create = useCreateCampaign();
+  const save = useSaveCampaignConfig();
+  const editing = !!campaign;
+  const pending = create.isPending || save.isPending;
   const [step, setStep] = useState(0);
+  const options = useQrOptions();
+  const rewards = useRewards({ q: "", type: "all", status: "all" });
 
   const templateParam = CampaignType.safeParse(params.get("template"));
   const template = templateParam.success ? templateParam.data : undefined;
@@ -145,24 +182,27 @@ export function CampaignWizard() {
   const form = useForm<CampaignConfigInput, unknown, CampaignConfig>({
     resolver: zodResolver(CampaignConfig),
     mode: "onTouched",
-    defaultValues: {
-      schemaVersion: 1,
-      objective: undefined,
-      // Demo mode resolves after hydration, so usability is checked when the step is submitted.
-      type: template,
-      name: template ? `${CAMPAIGN_TYPE_BY_ID[template].label} campaign` : "",
-      audience: { scope: "everyone", requireMarketingConsent: true },
-      rules: {
-        startsAt: today(1),
-        endsAt: today(15),
-        maxParticipationsPerCustomer: 1,
-        verification: "merchant_confirm",
-      },
-      locationIds: [],
-      rewards: { pointsPerAction: 10, rewardIds: [] },
-      branding: { headline: "", accentColor: "#7B61FF" },
-    },
+    defaultValues: campaign
+      ? (campaign.config ?? configFromSummary(campaign))
+      : {
+          schemaVersion: 1,
+          objective: undefined,
+          // Demo mode resolves after hydration, so usability is checked when the step is submitted.
+          type: template,
+          name: template ? `${CAMPAIGN_TYPE_BY_ID[template].label} campaign` : "",
+          audience: { scope: "everyone", requireMarketingConsent: true },
+          rules: {
+            startsAt: today(1),
+            endsAt: today(15),
+            maxParticipationsPerCustomer: 1,
+            verification: "merchant_confirm",
+          },
+          locationIds: [],
+          rewards: { pointsPerAction: 10, rewardIds: [] },
+          branding: { headline: "", accentColor: "#7B61FF" },
+        },
   });
+  const backHref = campaign ? `/dashboard/campaigns/${campaign.id}` : "/dashboard/campaigns";
   const { control, register, formState, trigger, handleSubmit } = form;
   const values = useWatch({ control }) as CampaignConfigInput;
   const errors = formState.errors;
@@ -181,24 +221,43 @@ export function CampaignWizard() {
   };
 
   const submit = (publish: boolean) =>
-    handleSubmit((config) =>
-      create.mutate({ config, publish }, { onSuccess: () => router.push("/dashboard/campaigns") }),
+    handleSubmit(
+      (config) =>
+        campaign
+          ? save.mutate(
+              { id: campaign.id, baseVersion: campaign.configVersion, config },
+              { onSuccess: () => router.push(backHref) },
+            )
+          : create.mutate(
+              { config, publish },
+              { onSuccess: (c) => router.push(`/dashboard/campaigns/${c.id}`) },
+            ),
+      // Jump to the first step with a problem, so it isn't hidden on an earlier step.
+      (errs) => {
+        const first = STEPS.findIndex((st) =>
+          st.fields.some((f) =>
+            f.split(".").reduce<unknown>((o, k) => (o as Record<string, unknown>)?.[k], errs),
+          ),
+        );
+        if (first >= 0) setStep(first);
+      },
     )();
 
   return (
     <div className="space-y-5">
       <PageHeader
         title={
-          <span className="flex items-center gap-2">Create campaign {demo && <DemoBadge />}</span>
+          <span className="flex items-center gap-2">
+            {campaign ? `Edit ${campaign.name}` : "Create campaign"} {demo && <DemoBadge />}
+          </span>
         }
-        description="Campaign settings are saved as a versioned configuration, so published campaigns never change underneath customers."
+        description={
+          campaign
+            ? `Currently version ${campaign.configVersion}. Saving writes version ${campaign.configVersion + 1}; points and visits already recorded keep the version they ran under.`
+            : "Campaign settings are saved as a versioned configuration, so published campaigns never change underneath customers."
+        }
         actions={
-          <Button
-            size="sm"
-            variant="ghost"
-            nativeButton={false}
-            render={<Link href="/dashboard/campaigns" />}
-          >
+          <Button size="sm" variant="ghost" nativeButton={false} render={<Link href={backHref} />}>
             Cancel
           </Button>
         }
@@ -222,13 +281,13 @@ export function CampaignWizard() {
             <li key={s.title} className="shrink-0">
               <button
                 type="button"
-                onClick={() => i < step && setStep(i)}
-                disabled={i > step}
+                onClick={() => (editing || i < step) && setStep(i)}
+                disabled={!editing && i > step}
                 aria-current={i === step ? "step" : undefined}
                 className={cn(
                   "flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                   i === step ? "bg-muted font-medium" : "text-muted-foreground",
-                  i < step && "hover:bg-muted",
+                  (editing || i < step) && i !== step && "hover:bg-muted",
                 )}
               >
                 <span
@@ -305,7 +364,7 @@ export function CampaignWizard() {
                         <ChoiceCard
                           key={t.type}
                           selected={field.value === t.type}
-                          disabled={!usableType(t)}
+                          disabled={editing ? t.type !== campaign.type : !usableType(t)}
                           onSelect={() => field.onChange(t.type)}
                           title={t.label}
                           hint={t.description}
@@ -314,6 +373,12 @@ export function CampaignWizard() {
                         />
                       );
                     })}
+                    {editing && (
+                      <p className="text-xs text-muted-foreground sm:col-span-2">
+                        The type can’t change after a campaign is created, because customers’
+                        progress is tied to it. Create a new campaign to use a different type.
+                      </p>
+                    )}
                     <div className="sm:col-span-2">
                       <FieldError
                         message={
@@ -462,7 +527,7 @@ export function CampaignWizard() {
                       <legend className="mb-2 text-sm text-muted-foreground">
                         Where can customers take part?
                       </legend>
-                      {DEMO_LOCATIONS.map((l) => {
+                      {options.locations.map((l) => {
                         const checked = field.value.includes(l.id);
                         return (
                           <label
@@ -480,7 +545,14 @@ export function CampaignWizard() {
                               }
                             />
                             <MapPin className="size-4 text-muted-foreground" />
-                            {l.name}
+                            <span>
+                              {l.name}
+                              {l.hint && l.hint !== l.name && (
+                                <span className="block text-xs text-muted-foreground">
+                                  {l.hint}
+                                </span>
+                              )}
+                            </span>
                           </label>
                         );
                       })}
@@ -510,11 +582,73 @@ export function CampaignWizard() {
                     Points are written to an immutable ledger by the API.
                   </p>
                 </div>
-                <div className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground sm:row-span-2">
-                  Linking rewards from your inventory arrives with the rewards module (M5). You can
-                  attach rewards to this campaign then; doing so creates a new configuration
-                  version.
-                </div>
+                <Controller
+                  control={control}
+                  name="rewards.rewardIds"
+                  render={({ field }) => {
+                    const list = (rewards.data ?? []).filter(
+                      (r) => r.status === "active" || field.value.includes(r.id),
+                    );
+                    return (
+                      <fieldset className="space-y-2 sm:col-span-2">
+                        <legend className="mb-2 text-sm font-medium">
+                          Rewards offered in this campaign
+                        </legend>
+                        {!demo ? (
+                          <StatePanel icon={<Gift />} title="No rewards to choose from">
+                            Rewards come from the rewards API (M5).
+                          </StatePanel>
+                        ) : list.length === 0 ? (
+                          <p className="text-sm text-muted-foreground">
+                            No active rewards.{" "}
+                            <Link
+                              href="/dashboard/rewards"
+                              className="text-primary hover:underline"
+                            >
+                              Create one in Rewards
+                            </Link>
+                            .
+                          </p>
+                        ) : (
+                          <ul className="grid gap-2 sm:grid-cols-2">
+                            {list.map((r) => (
+                              <li key={r.id}>
+                                <label className="flex cursor-pointer items-start gap-2.5 rounded-md border p-2.5 text-sm has-data-checked:border-primary has-data-checked:bg-primary/5">
+                                  <Checkbox
+                                    className="mt-0.5"
+                                    checked={field.value.includes(r.id)}
+                                    onCheckedChange={(on) =>
+                                      field.onChange(
+                                        on
+                                          ? [...field.value, r.id]
+                                          : field.value.filter((x) => x !== r.id),
+                                      )
+                                    }
+                                  />
+                                  <span className="min-w-0">
+                                    <span className="block truncate font-medium">{r.name}</span>
+                                    <span className="block text-xs text-muted-foreground">
+                                      {r.pointsCost
+                                        ? `${formatNumber(r.pointsCost)} pts`
+                                        : "Free once eligible"}
+                                      {r.inventory.available !== null &&
+                                        ` · ${formatNumber(r.inventory.available)} left`}
+                                      {r.status !== "active" && ` · ${r.status}`}
+                                    </span>
+                                  </span>
+                                </label>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        <p className="text-xs text-muted-foreground">
+                          Stock is held by the reward itself, so a reward shared by several
+                          campaigns can’t be over-claimed.
+                        </p>
+                      </fieldset>
+                    );
+                  }}
+                />
               </div>
             )}
 
@@ -605,6 +739,7 @@ export function CampaignWizard() {
                     ],
                     ["Locations", `${values.locationIds?.length ?? 0} selected`],
                     ["Points per action", String(values.rewards?.pointsPerAction ?? "")],
+                    ["Rewards", `${values.rewards?.rewardIds?.length ?? 0} selected`],
                     ["Headline", values.branding?.headline],
                   ].map(([k, v]) => (
                     <div key={k} className="border-b pb-2">
@@ -635,19 +770,28 @@ export function CampaignWizard() {
             >
               <ArrowLeft /> Back
             </Button>
-            {last ? (
+            {last && editing ? (
+              <Button
+                type="button"
+                disabled={!can.allowed || pending}
+                onClick={() => submit(false)}
+              >
+                <Save />{" "}
+                {save.isPending ? "Saving…" : `Save as version ${campaign.configVersion + 1}`}
+              </Button>
+            ) : last ? (
               <div className="flex gap-2">
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={!can.allowed || create.isPending}
+                  disabled={!can.allowed || pending}
                   onClick={() => submit(false)}
                 >
                   <Save /> Save draft
                 </Button>
                 <Button
                   type="button"
-                  disabled={!can.allowed || create.isPending}
+                  disabled={!can.allowed || pending}
                   onClick={() => submit(true)}
                 >
                   <Rocket /> Schedule campaign

@@ -372,3 +372,8 @@ export function useExportCodes() {
     onError: (e) => toast.error("Export failed", { description: e.message }),
   });
 }
+
+/** Read-only view of the demo coupons, for other demo stores (e.g. campaign links). */
+export function demoCouponsSnapshot(orgId: string): readonly DemoCouponsState["coupons"][number][] {
+  return demoState(orgId).coupons;
+}

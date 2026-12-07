@@ -3,6 +3,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { apiFetch } from "./api";
+import { formatDate } from "./format";
 import type {
   CampaignConfig,
   CampaignStatus,
@@ -12,7 +13,16 @@ import type {
   Page,
   Recommendation,
 } from "./contracts";
-import { DEMO_CAMPAIGNS, demoCampaignPage, demoOverview, demoRecommendations } from "./demo";
+import { demoCampaignPage, demoOverview, demoRecommendations } from "./demo";
+import {
+  demoCampaignById,
+  demoCampaignDetail,
+  demoCampaignList,
+  demoPublishProblems,
+  demoToday,
+  putDemoCampaign,
+  rememberDemoConfig,
+} from "./demo-campaigns";
 import { useWorkspace } from "@/components/dashboard/workspace-context";
 
 /** Simulated latency so demo mode exercises the same loading states as live data. */
@@ -88,16 +98,13 @@ export interface CampaignListParams {
   pageSize: number;
 }
 
-/** Demo campaigns live in a module-level store so demo actions persist for the session. */
-let demoCampaignStore: CampaignSummary[] = [...DEMO_CAMPAIGNS];
-
 export function useCampaigns(params: CampaignListParams) {
   const { demo } = useWorkspace();
   return useQuery({
     queryKey: qk.campaigns(demo ? "demo" : "live", params),
     queryFn: () =>
       demo
-        ? demoDelay(demoCampaignPage(demoCampaignStore, params))
+        ? demoDelay(demoCampaignPage([...demoCampaignList()], params))
         : apiFetch<Page<CampaignSummary>>("/campaigns", {
             query: {
               status: params.status === "all" ? undefined : params.status,
@@ -121,15 +128,17 @@ const ACTION_COPY: Record<CampaignAction, string> = {
 };
 
 export function useCampaignAction() {
-  const { demo } = useWorkspace();
+  const { demo, org } = useWorkspace();
+  const orgId = org?.id ?? "";
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ id, action }: { id: string; action: CampaignAction }) => {
       if (!demo) {
         return apiFetch<CampaignSummary>(`/campaigns/${id}/${action}`, { method: "POST" });
       }
-      const current = demoCampaignStore.find((c) => c.id === id);
+      const current = demoCampaignById(id);
       if (!current) throw new Error("Campaign not found");
+      const today = demoToday();
       if (action === "duplicate") {
         const copy: CampaignSummary = {
           ...current,
@@ -140,34 +149,54 @@ export function useCampaignAction() {
           engagements: 0,
           verifiedConversions: 0,
           configVersion: 1,
-          updatedAt: new Date().toISOString().slice(0, 10),
+          updatedAt: today,
         };
-        demoCampaignStore = [copy, ...demoCampaignStore];
-        return copy;
+        const config = demoCampaignDetail(orgId, id)?.config ?? null;
+        rememberDemoConfig(orgId, copy.id, config && { ...config, name: copy.name });
+        putDemoCampaign(copy);
+        return demoDelay(copy, 200);
       }
-      const next: Record<Exclude<CampaignAction, "duplicate">, CampaignStatus> = {
-        publish: "active",
-        pause: "paused",
-        resume: "active",
-        archive: "archived",
+      if (action === "publish") {
+        // Mirrors the API: a campaign can't go live with an incomplete configuration.
+        const problems = demoPublishProblems(orgId, id);
+        if (problems.length) throw new Error(`Finish the setup first: ${problems.join("; ")}`);
+      }
+      const status: CampaignStatus =
+        action === "pause"
+          ? "paused"
+          : action === "archive"
+            ? "archived"
+            : // Publishing a draft that starts later schedules it; "Publish now" on a
+              // scheduled campaign starts it today.
+              action === "publish" && current.status === "draft" && (current.startsAt ?? "") > today
+              ? "scheduled"
+              : "active";
+      const updated: CampaignSummary = {
+        ...current,
+        status,
+        startsAt: action === "publish" && current.status === "scheduled" ? today : current.startsAt,
+        updatedAt: today,
       };
-      const updated = { ...current, status: next[action] };
-      demoCampaignStore = demoCampaignStore.map((c) => (c.id === id ? updated : c));
+      putDemoCampaign(updated);
       return demoDelay(updated, 200);
     },
-    onSuccess: (_d, v) => {
+    onSuccess: (c, v) => {
       qc.invalidateQueries({ queryKey: ["campaigns"] });
+      qc.invalidateQueries({ queryKey: ["campaign"] });
       qc.invalidateQueries({ queryKey: ["overview"] });
-      toast.success(ACTION_COPY[v.action], {
-        description: demo ? "Demo mode — nothing was saved." : undefined,
-      });
+      toast.success(
+        v.action === "publish" && c.status === "scheduled"
+          ? `Scheduled to start ${formatDate(c.startsAt)}`
+          : ACTION_COPY[v.action],
+        { description: demo ? "Demo mode — nothing was saved." : undefined },
+      );
     },
     onError: (e) => toast.error("Action failed", { description: e.message }),
   });
 }
 
 export function useCreateCampaign() {
-  const { demo } = useWorkspace();
+  const { demo, org } = useWorkspace();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ config, publish }: { config: CampaignConfig; publish: boolean }) => {
@@ -182,7 +211,7 @@ export function useCreateCampaign() {
         id: `c${Date.now()}`,
         name: config.name,
         type: config.type,
-        status: publish ? "scheduled" : "draft",
+        status: !publish ? "draft" : config.rules.startsAt > demoToday() ? "scheduled" : "active",
         participants: 0,
         engagements: 0,
         verifiedConversions: 0,
@@ -192,12 +221,14 @@ export function useCreateCampaign() {
         configVersion: 1,
         updatedAt: new Date().toISOString().slice(0, 10),
       };
-      demoCampaignStore = [created, ...demoCampaignStore];
+      rememberDemoConfig(org?.id ?? "", created.id, config);
+      putDemoCampaign(created);
       return demoDelay(created, 400);
     },
     onSuccess: (c, v) => {
       qc.invalidateQueries({ queryKey: ["campaigns"] });
-      toast.success(v.publish ? `“${c.name}” scheduled` : `“${c.name}” saved as draft`, {
+      const verb = !v.publish ? "saved as draft" : c.status === "active" ? "is live" : "scheduled";
+      toast.success(`“${c.name}” ${verb}`, {
         description: demo ? "Demo mode — nothing was saved." : undefined,
       });
     },

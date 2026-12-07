@@ -332,3 +332,8 @@ export function useSetQrStatus() {
     onError: (e) => toast.error("Couldn’t update the QR code", { description: e.message }),
   });
 }
+
+/** Read-only view of the demo QR codes, for other demo stores (e.g. campaign links). */
+export function demoQrSnapshot(orgId: string): readonly QrCodeSummary[] {
+  return demoQr[orgId] ?? [];
+}

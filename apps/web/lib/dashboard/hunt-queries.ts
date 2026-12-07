@@ -304,3 +304,8 @@ export function useHuntAction() {
     onError: (e) => toast.error("Action failed", { description: e.message }),
   });
 }
+
+/** Read-only view of the demo hunts, for other demo stores (e.g. campaign links). */
+export function demoHuntsSnapshot(orgId: string): readonly TreasureHunt[] {
+  return demoHunts[orgId] ?? [];
+}
