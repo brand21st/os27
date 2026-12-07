@@ -8,7 +8,7 @@ campaigns, rewards and gamification.
 | Path | What |
 |---|---|
 | `apps/web` | Next.js marketing site and (later) customer, merchant and admin apps |
-| `apps/api` | NestJS + Fastify API (coming in M1) |
+| `apps/api` | NestJS 12 + Fastify API — `/api/v1/*`, health at `/health/live` and `/health/ready`, Swagger at `/docs` |
 | `apps/worker` | BullMQ background workers (coming in M6) |
 | `packages/*` | Shared packages (database, events, validation, sdk …) |
 | `insforge/` | InsForge migrations, RLS policies and seeds |
@@ -21,10 +21,19 @@ Requires Node 22+ and pnpm 10.
 ```bash
 pnpm install
 cp apps/web/.env.example apps/web/.env.local   # fill in InsForge values
-pnpm dev                                        # web on http://localhost:3002
+cp apps/api/.env.example apps/api/.env
+pnpm dev                                        # web on :3002, API on :4000
 ```
 
-Other commands: `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm format`.
+Other commands: `pnpm build`, `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm format`.
+
+## API conventions
+
+- Business routes: `/api/v1/<resource>`. Health: `/health/live`, `/health/ready` (503 while draining on shutdown).
+- Validation: zod schemas on route params via `@Body({ schema })` (NestJS 12 Standard Schema), also used for OpenAPI.
+- Errors: `{ error: { code, message, details?, requestId } }` with stable codes (`VALIDATION_FAILED`, `NOT_FOUND`, …).
+- Every response carries `x-request-id` (a valid incoming one is reused) and logs use the same ID.
+- The API is ESM (`"type": "module"`); relative imports end in `.js`.
 
 ## Database
 

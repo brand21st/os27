@@ -1,10 +1,12 @@
 # Engage OS — Implementation Plan (Phase 01: Audit and migration plan)
 
-Status: approved 2026-12-07 (D1–D6 as recommended) · M0 done
+Status: approved 2026-12-07 (D1–D6 as recommended) · M0, M1 done
 
 This is the output of Phase 01. It records what exists today, the constraints found while
 inspecting InsForge, the target structure, and the order in which the platform will be built.
-M0 (monorepo move) is complete on branch `feat/platform-foundation`.
+M0 (monorepo move) and M1 (API skeleton) are complete on branch `feat/platform-foundation`.
+
+> **Version note (M1):** NestJS is on **v12** (released Aug 2026). It is ESM-only and has built-in Standard Schema (zod) validation and OpenAPI conversion, so `nestjs-zod` is not used. The Nest CLI generators need Node 24.15+; the API builds with plain `tsc`, so the CLI is not required.
 
 ---
 

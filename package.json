@@ -13,7 +13,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "db:migrate": "cd insforge && npx -y @insforge/cli db migrations up --all",
-    "db:migration:new": "cd insforge && npx -y @insforge/cli db migrations new"
+    "db:migration:new": "cd insforge && npx -y @insforge/cli db migrations new",
+    "test": "turbo run test"
   },
   "devDependencies": {
     "prettier": "^3.6.2",

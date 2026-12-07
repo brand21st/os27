@@ -7,3 +7,4 @@ coverage
 pnpm-lock.yaml
 insforge/migrations
 apps/web/components/ui
+dist
