@@ -28,6 +28,7 @@ pnpm worker:dev                                 # outbox relay + consumers, heal
 ```
 
 Other commands: `pnpm build`, `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm format`.
+Production deploys (InsForge Compute) are described in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## API conventions
 
