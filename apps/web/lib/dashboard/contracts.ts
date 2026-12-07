@@ -1399,6 +1399,7 @@ export type SecuritySettingsInput = z.input<typeof SecuritySettingsInput>;
 export const AuditCategory = z.enum([
   "team",
   "settings",
+  "billing",
   "customers",
   "campaigns",
   "network",
@@ -1420,3 +1421,87 @@ export interface AuditEntry {
   ip: string | null;
   requestId: string | null;
 }
+
+/* ---------- Billing (Later, proposed) ---------- */
+/*
+ * The API owns the subscription; the payment provider's webhooks update it. Card details never
+ * reach Engage OS: the payment method and invoice PDFs live on the provider's hosted pages,
+ * which the API opens with a short-lived session link.
+ */
+
+export const PlanId = z.enum(["starter", "growth", "scale"]);
+export type PlanId = z.infer<typeof PlanId>;
+export const BillingInterval = z.enum(["month", "year"]);
+export type BillingInterval = z.infer<typeof BillingInterval>;
+
+export type UsageMetric = "locations" | "team" | "campaigns" | "qrCodes" | "customers";
+
+export interface Plan {
+  id: PlanId;
+  name: string;
+  summary: string;
+  /** Price per interval in whole currency units, before tax. */
+  price: Record<BillingInterval, number>;
+  currency: string;
+  /** null = unlimited. */
+  limits: Record<UsageMetric, number | null>;
+  features: string[];
+}
+
+export interface Invoice {
+  id: string;
+  number: string;
+  issuedAt: string;
+  periodStart: string;
+  periodEnd: string;
+  description: string;
+  subtotal: number;
+  tax: number;
+  total: number;
+  currency: string;
+  status: "paid" | "open" | "void";
+}
+
+export interface BillingDetails {
+  legalName: string;
+  email: string;
+  /** GSTIN in India; VAT or tax number elsewhere. */
+  taxId: string | null;
+  address: string;
+}
+
+export interface BillingOverview {
+  plan: PlanId;
+  interval: BillingInterval;
+  status: "active" | "past_due" | "cancelled";
+  currentPeriodStart: string;
+  currentPeriodEnd: string;
+  /** Cancels at the end of the current period; can be undone until then. */
+  cancelAtPeriodEnd: boolean;
+  /** A downgrade or interval change waiting for the end of the period. */
+  scheduledChange: { plan: PlanId; interval: BillingInterval; at: string } | null;
+  /** Display only, from the provider. */
+  paymentMethod: { brand: string; last4: string; expMonth: number; expYear: number } | null;
+  details: BillingDetails;
+  usage: Record<UsageMetric, number>;
+  invoices: Invoice[];
+}
+
+/** GSTIN: 2-digit state code, PAN, entity number, Z, checksum. */
+const GSTIN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+
+export const BillingDetailsInput = z.object({
+  legalName: z.string().trim().min(2, "Enter the registered business name").max(200),
+  email: z.string().trim().toLowerCase().email("Enter a valid email"),
+  taxId: z.union([
+    z.literal(""),
+    z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(GSTIN, "Enter a 15-character GSTIN, like 32ABCDE1234F1Z5"),
+  ]),
+  address: z.string().trim().min(10, "Enter the full billing address").max(400),
+});
+export type BillingDetailsInput = z.input<typeof BillingDetailsInput>;
+export type BillingDetailsParsed = z.output<typeof BillingDetailsInput>;

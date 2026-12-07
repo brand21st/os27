@@ -20,6 +20,7 @@ export const LIVE_WRITES = {
   customers: { live: false, milestone: "M3" },
   team: { live: false, milestone: "M3" },
   settings: { live: false, milestone: "M3" },
+  billing: { live: false, milestone: "Later" },
 } as const;
 
 export type WriteCapability = keyof typeof LIVE_WRITES;

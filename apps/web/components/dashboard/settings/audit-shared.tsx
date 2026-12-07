@@ -6,6 +6,7 @@ import type { AuditCategory, AuditEntry } from "@/lib/dashboard/contracts";
 export const CATEGORY_LABEL: Record<AuditCategory, string> = {
   team: "Team",
   settings: "Settings",
+  billing: "Billing",
   customers: "Customers",
   campaigns: "Campaigns",
   network: "Businesses and locations",

@@ -483,7 +483,7 @@ const LINKS = [
     href: "/dashboard/billing",
     icon: CreditCard,
     title: "Billing",
-    body: "Plans and invoices. Not available yet.",
+    body: "Plan, usage and invoices.",
   },
 ];
 

@@ -58,6 +58,7 @@ const SUB_PAGES: Record<string, string> = {
   edit: "Edit",
   roles: "Roles",
   "audit-log": "Audit log",
+  plans: "Plans",
 };
 
 function Breadcrumbs() {
