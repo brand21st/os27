@@ -5,12 +5,15 @@ import { toast } from "sonner";
 import { useWorkspace } from "@/components/dashboard/workspace-context";
 import { ApiError, apiFetch } from "./api";
 import type {
+  HuntAiPlan,
+  HuntAiPlanRequest,
   HuntInput,
   HuntInputParsed,
   HuntStatus,
   LeaderboardEntry,
   TreasureHunt,
 } from "./contracts";
+import { demoHuntPlan } from "./demo-hunt-ai";
 import { DEMO_HUNTS, demoLeaderboard } from "./demo-hunts";
 import { demoNetworkSnapshot } from "./network-queries";
 
@@ -308,4 +311,25 @@ export function useHuntAction() {
 /** Read-only view of the demo hunts, for other demo stores (e.g. campaign links). */
 export function demoHuntsSnapshot(orgId: string): readonly TreasureHunt[] {
   return demoHunts[orgId] ?? [];
+}
+
+/** Ask the AI planner for a full hunt plan. Nothing is saved; the plan fills the builder. */
+export function useAiHuntPlan() {
+  const { demo } = useMode();
+  return useMutation({
+    mutationFn: (req: HuntAiPlanRequest): Promise<HuntAiPlan> =>
+      demo
+        ? delay(demoHuntPlan(req), 1200)
+        : apiFetch<HuntAiPlan>("/treasure-hunts/ai-plan", {
+            method: "POST",
+            body: JSON.stringify(req),
+          }),
+    onError: (e) =>
+      toast.error("Couldn’t plan the hunt", {
+        description:
+          e instanceof ApiError && e.kind === "not-implemented"
+            ? "AI planning isn’t available on this API yet."
+            : e.message,
+      }),
+  });
 }

@@ -31,6 +31,13 @@ export const envSchema = z
     /** Restricted `engage_api` role. Never the superuser or project_admin URL. */
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
     DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(40).default(10),
+
+    /** OpenRouter key provisioned by InsForge. Unset = AI features answer 503. */
+    OPENROUTER_API_KEY: z
+      .string()
+      .optional()
+      .transform((value) => value?.trim() || undefined),
+    OPENROUTER_MODEL: z.string().min(1).default("anthropic/claude-opus-5.5"),
   })
   .transform((env) => ({
     ...env,
