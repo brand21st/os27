@@ -5,6 +5,7 @@ export {
   AI_CONTENT_CHANNELS,
   AI_CONTENT_LIMITS,
   ATTRIBUTE_KEY,
+  challengeUnit,
   consentPurposes,
   createDefaultRegistry,
   defaultRegistry,
@@ -17,6 +18,7 @@ export {
 } from "./nodes.js";
 export * from "./net.js";
 export * from "./forms.js";
+export * from "./games.js";
 export * from "./validate.js";
 export * from "./interpreter.js";
 export * from "./templates.js";

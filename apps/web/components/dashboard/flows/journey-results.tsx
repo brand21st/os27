@@ -92,6 +92,7 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
         codes: s.codes?.[n.id],
         webhooks: s.webhooks?.[n.id],
         answered: s.forms?.[n.id]?.responses,
+        played: s.games?.[n.id]?.plays,
       };
     });
   const testOnly = Object.values(s.messages).reduce((a, m) => a + m.testOnly, 0);
@@ -159,6 +160,7 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
                   {st.rewards?.redeemed ? ` · ${st.rewards.redeemed} redeemed` : ""}
                   {st.codes ? ` · ${st.codes} codes` : ""}
                   {st.answered ? ` · ${st.answered} answered` : ""}
+                  {st.played ? ` · ${st.played} played` : ""}
                   {st.webhooks &&
                     ` · ${st.webhooks.delivered} delivered${st.webhooks.failed ? `, ${st.webhooks.failed} failed` : ""}${st.webhooks.pending ? `, ${st.webhooks.pending} sending` : ""}`}
                 </span>
@@ -212,7 +214,13 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
           </ul>
         </div>
       )}
-      <FormResults graph={graph} forms={s.forms ?? {}} linkClicks={s.linkClicks} />
+      <FormResults
+        graph={graph}
+        forms={s.forms ?? {}}
+        linkClicks={s.linkClicks}
+        games={s.games ?? {}}
+        locations={s.locations ?? {}}
+      />
       {total > 0 && <AbTests graph={graph} variants={s.variants ?? {}} />}
       {total > 0 && <AiSteps graph={graph} ai={s.ai ?? {}} />}
       {total > 0 && <BySegment campaignId={campaignId} />}

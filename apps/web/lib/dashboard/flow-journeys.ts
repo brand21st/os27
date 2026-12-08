@@ -6,7 +6,12 @@ import {
   type AdvanceInput,
   assignVariant,
   checkResponse,
+  drawPrize,
   findTrigger,
+  GAME_PLAYED_EVENT,
+  isGameStep,
+  LOCATION_CHECKED_EVENT,
+  type Prize,
   type FlowEvent,
   type FlowGraph,
   type FlowNode,
@@ -359,9 +364,20 @@ function demoStart(
   }
 }
 
-/** The checkpoints a check-in step accepts, so demo visits match restricted steps too. */
+/**
+ * The checkpoints a check-in step accepts, so demo visits match restricted steps too. A
+ * treasure hunt wants its open clues' checkpoints (in order: the next one).
+ */
 function checkpointsWanted(graph: FlowGraph, state: RunState): string[] {
   const node = graph.nodes.find((n) => n.id === state.nodeId);
+  if (node?.type === "engagement.treasure_hunt" && Array.isArray(node.config.clues)) {
+    const found = state.memory[node.id]?.found;
+    const done = Array.isArray(found) ? (found as string[]) : [];
+    const open = (node.config.clues as { id: string; checkpointId: string }[]).filter(
+      (q) => !done.includes(q.id),
+    );
+    return (node.config.inOrder === false ? open : open.slice(0, 1)).map((q) => q.checkpointId);
+  }
   const ids = node?.config.checkpointIds;
   return Array.isArray(ids) ? (ids.filter((x) => typeof x === "string") as string[]) : [];
 }
@@ -395,6 +411,9 @@ export function simulateDemoJourneys(
   /** Form answers per step (phase 11), counted as the database would. */
   const forms: NonNullable<FlowStats["forms"]> = {};
   let linkClicks = 0;
+  /** Game plays and location checks per step (phase 12), counted as the database would. */
+  const games: NonNullable<FlowStats["games"]> = {};
+  const locations: NonNullable<FlowStats["locations"]> = {};
   /** Managed segment members this flow added (segment id -> customer ids). */
   const added = new Map<string, Set<string>>();
 
@@ -596,6 +615,97 @@ export function simulateDemoJourneys(
       if (
         state.status === "waiting" &&
         at_ &&
+        isGameStep(at_.type) &&
+        demoAnswers(index) &&
+        !answered.has(at_.id)
+      ) {
+        // Demo: three in four play, three hours in; the draw is fixed per customer and step,
+        // and prizes run out like the database's stock check.
+        const when = at + 3 * HOUR;
+        queue.push({
+          at: when,
+          event: () => {
+            if (state.nodeId !== at_.id || state.status !== "waiting") return null;
+            answered.add(at_.id);
+            const prizes = Array.isArray(at_.config.prizes) ? (at_.config.prizes as Prize[]) : [];
+            const roll = parseInt(demoUuid(`${c.id}-${at_.id}-roll`).slice(-6), 16) % 100;
+            const k = (games[at_.id] ??= { plays: 0, lost: 0, prizes: {} });
+            let prize = drawPrize(prizes, roll);
+            if (prize && prize.stock > 0 && (k.prizes[prize.id] ?? 0) >= prize.stock) prize = null;
+            k.plays++;
+            if (prize) k.prizes[prize.id] = (k.prizes[prize.id] ?? 0) + 1;
+            else k.lost++;
+            (detail.answers ??= []).push({
+              nodeId: at_.id,
+              nodeType: at_.type,
+              port: prize?.id ?? "lost",
+              score: null,
+              total: null,
+              createdAt: new Date(when).toISOString(),
+              items: [{ question: "Prize", value: prize?.label ?? "No prize" }],
+            });
+            const ev: FlowEvent = event(
+              GAME_PLAYED_EVENT,
+              when,
+              campaignId,
+              c,
+              5000 + answered.size,
+            );
+            ev.metadata = { nodeId: at_.id, port: prize?.id ?? "lost" };
+            return ev;
+          },
+        });
+      }
+      if (
+        state.status === "waiting" &&
+        at_ &&
+        at_.type === "condition.location" &&
+        demoAnswers(index) &&
+        !answered.has(at_.id)
+      ) {
+        // Demo: four in five who share are nearby. Nothing is located; the distance is made up.
+        const when = at + 2 * HOUR;
+        queue.push({
+          at: when,
+          event: () => {
+            if (state.nodeId !== at_.id || state.status !== "waiting") return null;
+            const near = index % 5 !== 4;
+            if (!near && at_.config.untilNear !== false) return null; // they'd try again
+            answered.add(at_.id);
+            const port = near ? "near" : "far";
+            const k = (locations[at_.id] ??= { near: 0, far: 0 });
+            k[port]++;
+            const radius = Number(at_.config.radiusMeters) || 200;
+            const distance = near ? 20 + ((index * 37) % Math.max(radius - 20, 10)) : radius * 3;
+            (detail.answers ??= []).push({
+              nodeId: at_.id,
+              nodeType: at_.type,
+              port,
+              score: null,
+              total: null,
+              createdAt: new Date(when).toISOString(),
+              items: [
+                {
+                  question: "Location",
+                  value: `${near ? "Nearby" : "Not nearby"} (about ${Math.round(distance / 10) * 10} m from the nearest checkpoint)`,
+                },
+              ],
+            });
+            const ev: FlowEvent = event(
+              LOCATION_CHECKED_EVENT,
+              when,
+              campaignId,
+              c,
+              6000 + answered.size,
+            );
+            ev.metadata = { nodeId: at_.id, port };
+            return ev;
+          },
+        });
+      }
+      if (
+        state.status === "waiting" &&
+        at_ &&
         isFormStep(at_.type) &&
         demoAnswers(index) &&
         !answered.has(at_.id)
@@ -766,6 +876,8 @@ export function simulateDemoJourneys(
     webhooks: {},
     forms,
     linkClicks,
+    games,
+    locations,
   };
   const byCurrency = new Map<string, { amount: number; runs: Set<string> }>();
   for (const x of revenue) {

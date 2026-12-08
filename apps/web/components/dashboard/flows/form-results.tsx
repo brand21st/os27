@@ -1,7 +1,7 @@
 "use client";
 
-import { type FlowGraph, isFormStep } from "@engage/flows";
-import type { FormCounts } from "@/lib/dashboard/flow-queries";
+import { type FlowGraph, isFormStep, isGameStep } from "@engage/flows";
+import type { FormCounts, GameCounts } from "@/lib/dashboard/flow-queries";
 import { formatNumber } from "@/lib/dashboard/format";
 import { stepName } from "./journeys-page";
 
@@ -68,13 +68,24 @@ export function FormResults({
   graph,
   forms,
   linkClicks,
+  games = {},
+  locations = {},
 }: {
   graph: FlowGraph;
   forms: Record<string, FormCounts>;
   linkClicks?: number;
+  /** Phase 12: plays per game step and location checks per step. */
+  games?: Record<string, GameCounts>;
+  locations?: Record<string, { near: number; far: number }>;
 }) {
   const nodes = graph.nodes.filter((n) => isFormStep(n.type) && (forms[n.id]?.responses ?? 0) > 0);
-  if (!nodes.length && !linkClicks) return null;
+  const gameNodes = graph.nodes.filter((n) => isGameStep(n.type) && (games[n.id]?.plays ?? 0) > 0);
+  const checkNodes = graph.nodes.filter(
+    (n) =>
+      n.type === "condition.location" &&
+      (locations[n.id]?.near ?? 0) + (locations[n.id]?.far ?? 0) > 0,
+  );
+  if (!nodes.length && !linkClicks && !gameNodes.length && !checkNodes.length) return null;
   return (
     <div className="mt-4 space-y-3 rounded-lg border p-3">
       <p className="text-xs text-muted-foreground">Answers</p>
@@ -122,9 +133,67 @@ export function FormResults({
           </section>
         );
       })}
+      {gameNodes.map((node) => {
+        const counts = games[node.id]!;
+        const prizes = Array.isArray(node.config.prizes)
+          ? (node.config.prizes as { id: string; label: string; stock: number }[])
+          : [];
+        const won = counts.plays - counts.lost;
+        return (
+          <section
+            key={node.id}
+            className="space-y-1.5"
+            aria-label={`Plays of ${stepName(graph, node.id)}`}
+          >
+            <p className="flex justify-between gap-2 text-sm">
+              <span className="truncate font-medium">{stepName(graph, node.id)}</span>
+              <span className="shrink-0 tabular text-muted-foreground">
+                {formatNumber(counts.plays)} played · {pct(won, counts.plays)}% won
+              </span>
+            </p>
+            <div className="space-y-1 pl-2">
+              {prizes.map((p) => {
+                const n = counts.prizes[p.id] ?? 0;
+                return (
+                  <div key={p.id}>
+                    <Bar label={p.label} n={n} of={counts.plays} />
+                    {p.stock > 0 && (
+                      <p className="pl-30 text-[11px] text-muted-foreground">
+                        {formatNumber(Math.max(p.stock - n, 0))} of {formatNumber(p.stock)} left
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+              <Bar label="No prize" n={counts.lost} of={counts.plays} />
+            </div>
+          </section>
+        );
+      })}
+      {checkNodes.map((node) => {
+        const c = locations[node.id]!;
+        return (
+          <section
+            key={node.id}
+            className="space-y-1.5"
+            aria-label={`Location checks of ${stepName(graph, node.id)}`}
+          >
+            <p className="flex justify-between gap-2 text-sm">
+              <span className="truncate font-medium">{stepName(graph, node.id)}</span>
+              <span className="shrink-0 tabular text-muted-foreground">
+                {formatNumber(c.near + c.far)} checked
+              </span>
+            </p>
+            <div className="space-y-1 pl-2">
+              <Bar label="Nearby" n={c.near} of={c.near + c.far} />
+              {c.far > 0 && <Bar label="Not nearby" n={c.far} of={c.near + c.far} />}
+            </div>
+          </section>
+        );
+      })}
       <p className="text-[11px] text-muted-foreground">
-        Counts of choices, ratings and quiz answers. Written answers are shown in each journey to
-        people who can see customers.
+        Counts of choices, ratings, quiz answers, prizes and location checks (never positions).
+        Written answers are shown in each journey to people who can see customers.
       </p>
     </div>
   );

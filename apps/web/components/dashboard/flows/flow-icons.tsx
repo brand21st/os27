@@ -60,6 +60,11 @@ import {
   CircleHelp,
   Vote,
   ListChecks,
+  Disc3,
+  Ticket,
+  Map as MapIcon,
+  Medal,
+  MapPin,
 } from "lucide-react";
 
 /** Icons for live steps; everything else uses its category's icon. */
@@ -119,6 +124,11 @@ const BY_NAME: Record<string, LucideIcon> = {
   CircleHelp,
   Vote,
   ListChecks,
+  Disc3,
+  Ticket,
+  Map: MapIcon,
+  Medal,
+  MapPin,
 };
 
 const BY_CATEGORY: Record<NodeCategory, LucideIcon> = {

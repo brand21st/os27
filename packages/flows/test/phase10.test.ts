@@ -110,8 +110,8 @@ describe("phase 10: automation and outputs", () => {
       expect(defaultRegistry.live(type), type).toBeTruthy();
     }
     const planned = defaultRegistry.all().filter((d) => d.availability === "planned");
-    expect(planned).toHaveLength(8);
-    expect(planned.every((d) => d.availability === "planned" && d.phase === 12)).toBe(true);
+    expect(planned).toHaveLength(3);
+    expect(planned.every((d) => d.availability === "planned" && d.phase === 13)).toBe(true);
     const types = defaultRegistry.eventTypes();
     expect(types.has("flow.webhook_done")).toBe(true);
     expect(types.has("flow_run.completed")).toBe(true);

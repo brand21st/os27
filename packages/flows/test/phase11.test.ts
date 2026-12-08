@@ -114,16 +114,11 @@ describe("phase 11: forms and questions", () => {
     }
     const planned = defaultRegistry.all().filter((d) => d.availability === "planned");
     expect(planned.map((d) => d.type).sort()).toEqual([
-      "condition.location",
       "customer.whatsapp_otp",
-      "engagement.challenge",
       "engagement.contest",
       "engagement.referral",
-      "engagement.scratch_card",
-      "engagement.spin_win",
-      "engagement.treasure_hunt",
     ]);
-    expect(planned.every((d) => d.availability === "planned" && d.phase === 12)).toBe(true);
+    expect(planned.every((d) => d.availability === "planned" && d.phase === 13)).toBe(true);
   });
 
   it("publishes each form step with its default settings", () => {

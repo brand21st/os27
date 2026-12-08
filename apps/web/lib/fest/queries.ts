@@ -141,6 +141,43 @@ export function useAnswerForm(campaignId: string) {
   });
 }
 
+/** Looks at the journey again once the worker has had a moment to move it on. */
+function refreshJourneySoon(qc: ReturnType<typeof useQueryClient>, campaignId: string) {
+  setTimeout(() => void qc.invalidateQueries({ queryKey: ["fest", "journey", campaignId] }), 2_500);
+}
+
+/** Plays the spin-the-wheel or scratch card the journey waits at (phase 12). */
+export function usePlayGame(campaignId: string) {
+  return useMutation({
+    mutationFn: (nodeId: string) =>
+      apiFetch<{ status: "recorded"; won: boolean; prize: string | null }>(
+        `/me/campaigns/${campaignId}/journey/play`,
+        { ...customer, method: "POST", body: JSON.stringify({ nodeId }) },
+      ),
+  });
+}
+
+/** Refreshes the journey after a game's result has been shown. */
+export function useRefreshJourney(campaignId: string) {
+  const qc = useQueryClient();
+  return () => refreshJourneySoon(qc, campaignId);
+}
+
+/** Shares a position once for the journey's location check (phase 12). Never stored. */
+export function useCheckLocation(campaignId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { nodeId: string; latitude: number; longitude: number; accuracy: number }) =>
+      apiFetch<{ status: "near" | "far"; distance?: number }>(
+        `/me/campaigns/${campaignId}/journey/location`,
+        { ...customer, method: "POST", body: JSON.stringify(body) },
+      ),
+    onSuccess: (r) => {
+      if (r.status === "near") refreshJourneySoon(qc, campaignId);
+    },
+  });
+}
+
 /** Records that the visitor opened the campaign's tracked link (phase 11). */
 export function useOpenTrackedLink(campaignId: string) {
   return useMutation({

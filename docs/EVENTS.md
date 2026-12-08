@@ -38,7 +38,8 @@ There are two consumers:
   since phase 9 `reward.redeemed`, routed to the journey that issued the claim, and since
   phase 10 `flow.webhook_done` and `flow_run.completed`, which also moves the customer's
   journeys in other campaigns that wait at a "Campaign completed" step, and since phase 11
-  `flow.form_answered`, `flow.form_submitted` and `flow.link_clicked`). A
+  `flow.form_answered`, `flow.form_submitted` and `flow.link_clicked`, and since phase 12
+  `flow.game_played` and `flow.location_checked`). A
   journey starts only when the live trigger accepts the event, and only for a participant
   without one. The TypeScript interpreter decides each step;
   `engage_flow_apply` writes it atomically, deduplicated per run by `flow_run_events` and per
@@ -48,7 +49,10 @@ There are two consumers:
   emitted by `engage_flow_webhook_result` when an outgoing webhook call has a final outcome.
   `flow.form_answered` (`{nodeId, port, score, total}`) and `flow.form_submitted` are emitted once
   per participation and step by `engage_flow_submit_form`, and `flow.link_clicked` by
-  `engage_flow_link_click` (phase 11).
+  `engage_flow_link_click` (phase 11). `flow.game_played` (`{nodeId, port}`, the prize id or
+  `lost`) is emitted once per participation and step by `engage_flow_play_game`, and
+  `flow.location_checked` (`{nodeId, port}`: `near` or `far`, never a position) by
+  `engage_flow_check_location` (phase 12).
 
 Journey timers (delays, check-in deadlines) don't need an event: the maintenance queue runs a
 `flow-timers` job every `FLOW_TIMER_MS` (default 15 s) that leases up to `FLOW_TIMER_BATCH` due

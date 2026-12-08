@@ -41,7 +41,7 @@ const NOW = new Date("2027-01-15T10:00:00Z");
 describe("registry", () => {
   it("lists live and planned nodes, with every brief category covered", () => {
     const entries = catalogue(defaultRegistry);
-    expect(entries.filter((e) => e.availability === "live").length).toBe(57);
+    expect(entries.filter((e) => e.availability === "live").length).toBe(62);
     const categories = new Set(entries.map((e) => e.category));
     expect(categories.size).toBe(10);
     expect(entries.every((e) => e.availability === "live" || e.phase)).toBe(true);
@@ -52,7 +52,9 @@ describe("registry", () => {
       "flow.ai_decided",
       "flow.form_answered",
       "flow.form_submitted",
+      "flow.game_played",
       "flow.link_clicked",
+      "flow.location_checked",
       "flow.manual_start",
       "flow.scheduled_start",
       "flow.webhook",
@@ -165,7 +167,7 @@ describe("validateFlow", () => {
     const g = starterFlow();
     g.nodes.push({
       id: "wa",
-      type: "engagement.spin_win",
+      type: "engagement.contest",
       typeVersion: 1,
       position: { x: 0, y: 0 },
       config: {},
@@ -445,7 +447,7 @@ describe("advanceRun — other nodes", () => {
       schemaVersion: 1,
       nodes: [
         { id: "t", type: "trigger.customer_registered", typeVersion: 1, position: pos, config: {} },
-        { id: "wa", type: "engagement.spin_win", typeVersion: 1, position: pos, config: {} },
+        { id: "wa", type: "engagement.contest", typeVersion: 1, position: pos, config: {} },
       ],
       edges: [{ id: "1", source: "t", sourcePort: "out", target: "wa" }],
     };

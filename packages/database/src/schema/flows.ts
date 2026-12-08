@@ -372,3 +372,51 @@ export const flowFormResponses = pgTable(
     index("flow_form_responses_run_idx").on(t.runId),
   ],
 );
+
+/** Phase 12: one play per participation and game step. `prizeId` null: no prize. */
+export const flowGamePlays = pgTable(
+  "flow_game_plays",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    participationId: uuid("participation_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    runId: uuid("run_id"),
+    nodeId: text("node_id").notNull(),
+    nodeType: text("node_type").notNull(),
+    flowVersion: integer("flow_version").notNull(),
+    prizeId: text("prize_id"),
+    prizeLabel: text("prize_label"),
+    port: text("port").notNull(),
+    createdAt,
+  },
+  (t) => [
+    unique("flow_game_plays_participation_node_key").on(t.participationId, t.nodeId),
+    index("flow_game_plays_prize_idx").on(t.organizationId, t.campaignId, t.nodeId, t.prizeId),
+    index("flow_game_plays_run_idx").on(t.runId),
+  ],
+);
+
+/** Phase 12: one location check per participation and step; never the position itself. */
+export const flowLocationChecks = pgTable(
+  "flow_location_checks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    participationId: uuid("participation_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    runId: uuid("run_id"),
+    nodeId: text("node_id").notNull(),
+    flowVersion: integer("flow_version").notNull(),
+    port: text("port").notNull(),
+    distanceM: integer("distance_m").notNull(),
+    createdAt,
+  },
+  (t) => [
+    unique("flow_location_checks_participation_node_key").on(t.participationId, t.nodeId),
+    index("flow_location_checks_campaign_idx").on(t.organizationId, t.campaignId, t.nodeId),
+    index("flow_location_checks_run_idx").on(t.runId),
+  ],
+);

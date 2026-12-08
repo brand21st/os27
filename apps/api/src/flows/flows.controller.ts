@@ -28,6 +28,8 @@ import { FlowAiService } from "./flow-ai.service.js";
 import { FlowRecommendationsService } from "./flow-recommendations.service.js";
 import {
   AnswerFormBody,
+  CheckLocationBody,
+  PlayGameBody,
   DraftContentBody,
   EditFlowBody,
   GenerateFlowBody,
@@ -126,6 +128,34 @@ export class MyJourneyController {
     @Body({ schema: AnswerFormBody }) body: AnswerFormBody,
   ) {
     return this.flows.answer(user, id, body.nodeId, body.answers);
+  }
+
+  @Post("play")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "Play the spin-the-wheel or scratch card the journey waits at (phase 12). The prize is drawn on the server.",
+  })
+  play(
+    @CurrentUser() user: AuthUser,
+    @UuidParam("id") id: string,
+    @Body({ schema: PlayGameBody }) body: PlayGameBody,
+  ) {
+    return this.flows.play(user, id, body.nodeId);
+  }
+
+  @Post("location")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "Share a position once for the location check the journey waits at (phase 12). Only the result is kept.",
+  })
+  location(
+    @CurrentUser() user: AuthUser,
+    @UuidParam("id") id: string,
+    @Body({ schema: CheckLocationBody }) body: CheckLocationBody,
+  ) {
+    return this.flows.checkLocation(user, id, body);
   }
 
   @Post("link")

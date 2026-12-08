@@ -1,7 +1,15 @@
 import { isFormStep, type PublicForm, publicForm } from "./forms.js";
 import type { FlowGraph } from "./graph.js";
+import {
+  isGameStep,
+  type PublicGame,
+  type PublicLocation,
+  prizeForPort,
+  publicGame,
+  publicLocation,
+} from "./games.js";
 import { findTrigger } from "./interpreter.js";
-import { defaultRegistry } from "./nodes.js";
+import { challengeUnit, defaultRegistry } from "./nodes.js";
 import type { NodeRegistry } from "./registry.js";
 import type { RunState } from "./runtime.js";
 
@@ -20,8 +28,8 @@ export interface JourneyInput {
     /** The stored run status (`cancelled` exists only in the database). */
     status: RunState["status"] | "cancelled";
   };
-  /** Step log in order, as stored in `flow_run_steps`. */
-  steps: { nodeId: string; outcome: string }[];
+  /** Step log in order, as stored in `flow_run_steps` (`port` since phase 12). */
+  steps: { nodeId: string; outcome: string; port?: string | null }[];
   grants: JourneyRewardGrant[];
   /** Codes "Generate code" steps created for the participant (phase 9). */
   codes?: { nodeId: string; code: string }[];
@@ -43,11 +51,18 @@ export interface JourneyView {
     opensAt?: string;
     /** A form to fill in now (phase 11): quiz answers are never included. */
     form?: PublicForm;
+    /** A game to play now (phase 12): prize names only. */
+    game?: PublicGame;
+    /** A location to share now (phase 12). */
+    location?: PublicLocation;
+    /** Treasure hunt clues to show (phase 12): solved ones and the open ones. */
+    clues?: { text: string; solved: boolean }[];
   } | null;
   /** Visible milestones so far, oldest first. */
   milestones: {
     nodeId: string;
-    kind: "visits" | "points" | "reward" | "goal" | "code" | "quiz";
+    kind:
+      "visits" | "points" | "reward" | "goal" | "code" | "quiz" | "prize" | "hunt" | "challenge";
     title: string;
     /** `code` milestones: the participant's code. */
     code?: string;
@@ -73,6 +88,10 @@ const VISIBLE = new Set([
   "automation.unique_code",
   "analytics.goal",
   "engagement.quiz",
+  "engagement.spin_win",
+  "engagement.scratch_card",
+  "engagement.treasure_hunt",
+  "engagement.challenge",
 ]);
 
 export function journeyView(
@@ -122,6 +141,25 @@ export function journeyView(
           nodeId: n.id,
           kind: "quiz",
           title: `${n.label || String(n.config.title || "Quiz")}: ${r.score} of ${r.total} right`,
+        });
+      }
+    } else if (isGameStep(n.type)) {
+      const prize = s.port ? prizeForPort(n, s.port) : null;
+      if (prize) milestones.push({ nodeId: n.id, kind: "prize", title: `You won: ${prize.label}` });
+    } else if (n.type === "engagement.treasure_hunt") {
+      if (s.port === "done") {
+        milestones.push({
+          nodeId: n.id,
+          kind: "hunt",
+          title: `${n.label || String(c.title || "Treasure hunt")}: solved`,
+        });
+      }
+    } else if (n.type === "engagement.challenge") {
+      if (s.port === "completed") {
+        milestones.push({
+          nodeId: n.id,
+          kind: "challenge",
+          title: `Challenge done: ${n.label || String(c.title || "Challenge")}`,
         });
       }
     } else if (n.type === "engagement.shop_checkin") {
@@ -201,6 +239,61 @@ export function journeyView(
         title: form?.title ?? title(at.id),
         ...(state.wait.timeoutAt ? { deadline: state.wait.timeoutAt } : {}),
         ...(form ? { form } : {}),
+      };
+    } else if (isGameStep(at.type) && state.wait?.kind === "event") {
+      const game = publicGame(at)!;
+      next = {
+        title: game.title,
+        ...(state.wait.timeoutAt ? { deadline: state.wait.timeoutAt } : {}),
+        game,
+      };
+    } else if (at.type === "condition.location" && state.wait?.kind === "event") {
+      const location = publicLocation(at)!;
+      next = {
+        title: location.title,
+        ...(state.wait.timeoutAt ? { deadline: state.wait.timeoutAt } : {}),
+        location,
+      };
+    } else if (at.type === "engagement.treasure_hunt") {
+      const clues = Array.isArray(at.config.clues)
+        ? (at.config.clues as { id: string; clue: string }[])
+        : [];
+      const memory = state.memory[at.id] ?? {};
+      const found = Array.isArray(memory.found) ? (memory.found as string[]) : [];
+      const open = clues.filter((q) => !found.includes(q.id));
+      // In order: only the next clue is shown, never the ones after it.
+      const shown = at.config.inOrder === false ? open : open.slice(0, 1);
+      next = {
+        title: at.label || String(at.config.title || "Treasure hunt"),
+        detail: "Solve each clue, then scan the QR code at the place it points to.",
+        progress: { done: found.length, needed: clues.length },
+        clues: [
+          ...clues.filter((q) => found.includes(q.id)).map((q) => ({ text: q.clue, solved: true })),
+          ...shown.map((q) => ({ text: q.clue, solved: false })),
+        ],
+        ...(state.wait?.kind === "event" && state.wait.timeoutAt
+          ? { deadline: state.wait.timeoutAt }
+          : {}),
+      };
+    } else if (at.type === "engagement.challenge") {
+      const c = at.config;
+      const memory = state.memory[at.id] ?? {};
+      const target = Number(c.target) || 1;
+      const done = Math.min(Number(memory.done) || 0, target);
+      const unit = challengeUnit({
+        measure: String(c.measure),
+        target,
+        currency: String(c.currency ?? ""),
+      });
+      next = {
+        title: at.label || String(c.title || "Challenge"),
+        detail:
+          String(c.description ?? "") ||
+          (c.measure === "spend" ? `Spend ${target} ${unit}` : `${target} ${unit}`),
+        progress: { done, needed: target },
+        ...(state.wait?.kind === "event" && state.wait.timeoutAt
+          ? { deadline: state.wait.timeoutAt }
+          : {}),
       };
     } else if (at.type === "condition.campaign_completion") {
       next = {

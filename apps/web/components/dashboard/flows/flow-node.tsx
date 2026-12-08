@@ -355,6 +355,28 @@ function summary(data: StepNode["data"]): string {
     }
     case "engagement.poll":
       return `${String(c.question ?? "")}${c.branchByAnswer === true ? " · splits by answer" : ""}`;
+    case "engagement.spin_win":
+    case "engagement.scratch_card": {
+      const prizes = Array.isArray(c.prizes) ? (c.prizes as { chance?: number }[]) : [];
+      const win = prizes.reduce((a, p) => a + (Number(p.chance) || 0), 0);
+      return `${prizes.length} prize${prizes.length === 1 ? "" : "s"} · ${win}% win`;
+    }
+    case "engagement.treasure_hunt": {
+      const n = Array.isArray(c.clues) ? c.clues.length : 0;
+      return `${n} clue${n === 1 ? "" : "s"}${c.inOrder === false ? " · any order" : " · in order"}`;
+    }
+    case "engagement.challenge": {
+      const target = Number(c.target) || 0;
+      const what =
+        c.measure === "spend"
+          ? `spend ${target} ${String(c.currency ?? "")}`
+          : `${target} ${c.measure === "checkpoints" ? "places" : String(c.measure ?? "")}`;
+      return `${what} in ${Number(c.hours) || 0} h`;
+    }
+    case "condition.location": {
+      const n = Array.isArray(c.checkpointIds) ? c.checkpointIds.length : 0;
+      return `Within ${Number(c.radiusMeters) || 0} m of ${n ? `${n} checkpoint${n === 1 ? "" : "s"}` : "any checkpoint"}`;
+    }
     default:
       return def(data.type)?.description ?? "";
   }

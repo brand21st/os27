@@ -122,6 +122,23 @@ export const AnswerFormBody = z.object({
 });
 export type AnswerFormBody = z.infer<typeof AnswerFormBody>;
 
+export const PlayGameBody = z
+  .object({ nodeId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) })
+  .strict();
+export type PlayGameBody = z.infer<typeof PlayGameBody>;
+
+/** A position the participant shares once (phase 12). Never stored or logged. */
+export const CheckLocationBody = z
+  .object({
+    nodeId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    latitude: z.number().min(-90).max(90),
+    longitude: z.number().min(-180).max(180),
+    /** Accuracy reported by the browser, in metres. */
+    accuracy: z.number().min(0).max(100_000),
+  })
+  .strict();
+export type CheckLocationBody = z.infer<typeof CheckLocationBody>;
+
 export const ListFlowRunsQuery = z.object({
   status: z.enum(["active", "waiting", "completed", "failed", "cancelled"]).optional(),
   /** Journeys updated before this time (from the previous page's `nextBefore`). */

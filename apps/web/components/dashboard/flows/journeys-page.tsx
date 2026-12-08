@@ -50,7 +50,7 @@ import { formatNumber, relativeTime } from "@/lib/dashboard/format";
 import { cn } from "@/lib/utils";
 import { DemoBadge, EmptyState, QueryErrorState, StatePanel } from "../states";
 import { useWorkspace } from "../workspace-context";
-import { def } from "./flow-model";
+import { def, portsOf } from "./flow-model";
 
 const STATUS: Record<JourneyStatus, { label: string; className: string }> = {
   active: { label: "In progress", className: "bg-sky-500/10 text-sky-700" },
@@ -146,6 +146,12 @@ export function stepName(graph: FlowGraph | undefined, nodeId: string | null, no
   if (!nodeId) return "—";
   const node = graph?.nodes.find((n) => n.id === nodeId);
   return node?.label || def(node?.type ?? nodeType ?? "")?.title || nodeId;
+}
+
+/** A path's label (e.g. "Won: Free coffee"), falling back to its id. */
+function portName(graph: FlowGraph | undefined, nodeId: string, port: string) {
+  const node = graph?.nodes.find((n) => n.id === nodeId);
+  return (node && portsOf(node).find((p) => p.id === port)?.label) || port;
 }
 
 function StatusBadge({ status }: { status: JourneyStatus }) {
@@ -405,7 +411,10 @@ function JourneyBody({ run, graph }: { run: JourneyDetail; graph: FlowGraph | un
                     {s.port && s.port !== "out" && (
                       <span className="text-muted-foreground">
                         {" "}
-                        → {s.ai ? optionName(graph, s.nodeId, s.port, segmentName) : s.port}
+                        →{" "}
+                        {s.ai
+                          ? optionName(graph, s.nodeId, s.port, segmentName)
+                          : portName(graph, s.nodeId, s.port)}
                       </span>
                     )}
                   </span>

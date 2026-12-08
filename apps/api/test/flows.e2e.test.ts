@@ -172,12 +172,12 @@ describe("campaign flows", () => {
     const res = await call("GET", "/flow-nodes", { as: "organizer" });
     expect(res.status).toBe(200);
     const live = res.json.nodes.filter((n: { availability: string }) => n.availability === "live");
-    expect(live.length).toBe(57);
+    expect(live.length).toBe(62);
     expect(
-      res.json.nodes.find((n: { type: string }) => n.type === "engagement.spin_win"),
+      res.json.nodes.find((n: { type: string }) => n.type === "engagement.contest"),
     ).toMatchObject({
       availability: "planned",
-      phase: 12,
+      phase: 13,
     });
     // Phase 9 reward steps tell the editor which rewards fit.
     expect(res.json.nodes.find((n: { type: string }) => n.type === "reward.coupon")).toMatchObject({
@@ -238,7 +238,7 @@ describe("campaign flows", () => {
     const graph = treasureHuntFlow();
     graph.nodes.push({
       id: "wa",
-      type: "engagement.spin_win",
+      type: "engagement.contest",
       typeVersion: 1,
       position: { x: 0, y: 0 },
       config: {},
@@ -1074,5 +1074,218 @@ describe("campaign flows", () => {
       org,
     });
     expect(linkStats.json.linkClicks).toBe(1);
+  });
+
+  it("plays games with stock limits and checks locations without storing them (phase 12)", async () => {
+    const step = (id: string, type: string, y: number, cfg: Record<string, unknown> = {}) => ({
+      id,
+      type,
+      typeVersion: 1,
+      position: { x: 0, y },
+      config: cfg,
+    });
+    const graph = {
+      schemaVersion: 1,
+      nodes: [
+        step("start", "trigger.customer_registered", 0),
+        step("spin", "engagement.spin_win", 120, {
+          title: "Spin the wheel",
+          intro: "",
+          prizes: [{ id: "pa1", label: "Free coffee", chance: 100, stock: 1 }],
+          loseLabel: "Next time!",
+          timeoutHours: 24,
+        }),
+        step("here", "condition.location", 240, {
+          title: "Are you at the fest?",
+          intro: "",
+          checkpointIds: [],
+          radiusMeters: 200,
+          untilNear: true,
+          timeoutHours: 24,
+        }),
+        step("done", "end.completed", 360),
+      ],
+      edges: [
+        { id: "e1", source: "start", sourcePort: "out", target: "spin" },
+        { id: "e2", source: "spin", sourcePort: "pa1", target: "here" },
+        { id: "e3", source: "spin", sourcePort: "lost", target: "done" },
+        { id: "e4", source: "spin", sourcePort: "no_answer", target: "done" },
+        { id: "e5", source: "here", sourcePort: "near", target: "done" },
+        { id: "e6", source: "here", sourcePort: "no_answer", target: "done" },
+      ],
+    };
+    const created = await call("POST", "/campaigns", {
+      as: "organizer",
+      org,
+      body: { config: config({ name: "Lucky lane", locationIds: [location] }) },
+    });
+    const id = created.json.id as string;
+    const saved = await call("PUT", `/campaigns/${id}/flow`, {
+      as: "organizer",
+      org,
+      body: { revision: 0, graph },
+    });
+    expect(saved.status).toBe(200);
+    const published = await call("POST", `/campaigns/${id}/flow/publish`, {
+      as: "organizer",
+      org,
+      body: { revision: saved.json.revision },
+    });
+    expect(published.status).toBe(200);
+    expect(
+      (await call("POST", `/campaigns/${id}/publish`, { as: "organizer", org })).status,
+    ).toBeLessThan(300);
+
+    // The place the location check measures from: a checkpoint at a mapped location.
+    await admin.query(
+      "update public.locations set latitude = 12.971600, longitude = 77.594600 where id = $1",
+      [location],
+    );
+    const cps = await admin.query<{ id: string }>(
+      "select id from public.checkpoints where campaign_id = $1 and status = 'active'",
+      [id],
+    );
+    if (cps.rows.length === 0) {
+      await admin.query(
+        `insert into public.checkpoints (organization_id, campaign_id, location_id, name)
+         values ($1, $2, $3, 'Main gate')`,
+        [org, id, location],
+      );
+    }
+
+    const play = (as: string, nodeId = "spin") =>
+      call("POST", `/me/campaigns/${id}/journey/play`, { as, body: { nodeId } });
+    const share = (as: string, latitude: number, longitude: number, accuracy = 20) =>
+      call("POST", `/me/campaigns/${id}/journey/location`, {
+        as,
+        body: { nodeId: "here", latitude, longitude, accuracy },
+      });
+    expect((await play("priya")).json.error.code).toBe("FORM_NOT_JOINED");
+
+    // As the worker would: both joined and wait at the wheel.
+    const runs: Record<string, string> = {};
+    for (const who of ["priya", "ravi"]) {
+      await call("POST", `/campaigns/${id}/join`, { as: who, body: {} });
+      const part = await admin.query<{ id: string; customer_id: string }>(
+        `select p.id, p.customer_id from public.participations p
+         join public.customers c on c.id = p.customer_id
+         where p.campaign_id = $1 and c.user_id = $2`,
+        [id, users[who]!.id],
+      );
+      const r = await admin.query<{ id: string }>(
+        `insert into public.flow_runs (organization_id, campaign_id, flow_version, participation_id,
+           customer_id, status, state, waiting_for)
+         values ($1, $2, 1, $3, $4, 'waiting', $5, '{flow.game_played}') returning id`,
+        [
+          org,
+          id,
+          part.rows[0]!.id,
+          part.rows[0]!.customer_id,
+          JSON.stringify({
+            status: "waiting",
+            nodeId: "spin",
+            wait: {
+              kind: "event",
+              eventTypes: ["flow.game_played"],
+              timeoutAt: new Date(Date.now() + 86_400_000).toISOString(),
+            },
+            memory: {},
+            stepCount: 1,
+          }),
+        ],
+      );
+      runs[who] = r.rows[0]!.id;
+    }
+
+    // The participant sees the prize names, never chances or stock.
+    const atWheel = await call("GET", `/me/campaigns/${id}/journey`, { as: "ravi" });
+    expect(atWheel.json.journey.next.game).toEqual({
+      nodeId: "spin",
+      kind: "spin",
+      title: "Spin the wheel",
+      intro: "",
+      prizes: ["Free coffee"],
+      loseLabel: "Next time!",
+    });
+    expect(JSON.stringify(atWheel.json)).not.toMatch(/chance|stock/);
+    expect((await play("ravi", "here")).json.error.code).toBe("STEP_NOT_OPEN");
+
+    // A 100% chance, but only one in stock: the first player wins it, the second doesn't.
+    expect((await play("priya")).json).toEqual({
+      status: "recorded",
+      won: true,
+      prize: "Free coffee",
+    });
+    expect((await play("ravi")).json).toEqual({ status: "recorded", won: false, prize: null });
+    const again = await play("priya");
+    expect(again.status).toBe(409);
+    expect(again.json.error.code).toBe("GAME_ALREADY_PLAYED");
+    const played = await admin.query<{ metadata: Record<string, unknown> }>(
+      `select metadata from public.domain_events where campaign_id = $1 and type = 'flow.game_played'
+       order by occurred_at`,
+      [id],
+    );
+    expect(played.rows.map((r) => [r.metadata.targetId, r.metadata.port])).toEqual([
+      [runs.priya, "pa1"],
+      [runs.ravi, "lost"],
+    ]);
+
+    // Priya's journey moves on to the location check.
+    await admin.query(
+      `update public.flow_runs set waiting_for = '{flow.location_checked}',
+         state = jsonb_set(jsonb_set(state, '{nodeId}', '"here"'), '{wait,eventTypes}',
+           '["flow.location_checked"]')
+       where id = $1`,
+      [runs.priya],
+    );
+    const atCheck = await call("GET", `/me/campaigns/${id}/journey`, { as: "priya" });
+    expect(atCheck.json.journey.next.location).toEqual({
+      nodeId: "here",
+      title: "Are you at the fest?",
+      intro: "",
+      radiusMeters: 200,
+    });
+    expect(JSON.stringify(atCheck.json)).not.toContain("77.59");
+    const vague = await share("priya", 12.9716, 77.5946, 5000);
+    expect(vague.status).toBe(422);
+    expect(vague.json.error.code).toBe("LOCATION_INACCURATE");
+    expect((await share("priya", 91, 0)).status).toBe(400);
+    // About 1.1 km away: not recorded, try again.
+    const far = await share("priya", 12.9816, 77.5946);
+    expect(far.json).toEqual({ status: "far", distance: 1100 });
+    const near = await share("priya", 12.9721, 77.5946);
+    expect(near.json).toEqual({ status: "near" });
+    expect((await share("priya", 12.9721, 77.5946)).json.error.code).toBe(
+      "LOCATION_ALREADY_CHECKED",
+    );
+    const checks = await admin.query(
+      "select port, distance_m from public.flow_location_checks where run_id = $1",
+      [runs.priya],
+    );
+    expect(checks.rows).toEqual([{ port: "near", distance_m: 60 }]);
+    const checked = await admin.query<{ metadata: Record<string, unknown> }>(
+      "select metadata from public.domain_events where campaign_id = $1 and type = 'flow.location_checked'",
+      [id],
+    );
+    expect(checked.rows).toHaveLength(1);
+    expect(checked.rows[0]!.metadata).toMatchObject({ nodeId: "here", port: "near" });
+    expect(JSON.stringify(checked.rows[0]!.metadata)).not.toContain("12.97");
+
+    const stats = await call("GET", `/campaigns/${id}/flow/stats`, { as: "organizer", org });
+    expect(stats.json.games).toEqual({ spin: { plays: 2, lost: 1, prizes: { pa1: 1 } } });
+    expect(stats.json.locations).toEqual({ here: { near: 1, far: 0 } });
+    const detail = await call("GET", `/campaigns/${id}/flow/runs/${runs.priya}`, {
+      as: "organizer",
+      org,
+    });
+    expect(
+      detail.json.answers.map((a: { nodeId: string; items: unknown }) => [a.nodeId, a.items]),
+    ).toEqual([
+      ["spin", [{ question: "Prize", value: "Free coffee" }]],
+      [
+        "here",
+        [{ question: "Location", value: "Nearby (about 60 m from the nearest checkpoint)" }],
+      ],
+    ]);
   });
 });

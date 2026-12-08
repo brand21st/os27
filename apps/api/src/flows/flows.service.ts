@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import {
   ConflictException,
   ForbiddenException,
@@ -15,6 +15,8 @@ import {
   flowWebhookRequests,
   flowCodes,
   flowFormResponses,
+  flowGamePlays,
+  flowLocationChecks,
   flowRewardGrants,
   rewardClaims,
   rewards,
@@ -31,7 +33,11 @@ import {
   catalogue,
   checkResponse,
   defaultRegistry,
+  drawPrize,
   isFormStep,
+  isGameStep,
+  MAX_ACCURACY_METERS,
+  type Prize,
   notStartedView,
   publicForm,
   type FlowGraph,
@@ -209,6 +215,10 @@ export interface FlowInsights {
   >;
   /** Journeys started from the tracked link (phase 11). */
   linkClicks?: number;
+  /** Game steps (phase 12): plays, plays without a prize, and prizes won per prize id. */
+  games?: Record<string, { plays: number; lost: number; prizes: Record<string, number> }>;
+  /** Location checks (phase 12): nearby and not nearby. */
+  locations?: Record<string, { near: number; far: number }>;
 }
 
 export interface SegmentStats {
@@ -258,6 +268,12 @@ const formNotOpen = () =>
 
 const notJoined = () =>
   new NotFoundException({ message: "Join the campaign first.", errorCode: "FORM_NOT_JOINED" });
+
+const stepNotOpen = () =>
+  new ConflictException({
+    message: "This step isn't open any more. Reload the page to see your next step.",
+    errorCode: "STEP_NOT_OPEN",
+  });
 
 @Injectable()
 export class FlowsService {
@@ -377,6 +393,111 @@ export class FlowsService {
         throw notJoined();
       default:
         throw formNotOpen();
+    }
+  }
+
+  /**
+   * The participant plays the spin-the-wheel or scratch card their journey waits at (phase 12).
+   * The prize is drawn here with server-side randomness; the database enforces stock (a prize
+   * that has run out becomes "no prize"), records the play once and moves the journey on.
+   */
+  async play(
+    user: AuthUser,
+    campaignId: string,
+    nodeId: string,
+  ): Promise<{ status: "recorded"; won: boolean; prize: string | null }> {
+    const row = await this.myJourneyRow(user, campaignId);
+    if (!row) throw notJoined();
+    const node = row.graph.nodes.find((n) => n.id === nodeId);
+    if (
+      !node ||
+      !isGameStep(node.type) ||
+      row.status !== "waiting" ||
+      row.state.nodeId !== nodeId
+    ) {
+      throw stepNotOpen();
+    }
+    const prizes = Array.isArray(node.config.prizes) ? (node.config.prizes as Prize[]) : [];
+    const prize = drawPrize(prizes, randomInt(100));
+    const r = await withTenant(this.database.db, { userId: user.id }, async (tx) => {
+      const res = await tx.execute<{
+        r: { status: string; port?: string; prize?: string | null };
+      }>(
+        sql`select public.engage_flow_play_game(${campaignId}::uuid, ${nodeId}, ${row.version}::int,
+          ${prize?.id ?? null}::text) as r`,
+      );
+      return res.rows[0]!.r;
+    });
+    switch (r.status) {
+      case "recorded":
+        return { status: "recorded", won: !!r.prize, prize: r.prize ?? null };
+      case "duplicate":
+        throw new ConflictException({
+          message: "You've already played this.",
+          errorCode: "GAME_ALREADY_PLAYED",
+        });
+      case "not_joined":
+        throw notJoined();
+      default:
+        throw stepNotOpen();
+    }
+  }
+
+  /**
+   * The participant shares their position for the location check their journey waits at
+   * (phase 12). The database computes the distance to the step's checkpoints and keeps only the
+   * result; the position is not stored or logged.
+   */
+  async checkLocation(
+    user: AuthUser,
+    campaignId: string,
+    body: { nodeId: string; latitude: number; longitude: number; accuracy: number },
+  ): Promise<{ status: "near" | "far"; distance?: number }> {
+    if (body.accuracy > MAX_ACCURACY_METERS) {
+      throw new UnprocessableEntityException({
+        message: "Your location isn't precise enough. Turn on precise location and try again.",
+        errorCode: "LOCATION_INACCURATE",
+      });
+    }
+    const row = await this.myJourneyRow(user, campaignId);
+    if (!row) throw notJoined();
+    const node = row.graph.nodes.find((n) => n.id === body.nodeId);
+    if (
+      !node ||
+      node.type !== "condition.location" ||
+      row.status !== "waiting" ||
+      row.state.nodeId !== body.nodeId
+    ) {
+      throw stepNotOpen();
+    }
+    const r = await withTenant(this.database.db, { userId: user.id }, async (tx) => {
+      const res = await tx.execute<{
+        r: { status: string; port?: "near" | "far"; distance?: number };
+      }>(
+        sql`select public.engage_flow_check_location(${campaignId}::uuid, ${body.nodeId},
+          ${row.version}::int, ${body.latitude}::float8, ${body.longitude}::float8) as r`,
+      );
+      return res.rows[0]!.r;
+    });
+    switch (r.status) {
+      case "recorded":
+        return { status: r.port! };
+      case "far":
+        return { status: "far", distance: r.distance };
+      case "duplicate":
+        throw new ConflictException({
+          message: "You've already checked in here.",
+          errorCode: "LOCATION_ALREADY_CHECKED",
+        });
+      case "no_places":
+        throw new ConflictException({
+          message: "This check isn't set up yet. Please try again later.",
+          errorCode: "LOCATION_NO_PLACES",
+        });
+      case "not_joined":
+        throw notJoined();
+      default:
+        throw stepNotOpen();
     }
   }
 
@@ -831,6 +952,36 @@ export class FlowsService {
           ),
         )
         .orderBy(flowFormResponses.createdAt);
+      // Game plays and location checks (phase 12), same rule.
+      const plays = await tx
+        .select({
+          nodeId: flowGamePlays.nodeId,
+          nodeType: flowGamePlays.nodeType,
+          prizeLabel: flowGamePlays.prizeLabel,
+          port: flowGamePlays.port,
+          createdAt: flowGamePlays.createdAt,
+        })
+        .from(flowGamePlays)
+        .where(
+          and(
+            eq(flowGamePlays.organizationId, tenant.organizationId),
+            eq(flowGamePlays.participationId, run.participationId),
+          ),
+        );
+      const checks = await tx
+        .select({
+          nodeId: flowLocationChecks.nodeId,
+          port: flowLocationChecks.port,
+          distanceM: flowLocationChecks.distanceM,
+          createdAt: flowLocationChecks.createdAt,
+        })
+        .from(flowLocationChecks)
+        .where(
+          and(
+            eq(flowLocationChecks.organizationId, tenant.organizationId),
+            eq(flowLocationChecks.participationId, run.participationId),
+          ),
+        );
       const graphs = new Map<number, FlowGraph>();
       for (const v of new Set(responses.map((x) => x.flowVersion))) {
         const [g] = await tx
@@ -875,22 +1026,47 @@ export class FlowsService {
           completedAt: w.completedAt?.toISOString() ?? null,
         })),
         attributes,
-        answers: responses.map((x) => {
-          const node = graphs.get(x.flowVersion)?.nodes.find((n) => n.id === x.nodeId);
-          const form = node ? publicForm(node) : null;
-          return {
+        answers: [
+          ...responses.map((x) => {
+            const node = graphs.get(x.flowVersion)?.nodes.find((n) => n.id === x.nodeId);
+            const form = node ? publicForm(node) : null;
+            return {
+              nodeId: x.nodeId,
+              nodeType: x.nodeType,
+              port: x.port,
+              score: x.score,
+              total: x.total,
+              createdAt: x.createdAt.toISOString(),
+              items: Object.entries(x.answers).map(([id, value]) => ({
+                question: form?.questions.find((q) => q.id === id)?.label ?? id,
+                value: answerText(value),
+              })),
+            };
+          }),
+          ...plays.map((x) => ({
             nodeId: x.nodeId,
             nodeType: x.nodeType,
             port: x.port,
-            score: x.score,
-            total: x.total,
+            score: null,
+            total: null,
             createdAt: x.createdAt.toISOString(),
-            items: Object.entries(x.answers).map(([id, value]) => ({
-              question: form?.questions.find((q) => q.id === id)?.label ?? id,
-              value: answerText(value),
-            })),
-          };
-        }),
+            items: [{ question: "Prize", value: x.prizeLabel ?? "No prize" }],
+          })),
+          ...checks.map((x) => ({
+            nodeId: x.nodeId,
+            nodeType: "condition.location",
+            port: x.port,
+            score: null,
+            total: null,
+            createdAt: x.createdAt.toISOString(),
+            items: [
+              {
+                question: "Location",
+                value: `${x.port === "near" ? "Nearby" : "Not nearby"} (about ${x.distanceM} m from the nearest checkpoint)`,
+              },
+            ],
+          })),
+        ].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
       };
     });
   }

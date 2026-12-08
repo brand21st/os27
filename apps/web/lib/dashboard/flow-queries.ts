@@ -62,7 +62,13 @@ export interface FlowStats {
   forms?: Record<string, FormCounts>;
   /** Journeys started from the tracked link (phase 11). */
   linkClicks?: number;
+  /** Game steps: plays, plays without a prize and prizes won per prize id (phase 12). */
+  games?: Record<string, GameCounts>;
+  /** Location checks: nearby and not nearby (phase 12). */
+  locations?: Record<string, { near: number; far: number }>;
 }
+
+export type GameCounts = { plays: number; lost: number; prizes: Record<string, number> };
 
 export type FormCounts = {
   responses: number;

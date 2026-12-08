@@ -103,7 +103,11 @@ export type ConfigField =
       help?: string;
     }
   /** 2 to `max` answer options, one row each (phase 11 polls). */
-  | { key: string; label: string; kind: "options"; max: number; help?: string };
+  | { key: string; label: string; kind: "options"; max: number; help?: string }
+  /** 1-6 prizes with name, chance (%) and stock (phase 12 games). */
+  | { key: string; label: string; kind: "prizes"; help?: string }
+  /** 1-10 clues, each a checkpoint and a line of text (phase 12 treasure hunts). */
+  | { key: string; label: string; kind: "clues"; help?: string };
 
 export interface PortDefinition {
   id: string;
@@ -148,7 +152,7 @@ export interface LiveNodeDefinition<S extends z.ZodType = z.ZodType> extends Bas
 export interface PlannedNodeDefinition extends BaseDefinition {
   availability: "planned";
   /** Delivery phase from docs/CAMPAIGN_FLOWS.md. */
-  phase: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
+  phase: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
 }
 
 export type NodeDefinition = LiveNodeDefinition | PlannedNodeDefinition;

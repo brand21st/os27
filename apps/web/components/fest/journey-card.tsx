@@ -4,14 +4,20 @@ import Link from "next/link";
 import {
   CircleCheck,
   CircleHelp,
+  Circle,
   Clock,
   ExternalLink,
+  Gift,
   Hash,
+  Map as MapIcon,
+  Medal,
   PartyPopper,
   Sparkles,
 } from "lucide-react";
 import { useMyJourney } from "@/lib/fest/queries";
+import { cn } from "@/lib/utils";
 import { JourneyForm } from "./journey-form";
+import { JourneyGame, JourneyLocation } from "./journey-play";
 
 const timeFmt = new Intl.DateTimeFormat("en-IN", {
   day: "numeric",
@@ -99,9 +105,42 @@ export function JourneyCard({ campaignId, joined }: { campaignId: string; joined
                 : `Opens ${timeFmt.format(new Date(next.opensAt!))}`}
             </p>
           ) : null}
+          {next.clues?.length ? (
+            <ol className="mt-3 space-y-1.5" aria-label="Clues">
+              {next.clues.map((c, i) => (
+                <li
+                  key={i}
+                  className={cn(
+                    "flex items-start gap-2 text-sm",
+                    c.solved ? "text-forest-ink/50" : "text-forest",
+                  )}
+                >
+                  {c.solved ? (
+                    <CircleCheck className="mt-0.5 size-4 shrink-0 text-moss" aria-hidden />
+                  ) : (
+                    <Circle className="mt-0.5 size-4 shrink-0 text-turmeric-deep" aria-hidden />
+                  )}
+                  <span className={c.solved ? "line-through" : "font-medium"}>
+                    {c.text}
+                    <span className="sr-only">{c.solved ? " (solved)" : " (open)"}</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          ) : null}
           {next.form ? (
             // Keyed by step: a new form starts empty.
             <JourneyForm key={next.form.nodeId} campaignId={campaignId} form={next.form} />
+          ) : null}
+          {next.game ? (
+            <JourneyGame key={next.game.nodeId} campaignId={campaignId} game={next.game} />
+          ) : null}
+          {next.location ? (
+            <JourneyLocation
+              key={next.location.nodeId}
+              campaignId={campaignId}
+              location={next.location}
+            />
           ) : null}
         </div>
       ) : journey.status === "ended" ? (
@@ -118,6 +157,12 @@ export function JourneyCard({ campaignId, joined }: { campaignId: string; joined
                 <Hash className="mt-0.5 size-4 shrink-0 text-moss" aria-hidden />
               ) : m.kind === "quiz" ? (
                 <CircleHelp className="mt-0.5 size-4 shrink-0 text-moss" aria-hidden />
+              ) : m.kind === "prize" ? (
+                <Gift className="mt-0.5 size-4 shrink-0 text-moss" aria-hidden />
+              ) : m.kind === "hunt" ? (
+                <MapIcon className="mt-0.5 size-4 shrink-0 text-moss" aria-hidden />
+              ) : m.kind === "challenge" ? (
+                <Medal className="mt-0.5 size-4 shrink-0 text-moss" aria-hidden />
               ) : (
                 <CircleCheck className="mt-0.5 size-4 shrink-0 text-moss" aria-hidden />
               )}

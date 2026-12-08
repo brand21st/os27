@@ -20,6 +20,16 @@ import {
   questionList,
   QuizQuestion,
 } from "./forms.js";
+import {
+  CHALLENGE_MEASURES,
+  CHALLENGE_UNITS,
+  clueList,
+  GAME_PLAYED_EVENT,
+  type GameConfig,
+  gameText,
+  LOCATION_CHECKED_EVENT,
+  prizeList,
+} from "./games.js";
 import type { ExecContext, FlowEffect, NodeResult, ParticipantFacts } from "./runtime.js";
 
 /* ------------------------------------------------------------------ helpers */
@@ -2401,6 +2411,7 @@ const TEXT_FIELDS = [
 function waitForAnswer<C extends { timeoutHours: number }>(
   ports: (c: C) => PortDefinition[],
   known?: (c: C, facts: ParticipantFacts) => boolean,
+  eventType: string = FORM_ANSWERED_EVENT,
 ) {
   return (ctx: ExecContext<C>): NodeResult => {
     if (ctx.input.kind === "timer") {
@@ -2426,7 +2437,7 @@ function waitForAnswer<C extends { timeoutHours: number }>(
       kind: "wait",
       wait: {
         kind: "event",
-        eventTypes: [FORM_ANSWERED_EVENT],
+        eventTypes: [eventType],
         timeoutAt: new Date(ctx.now.getTime() + hours(ctx.config.timeoutHours)).toISOString(),
       },
     };
@@ -2907,6 +2918,388 @@ const survey = live({
   execute: waitForAnswer<SurveyConfig>(() => ANSWER_PORTS),
 });
 
+/* ------------------------------------------------------------------ phase 12: games & location */
+
+const PLAY_WAIT_FIELD = {
+  key: "timeoutHours",
+  label: "Wait for them to play (hours)",
+  kind: "number",
+  min: 1,
+  max: 2160,
+  help: "Then the journey takes 'Didn't play'.",
+} as const;
+
+const GameConfigSchema = z.object({
+  title: gameText.title,
+  intro: gameText.intro,
+  prizes: prizeList,
+  loseLabel: gameText.loseLabel,
+  timeoutHours: answerWait,
+});
+
+const gamePorts = (c: GameConfig): PortDefinition[] => [
+  ...(Array.isArray(c.prizes) ? c.prizes : []).map((p, i) => ({
+    id: p.id,
+    label: `Won: ${p.label.slice(0, 24) || `Prize ${i + 1}`}`,
+  })),
+  { id: "lost", label: "No prize" },
+  { id: "no_answer", label: "Didn't play" },
+];
+
+const GAME_FIELDS = [
+  { key: "title", label: "Title", kind: "text" },
+  { key: "intro", label: "Intro (optional)", kind: "text", multiline: true },
+  {
+    key: "prizes",
+    label: "Prizes",
+    kind: "prizes",
+    help: "Each prize has its own path: connect it to a reward step. Chances and stock are never shown to participants.",
+  },
+  { key: "loseLabel", label: "Shown when there's no prize", kind: "text" },
+  PLAY_WAIT_FIELD,
+] as const;
+
+const gameDefaults = (title: string): GameConfig => ({
+  title,
+  intro: "",
+  prizes: [
+    { id: "pa1", label: "Free coffee", chance: 20, stock: 100 },
+    { id: "pb2", label: "10% off", chance: 30, stock: 0 },
+  ],
+  loseLabel: "Better luck next time",
+  timeoutHours: 168,
+});
+
+const spinWin = live({
+  type: "engagement.spin_win",
+  category: "engagement",
+  title: "Spin & win",
+  description:
+    "A prize wheel with chances and stock limits. The draw happens on the server; each prize leads down its own path.",
+  icon: "Disc3",
+  version: 1,
+  schema: GameConfigSchema,
+  defaults: gameDefaults("Spin the wheel"),
+  fields: [...GAME_FIELDS],
+  ports: gamePorts,
+  listensTo: [GAME_PLAYED_EVENT],
+  execute: waitForAnswer<GameConfig>(gamePorts, undefined, GAME_PLAYED_EVENT),
+});
+
+const scratchCard = live({
+  type: "engagement.scratch_card",
+  category: "engagement",
+  title: "Scratch card",
+  description:
+    "A digital scratch card with chances and stock limits. The result is drawn on the server before the card is scratched.",
+  icon: "Ticket",
+  version: 1,
+  schema: GameConfigSchema,
+  defaults: gameDefaults("Scratch to win"),
+  fields: [...GAME_FIELDS],
+  ports: gamePorts,
+  listensTo: [GAME_PLAYED_EVENT],
+  execute: waitForAnswer<GameConfig>(gamePorts, undefined, GAME_PLAYED_EVENT),
+});
+
+const TreasureHuntConfig = z.object({
+  title: gameText.title,
+  clues: clueList,
+  inOrder: z.boolean(),
+  timeoutHours: z.number().int().min(0).max(2160),
+});
+type TreasureHuntConfig = z.infer<typeof TreasureHuntConfig>;
+
+const treasureHunt = live({
+  type: "engagement.treasure_hunt",
+  category: "engagement",
+  title: "Treasure hunt",
+  description:
+    "Clues that lead to the campaign's checkpoints. Each verified visit at the right checkpoint solves a clue.",
+  icon: "Map",
+  version: 1,
+  schema: TreasureHuntConfig,
+  defaults: {
+    title: "Treasure hunt",
+    clues: [{ id: "ca1", checkpointId: "", clue: "Where the coffee is always fresh." }],
+    inOrder: true,
+    timeoutHours: 0,
+  },
+  fields: [
+    { key: "title", label: "Title", kind: "text" },
+    {
+      key: "clues",
+      label: "Clues",
+      kind: "clues",
+      help: "Each clue points to one checkpoint; a verified visit there solves it.",
+    },
+    {
+      key: "inOrder",
+      label: "Solve in order",
+      kind: "boolean",
+      help: "On: participants see one clue at a time. Off: all clues at once.",
+    },
+    {
+      key: "timeoutHours",
+      label: "Give up after (hours)",
+      kind: "number",
+      min: 0,
+      max: 2160,
+      help: "0 waits for as long as the campaign runs. Otherwise a 'Timed out' path appears.",
+    },
+  ],
+  ports: (c) =>
+    c.timeoutHours > 0
+      ? [
+          { id: "done", label: "Solved" },
+          { id: "timeout", label: "Timed out" },
+        ]
+      : [{ id: "done", label: "Solved" }],
+  listensTo: ["visit.verified"],
+  execute: (ctx: ExecContext<TreasureHuntConfig>): NodeResult => {
+    const c = ctx.config;
+    const found = Array.isArray(ctx.memory.found) ? (ctx.memory.found as string[]) : [];
+    const total = c.clues.length;
+    if (ctx.input.kind === "enter") {
+      return {
+        kind: "wait",
+        wait: {
+          kind: "event",
+          eventTypes: ["visit.verified"],
+          ...(c.timeoutHours > 0
+            ? { timeoutAt: new Date(ctx.now.getTime() + hours(c.timeoutHours)).toISOString() }
+            : {}),
+        },
+        memory: { found: [] },
+        detail: { clues: total },
+      };
+    }
+    if (ctx.input.kind === "timer") {
+      return { kind: "next", port: "timeout", detail: { found: found.length, clues: total } };
+    }
+    const cp = ctx.input.event.metadata.checkpointId;
+    const open = c.clues.filter((q) => !found.includes(q.id));
+    const target = c.inOrder ? open.slice(0, 1) : open;
+    const hit = target.find((q) => q.checkpointId === cp);
+    if (!hit) {
+      return {
+        kind: "wait",
+        wait: ctx.wait!,
+        memory: { found },
+        detail: { ignored: ctx.input.event.id },
+      };
+    }
+    const next = [...found, hit.id];
+    if (next.length >= total) {
+      return { kind: "next", port: "done", detail: { found: next.length, clues: total } };
+    }
+    return {
+      kind: "wait",
+      wait: ctx.wait!,
+      memory: { found: next },
+      detail: { found: next.length, clues: total, solved: hit.id },
+    };
+  },
+});
+
+const ChallengeConfig = z
+  .object({
+    title: gameText.title,
+    description: z.string().trim().max(300),
+    measure: z.enum(CHALLENGE_MEASURES),
+    target: z.number().int().min(1).max(1_000_000),
+    currency: z.union([z.literal(""), z.string().regex(/^[A-Z]{3}$/, "Use a 3-letter code.")]),
+    hours: z.number().int().min(1).max(2160),
+  })
+  .refine((c) => c.measure !== "spend" || c.currency !== "", {
+    message: "Choose the currency to count.",
+    path: ["currency"],
+  })
+  .refine((c) => c.measure === "spend" || c.target <= 1000, {
+    message: "At most 1000.",
+    path: ["target"],
+  });
+type ChallengeConfig = z.infer<typeof ChallengeConfig>;
+
+/** Event ids a challenge remembers (enough for any target it accepts). */
+const CHALLENGE_MEMORY = 1000;
+
+export function challengeUnit(c: { measure: string; target: number; currency?: string }): string {
+  if (c.measure === "spend") return c.currency ?? "";
+  const u = CHALLENGE_UNITS[c.measure as keyof typeof CHALLENGE_UNITS] ?? ["", ""];
+  return c.target === 1 ? u[0] : u[1];
+}
+
+const challenge = live({
+  type: "engagement.challenge",
+  category: "engagement",
+  title: "Challenge",
+  description:
+    "A task with a deadline: visits, different places, purchases or spend. Participants see their progress.",
+  icon: "Medal",
+  version: 1,
+  schema: ChallengeConfig,
+  defaults: {
+    title: "Visit 3 shops this weekend",
+    description: "",
+    measure: "visits",
+    target: 3,
+    currency: "",
+    hours: 72,
+  },
+  fields: [
+    { key: "title", label: "Title", kind: "text" },
+    { key: "description", label: "Description (optional)", kind: "text", multiline: true },
+    {
+      key: "measure",
+      label: "Count",
+      kind: "select",
+      options: [
+        { value: "visits", label: "Verified visits" },
+        { value: "checkpoints", label: "Different checkpoints" },
+        { value: "purchases", label: "Purchases" },
+        { value: "spend", label: "Amount spent" },
+      ],
+    },
+    { key: "target", label: "Target", kind: "number", min: 1, max: 1_000_000 },
+    {
+      key: "currency",
+      label: "Currency (amount spent only)",
+      kind: "text",
+      placeholder: "INR",
+    },
+    { key: "hours", label: "Time to finish (hours)", kind: "number", min: 1, max: 2160 },
+  ],
+  ports: () => [
+    { id: "completed", label: "Completed" },
+    { id: "expired", label: "Ran out of time" },
+  ],
+  listensTo: ["visit.verified", "purchase.recorded"],
+  execute: (ctx: ExecContext<ChallengeConfig>): NodeResult => {
+    const c = ctx.config;
+    const seen = Array.isArray(ctx.memory.seen) ? (ctx.memory.seen as string[]) : [];
+    const done = Number(ctx.memory.done) || 0;
+    if (ctx.input.kind === "enter") {
+      return {
+        kind: "wait",
+        wait: {
+          kind: "event",
+          eventTypes: [
+            c.measure === "purchases" || c.measure === "spend"
+              ? "purchase.recorded"
+              : "visit.verified",
+          ],
+          timeoutAt: new Date(ctx.now.getTime() + hours(c.hours)).toISOString(),
+        },
+        memory: { seen: [], done: 0 },
+        detail: { target: c.target },
+      };
+    }
+    if (ctx.input.kind === "timer") {
+      return { kind: "next", port: "expired", detail: { done, target: c.target } };
+    }
+    const e = ctx.input.event;
+    const ignore = (): NodeResult => ({
+      kind: "wait",
+      wait: ctx.wait!,
+      memory: { seen, done },
+      detail: { ignored: e.id },
+    });
+    let key: string | null = null;
+    let add = 0;
+    if (c.measure === "visits" && e.type === "visit.verified") {
+      key = e.id;
+      add = 1;
+    } else if (c.measure === "checkpoints" && e.type === "visit.verified") {
+      key = typeof e.metadata.checkpointId === "string" ? e.metadata.checkpointId : null;
+      add = 1;
+    } else if (c.measure === "purchases" && e.type === "purchase.recorded") {
+      key = e.id;
+      add = 1;
+    } else if (c.measure === "spend" && e.type === "purchase.recorded") {
+      const amount = Number(e.metadata.amount);
+      if (String(e.metadata.currency ?? "").toUpperCase() !== c.currency) return ignore();
+      if (!Number.isFinite(amount) || amount <= 0) return ignore();
+      key = e.id;
+      add = amount;
+    }
+    if (!key || seen.includes(key)) return ignore();
+    const total = Math.round((done + add) * 100) / 100;
+    if (total >= c.target) {
+      return { kind: "next", port: "completed", detail: { done: total, target: c.target } };
+    }
+    return {
+      kind: "wait",
+      wait: ctx.wait!,
+      memory: { seen: [...seen, key].slice(-CHALLENGE_MEMORY), done: total },
+      detail: { done: total, target: c.target },
+    };
+  },
+});
+
+const LocationConfig = z.object({
+  title: gameText.title,
+  intro: gameText.intro,
+  checkpointIds: z.array(uuid).max(20),
+  radiusMeters: z.number().int().min(50).max(5000),
+  untilNear: z.boolean(),
+  timeoutHours: answerWait,
+});
+type LocationConfig = z.infer<typeof LocationConfig>;
+
+const locationPorts = (c: LocationConfig): PortDefinition[] => [
+  { id: "near", label: "Nearby" },
+  ...(c.untilNear ? [] : [{ id: "far", label: "Not nearby" }]),
+  { id: "no_answer", label: "Didn't share" },
+];
+
+const locationCheck = live({
+  type: "condition.location",
+  category: "condition",
+  title: "Location check",
+  description:
+    "Asks the participant to share their location once and checks they're near a checkpoint. Only the result is stored, never the position.",
+  icon: "MapPin",
+  version: 1,
+  schema: LocationConfig,
+  defaults: {
+    title: "Check you're at the fest",
+    intro: "Share your location once so we can unlock your next step. We don't keep it.",
+    checkpointIds: [],
+    radiusMeters: 200,
+    untilNear: true,
+    timeoutHours: 72,
+  },
+  fields: [
+    { key: "title", label: "Title", kind: "text" },
+    { key: "intro", label: "Intro (optional)", kind: "text", multiline: true },
+    {
+      key: "checkpointIds",
+      label: "Near these checkpoints",
+      kind: "checkpoints",
+      help: "Leave empty to accept any checkpoint in the campaign. Their places need a map position.",
+    },
+    { key: "radiusMeters", label: "Within (metres)", kind: "number", min: 50, max: 5000 },
+    {
+      key: "untilNear",
+      label: "Let them try again until they're nearby",
+      kind: "boolean",
+      help: "Off: a check from too far away takes 'Not nearby'. Phone locations can be faked, so don't guard valuable prizes with this alone.",
+    },
+    {
+      key: "timeoutHours",
+      label: "Wait for them to share (hours)",
+      kind: "number",
+      min: 1,
+      max: 2160,
+      help: "Then the journey takes 'Didn't share'.",
+    },
+  ],
+  ports: locationPorts,
+  listensTo: [LOCATION_CHECKED_EVENT],
+  execute: waitForAnswer<LocationConfig>(locationPorts, undefined, LOCATION_CHECKED_EVENT),
+});
+
 /* ------------------------------------------------------------------ roadmap */
 
 type Planned = Omit<PlannedNodeDefinition, "availability">;
@@ -2919,7 +3312,7 @@ const planned: Planned[] = [
     title: "WhatsApp OTP",
     description: "Verifies the phone number with a WhatsApp code.",
     icon: "MessageSquareLock",
-    phase: 12,
+    phase: 13,
   },
   // Engagement
   {
@@ -2928,39 +3321,7 @@ const planned: Planned[] = [
     title: "Contest",
     description: "Entries judged for prizes.",
     icon: "Trophy",
-    phase: 12,
-  },
-  {
-    type: "engagement.treasure_hunt",
-    category: "engagement",
-    title: "Treasure hunt",
-    description: "Clues that lead to shops.",
-    icon: "Map",
-    phase: 12,
-  },
-  {
-    type: "engagement.spin_win",
-    category: "engagement",
-    title: "Spin & win",
-    description: "A prize wheel with odds and stock limits.",
-    icon: "Disc3",
-    phase: 12,
-  },
-  {
-    type: "engagement.scratch_card",
-    category: "engagement",
-    title: "Scratch card",
-    description: "A digital scratch card.",
-    icon: "Ticket",
-    phase: 12,
-  },
-  {
-    type: "engagement.challenge",
-    category: "engagement",
-    title: "Challenge",
-    description: "A task to complete.",
-    icon: "Medal",
-    phase: 12,
+    phase: 13,
   },
   {
     type: "engagement.referral",
@@ -2968,17 +3329,9 @@ const planned: Planned[] = [
     title: "Referral",
     description: "Invite friends to join.",
     icon: "Share2",
-    phase: 12,
+    phase: 13,
   },
   // Conditions
-  {
-    type: "condition.location",
-    category: "condition",
-    title: "Location check",
-    description: "Checks the customer is near a place (with permission).",
-    icon: "MapPin",
-    phase: 12,
-  },
   // Rewards
   // Messages
   // Automation
@@ -3047,6 +3400,11 @@ export function createDefaultRegistry(): NodeRegistry {
     quiz,
     poll,
     survey,
+    spinWin,
+    scratchCard,
+    treasureHunt,
+    challenge,
+    locationCheck,
   ]) {
     registry.register(def);
   }

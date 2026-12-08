@@ -1,6 +1,6 @@
 # Campaign Flow Builder — plan and design
 
-Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5), Phase 3 (rewards, consent and the participant's journey, §6), Phase 4 (messages, §7), Phase 5 (segments, A/B tests and AI recommendations, §8) Phase 6 (push, managed segments and AI steps, §9) Phase 7 (AI segmentation and campaign recommendation, §10) Phase 8 (more triggers, §11), Phase 9 (rewards and codes, §12, 2026-12-08) Phase 10 (automation and outputs, §13, 2026-12-08) and Phase 11 (forms and questions, §14, 2026-12-08) implemented on the same branch. The remaining spec steps (games, location checks…) are planned for phase 12.
+Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5), Phase 3 (rewards, consent and the participant's journey, §6), Phase 4 (messages, §7), Phase 5 (segments, A/B tests and AI recommendations, §8) Phase 6 (push, managed segments and AI steps, §9) Phase 7 (AI segmentation and campaign recommendation, §10) Phase 8 (more triggers, §11), Phase 9 (rewards and codes, §12, 2026-12-08) Phase 10 (automation and outputs, §13, 2026-12-08), Phase 11 (forms and questions, §14, 2026-12-08) and Phase 12 (games and location, §15, 2026-12-08) implemented on the same branch. The remaining spec steps (referral, contest, WhatsApp OTP) are planned for phase 13.
 
 This plan is based on the code as it is today (M0–M8). It extends what exists instead of rebuilding it.
 
@@ -101,6 +101,7 @@ fields, validation badges on nodes, and a top bar with save status, undo/redo, v
 | 9     | Rewards and codes: coupon, discount, gift, digital voucher, prize redemption, generated codes, wait until, purchase status and revenue tracking.    |
 | 10    | Automation and outputs: signed outgoing webhooks, customer profile updates, campaign completion, engagement tracking, redirects, AI content.        |
 | 11    | Forms and questions: tracked link and form triggers, registration, phone, custom and profile forms, quizzes, polls and surveys.                     |
+| 12    | Games and location: spin & win, scratch card, treasure hunt, challenge and location check.                                                          |
 
 ## 4. Phase 1 node catalogue
 
@@ -668,4 +669,55 @@ ratings and the share of right answers per quiz question; the journey detail add
 answered right three times in four, and journeys with link or form triggers start an hour after
 joining.
 
-**Not in this phase.** Games, location checks and the other planned steps (phase 12).
+**Not in this phase.** Games, location checks and the other planned steps (phase 12, §15).
+
+## 15. Phase 12: games and location
+
+Migration `20261216090000_flows-phase12.sql` (additive: the `flow_game_plays` and
+`flow_location_checks` tables, new functions, and create-or-replace of `engage_my_flow_journey`
+and `engage_flow_insights` with the same signatures). Five more steps are live; the remaining 3
+planned steps (referral, contest, WhatsApp OTP) move to phase 13.
+
+| Step           | Type                       | What it does                                                                                                      |
+| -------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Spin & win     | `engagement.spin_win`      | A prize wheel: 1-6 prizes with a chance (%) and stock each. Each prize has its own path, plus "No prize".         |
+| Scratch card   | `engagement.scratch_card`  | The same draw as a card the participant scratches (or reveals with a button).                                     |
+| Treasure hunt  | `engagement.treasure_hunt` | 1-10 clues, each pointing to a campaign checkpoint; a verified visit there solves it. In order or any order.      |
+| Challenge      | `engagement.challenge`     | A task with a deadline (1-2160 h): verified visits, different checkpoints, purchases or an amount spent.          |
+| Location check | `condition.location`       | The participant shares their position once; "Nearby" when within `radiusMeters` (50-5000) of a chosen checkpoint. |
+
+**Prize draws.** Chances add up to 100% at most; the rest is "No prize". When the participant
+plays, `POST /me/campaigns/:id/journey/play` draws with `crypto.randomInt` (`drawPrize`) and calls
+`engage_flow_play_game`, which checks the journey waits at that step on that version and hasn't
+timed out, serialises plays of the step (an advisory lock), turns a prize that has run out
+(`stock`, 0 = no limit, counted over the campaign) into "No prize", records one play per
+participation and step, and emits `flow.game_played` with the prize's port. Participants see
+prize names only (`publicGame`): never chances or stock. The wheel's segments are equal, so it
+doesn't show the odds either; the animation only shows the result the server drew.
+
+**Treasure hunts and challenges** run in the engine on `visit.verified` and `purchase.recorded`.
+Hunts remember solved clues in the step's memory; in order, the participant sees only the next
+clue. Challenges count each event once (by event id, or by checkpoint for "different
+checkpoints"), add up amounts in the chosen currency for "amount spent", and take "Ran out of
+time" at the deadline. The journey card shows progress and the deadline.
+
+**Location checks.** `POST /me/campaigns/:id/journey/location` takes the position and its accuracy
+(fixes less precise than 1 km are refused, 422 `LOCATION_INACCURATE`). `engage_flow_check_location`
+computes the great-circle distance to the step's checkpoints (all active campaign checkpoints
+when none are chosen; their locations need a latitude and longitude) and stores only the result
+and the distance rounded to 10 m, never the position; the API doesn't log it. With "try again"
+on (`untilNear`, the default) a check from too far away isn't recorded and the participant sees
+the distance rounded to 100 m; with it off it takes "Not nearby". Phone positions can be faked:
+the step's help says not to guard valuable prizes with it alone.
+
+**Results.** `GET /campaigns/:id/flow/stats` adds `games` (per step: plays, plays without a prize
+and prizes won per prize) and `locations` (nearby, not nearby). The results show bars per prize
+with the stock left; the journey detail lists the prize won and the location result with each
+path's label (e.g. "Won: Free coffee"). The participant's milestones add "You won: …",
+"…: solved" and "Challenge done: …".
+
+**Demo mode.** Three in four demo customers play a game three hours after it opens (the draw is
+fixed per customer and step, and stock runs out), four in five who share a location are nearby,
+and demo visits go to the treasure hunt's next checkpoint.
+
+**Not in this phase.** Referral, contest and WhatsApp OTP (phase 13).
