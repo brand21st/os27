@@ -21,12 +21,22 @@ export interface TenantAccess {
 export interface RequestMeta {
   requestId: string;
   ip: string | null;
+  /** Prefix of the API key that made the request, when one did. */
+  apiKeyPrefix?: string | null;
+}
+
+/** The API key a request was made with. The key acts as `createdBy`, limited to `scopes`. */
+export interface ApiKeyAccess {
+  id: string;
+  prefix: string;
+  scopes: readonly string[];
 }
 
 declare module "fastify" {
   interface FastifyRequest {
     user?: AuthUser;
     tenant?: TenantAccess;
+    apiKey?: ApiKeyAccess;
   }
 }
 

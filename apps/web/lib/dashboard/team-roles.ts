@@ -31,6 +31,7 @@ const ADMIN = [
   "audit.read",
   "sponsors.read",
   "sponsors.manage",
+  "integrations.manage",
 ] as const;
 
 export const ROLES: Record<TeamRole, RoleInfo> = {
@@ -153,6 +154,10 @@ export const PERMISSION_GROUPS: { label: string; items: { id: string; label: str
       { id: "sponsors.read", label: "View sponsors, contracts and reports" },
       { id: "sponsors.manage", label: "Add sponsors and sell packages" },
     ],
+  },
+  {
+    label: "Integrations",
+    items: [{ id: "integrations.manage", label: "Manage API keys and webhooks" }],
   },
   {
     label: "Results",

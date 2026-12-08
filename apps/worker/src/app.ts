@@ -13,13 +13,15 @@ import {
 } from "./consumers.js";
 import type { Env } from "./env.js";
 import { OutboxRelay } from "./relay.js";
+import { WebhookSender } from "./webhooks.js";
 
 export interface WorkerApp {
   relay: OutboxRelay;
+  webhooks: WebhookSender;
   db: pg.Pool;
   queues: Map<string, Queue>;
   deadLetters: Queue;
-  /** Scheduled jobs: the stats roll-up and point expiry. */
+  /** Scheduled jobs: the stats roll-up, point expiry and the webhook delivery purge. */
   maintenance: Queue;
   /** Resolves once queues, workers, the scheduler and the health server are running. */
   start(): Promise<void>;
@@ -95,6 +97,18 @@ export function createWorkerApp(
     log.child({ component: "relay" }),
   );
 
+  const webhooks = new WebhookSender(
+    db,
+    {
+      batchSize: env.WEBHOOK_BATCH_SIZE,
+      leaseSeconds: env.WEBHOOK_LEASE_SECONDS,
+      intervalMs: env.WEBHOOK_INTERVAL_MS,
+      timeoutMs: env.WEBHOOK_TIMEOUT_MS,
+      maxAttempts: env.WEBHOOK_MAX_ATTEMPTS,
+    },
+    log.child({ component: "webhooks" }),
+  );
+
   const workers: Worker[] = [];
   let server: Server | null = null;
 
@@ -162,6 +176,13 @@ export function createWorkerApp(
           );
           return { expired: rows[0]?.n ?? 0 };
         }
+        if (job.name === "purge-webhook-deliveries") {
+          const { rows } = await db.query<{ n: number }>(
+            "select public.engage_webhook_purge($1) as n",
+            [env.WEBHOOK_RETENTION_DAYS],
+          );
+          return { purged: rows[0]?.n ?? 0 };
+        }
         return null;
       },
       { connection: blocking(), prefix, concurrency: 1 },
@@ -207,6 +228,7 @@ export function createWorkerApp(
 
   return {
     relay,
+    webhooks,
     db,
     queues,
     deadLetters,
@@ -236,7 +258,13 @@ export function createWorkerApp(
         { pattern: env.POINTS_EXPIRY_CRON, tz: "UTC" },
         { name: "expire-points", data: {} },
       );
+      await maintenance.upsertJobScheduler(
+        "purge-webhook-deliveries",
+        { pattern: "45 0 * * *", tz: "UTC" },
+        { name: "purge-webhook-deliveries", data: {} },
+      );
       relay.start();
+      webhooks.start();
       await startHealth();
       log.info(
         { consumers: consumers.map((c) => c.name), prefix, healthPort: env.HEALTH_PORT || null },
@@ -245,6 +273,7 @@ export function createWorkerApp(
     },
     async stop() {
       await relay.stop();
+      await webhooks.stop();
       // Lets running jobs finish; unfinished ones are retried by another worker.
       await Promise.all(workers.map((w) => w.close()));
       await Promise.all([...queues.values(), deadLetters, maintenance].map((q) => q.close()));

@@ -10,6 +10,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  UNSENT_WEBHOOK_EVENTS,
   WebhookEvent,
   WebhookInput,
   type ApiKey,
@@ -20,19 +21,23 @@ import {
 } from "@/lib/dashboard/contracts";
 import { cn } from "@/lib/utils";
 import { FieldError } from "../network/shared";
+import { useWorkspace } from "../workspace-context";
 
 export const SCOPES: Record<ApiScope, { label: string; help: string; sensitive?: boolean }> = {
   "campaigns:read": { label: "Read campaigns", help: "Campaigns, their status and public links." },
   "campaigns:write": {
     label: "Change campaigns",
-    help: "Create drafts and update campaigns. Publishing still needs a person.",
+    help: "Create, change and publish campaigns, checkpoints and leaderboards.",
   },
   "customers:read": {
     label: "Read customers",
     help: "Names, contact details and consent. Only give this to systems you trust with personal data.",
     sensitive: true,
   },
-  "qr:read": { label: "Read QR codes", help: "QR codes, where they point and scan counts." },
+  "qr:read": {
+    label: "Read QR codes",
+    help: "QR codes and where they point. Scan counts also need Read analytics.",
+  },
   "rewards:read": { label: "Read rewards", help: "Rewards, stock and claims." },
   "coupons:redeem": {
     label: "Redeem coupons",
@@ -45,8 +50,8 @@ export const EVENTS: Record<WebhookEvent, string> = {
   "campaign.published": "A campaign version goes live",
   "campaign.ended": "A campaign ends, on schedule or by hand",
   "customer.created": "Someone joins through a campaign",
-  "customer.consent_changed": "A customer gives or withdraws consent",
-  "checkpoint.verified": "A merchant confirms a treasure hunt visit",
+  "customer.consent_changed": "A customer withdraws marketing consent",
+  "checkpoint.verified": "A checkpoint visit is verified",
   "reward.claimed": "A customer claims a reward",
   "reward.redeemed": "Staff hand over a claimed reward",
   "coupon.redeemed": "A coupon code is used",
@@ -103,7 +108,8 @@ export function DeliveryBadge({ status }: { status: DeliveryStatus }) {
   const [label, tone] = {
     succeeded: ["Delivered", TONE.green],
     failed: ["Failed", TONE.red],
-    not_sent: ["Not sent (demo)", TONE.amber],
+    pending: ["Queued", TONE.grey],
+    not_sent: ["Not sent", TONE.amber],
   }[status];
   return <span className={cn(PILL, tone)}>{label}</span>;
 }
@@ -181,6 +187,7 @@ export function WebhookForm({
     mode: "onTouched",
   });
   const errors = formState.errors;
+  const { demo } = useWorkspace();
   return (
     <form noValidate onSubmit={handleSubmit(onSubmit)} className="space-y-4">
       <div className="space-y-1.5">
@@ -212,26 +219,35 @@ export function WebhookForm({
           name="events"
           render={({ field }) => (
             <div className="grid gap-2 sm:grid-cols-2">
-              {WebhookEvent.options.map((ev) => (
-                <label
-                  key={ev}
-                  className="flex cursor-pointer items-start gap-2 rounded-md border p-2 text-sm has-[[data-checked]]:border-primary"
-                >
-                  <Checkbox
-                    className="mt-0.5"
-                    checked={field.value.includes(ev)}
-                    onCheckedChange={(on) =>
-                      field.onChange(
-                        on ? [...field.value, ev] : field.value.filter((x) => x !== ev),
-                      )
-                    }
-                  />
-                  <span className="min-w-0">
-                    <span className="block font-mono text-xs">{ev}</span>
-                    <span className="block text-xs text-muted-foreground">{EVENTS[ev]}</span>
-                  </span>
-                </label>
-              ))}
+              {WebhookEvent.options.map((ev) => {
+                const unsent = !demo && UNSENT_WEBHOOK_EVENTS.has(ev);
+                return (
+                  <label
+                    key={ev}
+                    className={cn(
+                      "flex items-start gap-2 rounded-md border p-2 text-sm has-[[data-checked]]:border-primary",
+                      unsent ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+                    )}
+                  >
+                    <Checkbox
+                      className="mt-0.5"
+                      disabled={unsent}
+                      checked={field.value.includes(ev)}
+                      onCheckedChange={(on) =>
+                        field.onChange(
+                          on ? [...field.value, ev] : field.value.filter((x) => x !== ev),
+                        )
+                      }
+                    />
+                    <span className="min-w-0">
+                      <span className="block font-mono text-xs">{ev}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {unsent ? "Not sent yet: nothing records this event so far." : EVENTS[ev]}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
             </div>
           )}
         />

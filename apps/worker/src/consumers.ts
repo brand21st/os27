@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { webhooksConsumer } from "./webhooks.js";
 
 /** What a consumer job carries. The event itself stays in the database. */
 export interface EventJob {
@@ -40,7 +41,7 @@ export const analyticsConsumer: Consumer = {
   },
 };
 
-export const defaultConsumers: readonly Consumer[] = [analyticsConsumer];
+export const defaultConsumers: readonly Consumer[] = [analyticsConsumer, webhooksConsumer];
 
 export const consumerQueue = (consumer: Pick<Consumer, "name">) => `events.${consumer.name}`;
 export const MAINTENANCE_QUEUE = "maintenance";

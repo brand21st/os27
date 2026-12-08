@@ -10,6 +10,7 @@ import { CounterModule } from "./counter/counter.module.js";
 import { LoyaltyModule } from "./loyalty/loyalty.module.js";
 import { CouponsModule } from "./coupons/coupons.module.js";
 import { SponsorsModule } from "./sponsors/sponsors.module.js";
+import { IntegrationsModule } from "./integrations/integrations.module.js";
 import { LeaderboardsModule } from "./leaderboards/leaderboards.module.js";
 import { CustomersModule } from "./customers/customers.module.js";
 import { CampaignsModule } from "./campaigns/campaigns.module.js";
@@ -52,6 +53,11 @@ export class AppModule {
                   ""
                 ).startsWith("/health/"),
             },
+            // Calls made with an API key are logged with the key's public prefix.
+            customProps: (req: IncomingMessage) => {
+              const prefix = (req as IncomingMessage & { engageApiKey?: string }).engageApiKey;
+              return prefix ? { apiKey: prefix } : {};
+            },
             // Keep request logs compact: identity, route and outcome only.
             serializers: {
               req: (req: { id: string; method: string; url: string; remoteAddress?: string }) => ({
@@ -76,6 +82,7 @@ export class AppModule {
         LoyaltyModule,
         CouponsModule,
         SponsorsModule,
+        IntegrationsModule,
         LeaderboardsModule,
         CustomersModule,
         CampaignsModule,

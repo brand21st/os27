@@ -4,31 +4,31 @@ Every call the web app makes goes through `apiFetch` (`lib/dashboard/api.ts`) to
 This file records how those calls line up with the NestJS routes in `apps/api/src` as of
 2026-12-08. It's checked by comparing every `apiFetch` path with every controller route.
 
-**Summary:** 86 calls hit routes the API serves today. 62 calls are proposed contracts for
+**Summary:** 90 calls hit routes the API serves today. 58 calls are proposed contracts for
 modules the API hasn't built yet; those pages show the "not available yet" error state in live
 mode and work in demo mode. Demo mode never calls the API.
 
 Settings, Team, Customers, the Counter, Businesses, Locations, Smart QR codes, Campaigns,
-Rewards, Loyalty, Coupons, Sponsors and Leaderboards are fully live: reads and writes go to the API
+Rewards, Loyalty, Coupons, Sponsors, Leaderboards and Integrations are fully live: reads and writes go to the API
 (`LIVE_WRITES` in `lib/dashboard/capabilities.ts`).
 
 ## The spec's required endpoints
 
-| Spec endpoint                       | API today                                    | Dashboard       |
-| ----------------------------------- | -------------------------------------------- | --------------- |
-| `GET /dashboard/overview`           | ✅ served                                    | Overview        |
-| `GET /analytics/overview`           | ✅ served                                    | Analytics       |
-| `GET /campaigns`                    | ✅ served                                    | Campaigns       |
-| `GET /customers`                    | ✅ served                                    | Customers       |
-| `GET /qr-codes`                     | ✅ served                                    | Smart QR Codes  |
-| `GET /rewards`                      | ✅ served                                    | Rewards         |
-| `GET /businesses`                   | ✅ served                                    | Businesses      |
-| `GET /locations`                    | ✅ served                                    | Locations       |
-| `GET /sponsors`                     | ✅ served                                    | Sponsors        |
-| `GET /intelligence/recommendations` | ❌ proposed                                  | AI Intelligence |
-| `GET /automations`                  | ❌ proposed as `/automations/workflows`      | Automations     |
-| `GET /experiments`                  | ❌ proposed                                  | A/B Experiments |
-| `GET /integrations`                 | ❌ proposed as `/api-keys` and `/webhooks/*` | Integrations    |
+| Spec endpoint                       | API today                                  | Dashboard       |
+| ----------------------------------- | ------------------------------------------ | --------------- |
+| `GET /dashboard/overview`           | ✅ served                                  | Overview        |
+| `GET /analytics/overview`           | ✅ served                                  | Analytics       |
+| `GET /campaigns`                    | ✅ served                                  | Campaigns       |
+| `GET /customers`                    | ✅ served                                  | Customers       |
+| `GET /qr-codes`                     | ✅ served                                  | Smart QR Codes  |
+| `GET /rewards`                      | ✅ served                                  | Rewards         |
+| `GET /businesses`                   | ✅ served                                  | Businesses      |
+| `GET /locations`                    | ✅ served                                  | Locations       |
+| `GET /sponsors`                     | ✅ served                                  | Sponsors        |
+| `GET /intelligence/recommendations` | ❌ proposed                                | AI Intelligence |
+| `GET /automations`                  | ❌ proposed as `/automations/workflows`    | Automations     |
+| `GET /experiments`                  | ❌ proposed                                | A/B Experiments |
+| `GET /integrations`                 | ✅ served as `/api-keys` and `/webhooks/*` | Integrations    |
 
 ## Repointed to existing routes (no duplicate APIs)
 
@@ -100,6 +100,18 @@ the existing route.
   prizes are recorded, not handed out. Standings include `customer` only for staff with
   `customers.read`; players show as masked names ("Asha M.") or "Player 1234".
 
+- **Integrations:** `/api-keys` (list, create, `/revoke`) and `/webhooks` (CRUD,
+  `/rotate-secret`, `/test`, `/deliveries`), all behind the new `integrations.manage` permission
+  (owners and admins). Keys (`Authorization: Bearer eos_live_…`) act as their creator narrowed to
+  their scopes, stop working when the creator leaves, are stored only as SHA-256 hashes and are
+  rate limited per key (`RATE_LIMITED`, 429). Routes without `@RequirePermissions` refuse keys
+  unless marked `@ApiKeyScope` (QR reads, counter coupon redemption). Webhook secrets can't be
+  read back by the API role; the worker signs each delivery with `Engage-Signature`, refuses
+  private addresses, retries with backoff and turns an endpoint off after 20 failures in a row.
+  `campaign.ended` and `customer.created` have no source event yet (`EVENT_NOT_AVAILABLE`, 422)
+  and are disabled in the live form. Deliveries add a `pending` status ("Queued"). Limits: 10
+  active keys (`API_KEY_LIMIT`), 5 endpoints (`WEBHOOK_LIMIT`).
+
 ## API routes the dashboard doesn't call
 
 - Customer-side routes used by the festival app and the player app: `/me/*`, `/public/campaigns/:id/rewards`,
@@ -123,6 +135,5 @@ Calls with no API route yet, from the query hooks named in the first column.
 | experiment   | `GET /experiments`<br>`GET /experiments/:id`<br>`POST /experiments/:id/start`<br>`POST /experiments/:id/stop`<br>`GET /experiments/options`                                                                                                                                                                             |
 | gamification | `GET /achievements`<br>`GET /gamification/overview`<br>`PUT /gamification/settings`                                                                                                                                                                                                                                     |
 | hunt         | `GET /treasure-hunts`<br>`GET /treasure-hunts/:id`<br>`POST /treasure-hunts/:id/:id`<br>`GET /treasure-hunts/:id/leaderboard`<br>`POST /treasure-hunts/:id/publish`                                                                                                                                                     |
-| integration  | `GET /api-keys`<br>`GET /webhooks/:id`<br>`GET /webhooks/:id/deliveries`<br>`POST /webhooks/:id/deliveries`                                                                                                                                                                                                             |
 | intelligence | `GET /intelligence/answers`<br>`POST /intelligence/answers/:id/proposal`<br>`POST /intelligence/ask`<br>`GET /intelligence/growth-plan`<br>`GET /intelligence/recommendations`<br>`POST /intelligence/recommendations/:id/decision`<br>`GET /intelligence/summary`                                                      |
 | play         | `POST /public/actions/verify`<br>`POST /public/campaigns/:id/join`<br>`GET /public/campaigns/:id/leaderboard`<br>`GET /public/campaigns/:id/me`<br>`POST /public/campaigns/:id/reward-claim`                                                                                                                            |

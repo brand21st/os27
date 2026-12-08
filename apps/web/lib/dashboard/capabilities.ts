@@ -23,7 +23,7 @@ export const LIVE_WRITES = {
   team: { live: true, milestone: "M3" },
   settings: { live: true, milestone: "M3" },
   billing: { live: false, milestone: "Later" },
-  integrations: { live: false, milestone: "Later" },
+  integrations: { live: true, milestone: "M6" },
   festival: { live: false, milestone: "M7" },
   contests: { live: false, milestone: "Later" },
   challenges: { live: false, milestone: "Later" },

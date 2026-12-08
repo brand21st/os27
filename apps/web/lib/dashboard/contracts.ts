@@ -1620,11 +1620,12 @@ export const BillingDetailsInput = z.object({
 export type BillingDetailsInput = z.input<typeof BillingDetailsInput>;
 export type BillingDetailsParsed = z.output<typeof BillingDetailsInput>;
 
-/* ---------- API keys and webhooks (Later, proposed) ---------- */
+/* ---------- API keys and webhooks ---------- */
 /*
  * Keys are shown once at creation. The API stores only a hash plus the public prefix, so a lost
- * key is replaced, never recovered. Webhook bodies are signed with HMAC-SHA256 over
- * `${timestamp}.${body}`; receivers reject signatures older than five minutes.
+ * key is replaced, never recovered. A key acts as the person who created it, limited to its
+ * scopes. Webhook bodies are signed with HMAC-SHA256 over `${timestamp}.${body}`; receivers
+ * reject signatures older than five minutes.
  */
 
 export const ApiScope = z.enum([
@@ -1676,7 +1677,14 @@ export const WebhookEvent = z.enum([
 ]);
 export type WebhookEvent = z.infer<typeof WebhookEvent>;
 
-export type DeliveryStatus = "succeeded" | "failed" | "not_sent";
+/** Events nothing sends yet. The live API refuses them (`EVENT_NOT_AVAILABLE`). */
+export const UNSENT_WEBHOOK_EVENTS: ReadonlySet<WebhookEvent> = new Set([
+  "campaign.ended",
+  "customer.created",
+]);
+
+/** `pending` while the worker is sending or waiting to retry. */
+export type DeliveryStatus = "pending" | "succeeded" | "failed" | "not_sent";
 
 export interface WebhookDelivery {
   id: string;

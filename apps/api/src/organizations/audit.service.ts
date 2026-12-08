@@ -39,6 +39,8 @@ const CATEGORY_OF: Record<string, string> = {
   sponsor: "sponsors",
   sponsor_package: "sponsors",
   leaderboard: "leaderboards",
+  api_key: "integrations",
+  webhook: "integrations",
   points: "customers",
   customer: "customers",
   consent: "customers",
@@ -65,6 +67,8 @@ const TARGET_LABEL: Record<string, string> = {
   sponsor: "Sponsor",
   sponsor_package: "Sponsorship package",
   leaderboard: "Leaderboard",
+  api_key: "API key",
+  webhook_endpoint: "Webhook endpoint",
   visit_claim: "Visit request",
   invitation: "Invitation",
   user: "Team member",
@@ -313,6 +317,24 @@ export function summarize(
       return `Closed the leaderboard ${name} and froze its standings`;
     case "leaderboard.deleted":
       return `Deleted the draft leaderboard ${name}`;
+    case "api_key.created":
+      return `Created the API key ${name}`;
+    case "api_key.revoked":
+      return `Revoked the API key ${name}`;
+    case "webhook.created":
+      return `Added the webhook endpoint ${String(m.url ?? name)}`;
+    case "webhook.updated":
+      return `Updated the webhook endpoint ${String(m.url ?? name)}`;
+    case "webhook.enabled":
+      return `Turned on the webhook endpoint ${String(m.url ?? name)}`;
+    case "webhook.disabled":
+      return `Paused the webhook endpoint ${String(m.url ?? name)}`;
+    case "webhook.secret_rotated":
+      return `Rotated the signing secret for ${String(m.url ?? name)}`;
+    case "webhook.deleted":
+      return `Deleted the webhook endpoint ${String(m.url ?? name)}`;
+    case "webhook.test_sent":
+      return `Sent a test ${String(m.event ?? "event")} to ${String(m.url ?? name)}`;
     case "points.adjusted":
       return `Adjusted ${name}'s points`;
     default: {

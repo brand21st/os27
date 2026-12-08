@@ -49,6 +49,8 @@ export const envSchema = z
      * restart when the API restarts.
      */
     QR_VISITOR_SECRET: z.string().min(32).optional(),
+    /** Requests per minute each API key may make (per API instance). */
+    API_KEY_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(100_000).default(600),
 
     /** OpenRouter key provisioned by InsForge. Unset = AI features answer 503. */
     OPENROUTER_API_KEY: z

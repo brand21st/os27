@@ -165,7 +165,7 @@ describe("worker app", () => {
     app = null;
   });
 
-  it("drains the outbox through BullMQ into the analytics aggregates", async () => {
+  it("drains the outbox through BullMQ into the analytics and webhooks consumers", async () => {
     app = createWorkerApp(env(), log);
     await app.start();
     expect(await app.ready()).toEqual({ database: true, redis: true });
@@ -174,12 +174,12 @@ describe("worker app", () => {
     await waitFor(async () => (await outboxRow(outboxId)).status === "published");
     const processed = await waitFor(async () => {
       const { rows } = await admin.query(
-        "select consumer from public.processed_events where event_id = $1",
+        "select consumer from public.processed_events where event_id = $1 order by consumer",
         [eventId],
       );
-      return rows.length > 0 ? rows : null;
+      return rows.length > 1 ? rows : null;
     });
-    expect(processed).toEqual([{ consumer: "analytics" }]);
+    expect(processed).toEqual([{ consumer: "analytics" }, { consumer: "webhooks" }]);
 
     const { rows: stats } = await admin.query<{ rewards_claimed: number }>(
       "select rewards_claimed from public.org_daily_stats where organization_id = $1",
@@ -231,7 +231,11 @@ describe("worker app", () => {
     app = createWorkerApp(env(), log);
     await app.start();
     const schedulers = await app.maintenance.getJobSchedulers();
-    expect(schedulers.map((s) => s.key).sort()).toEqual(["expire-points", "refresh-recent-stats"]);
+    expect(schedulers.map((s) => s.key).sort()).toEqual([
+      "expire-points",
+      "purge-webhook-deliveries",
+      "refresh-recent-stats",
+    ]);
     expect(schedulers.find((s) => s.key === "expire-points")).toMatchObject({
       pattern: "30 0 * * *",
     });

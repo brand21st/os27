@@ -11,6 +11,7 @@ import {
   UseInterceptors,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
+import { ApiKeyScope } from "../auth/api-keys.js";
 import type { AuthUser, RequestMeta, TenantAccess } from "../auth/auth.types.js";
 import { CurrentUser, Meta, OrgScoped, RequirePermissions, Tenant } from "../auth/decorators.js";
 import { IdempotencyInterceptor } from "../common/idempotency.interceptor.js";
@@ -153,6 +154,7 @@ export class CouponCounterController {
   constructor(private readonly coupons: CouponsService) {}
 
   @Get("coupons/:code")
+  @ApiKeyScope("coupons:redeem")
   @ApiOperation({
     summary: "The coupon behind a code typed at the counter, and why it can't be used, if so.",
   })
@@ -170,6 +172,7 @@ export class CouponCounterController {
   }
 
   @Post("coupon-redemptions")
+  @ApiKeyScope("coupons:redeem")
   @ApiOperation({
     summary: "Accept a coupon code at a location. A single-use code works once.",
     description:

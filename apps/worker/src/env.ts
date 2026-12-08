@@ -41,6 +41,18 @@ export const envSchema = z.object({
     .regex(/^\S+( \S+){4,5}$/, "Must be a cron pattern")
     .default("30 0 * * *"),
   SHUTDOWN_TIMEOUT_MS: int(1000, 120_000, 25_000),
+
+  /** How often the webhook sender looks for due deliveries when it is idle. */
+  WEBHOOK_INTERVAL_MS: int(100, 60_000, 1000),
+  WEBHOOK_BATCH_SIZE: int(1, 100, 20),
+  /** How long one POST may take. */
+  WEBHOOK_TIMEOUT_MS: int(1000, 30_000, 10_000),
+  /** How long a leased delivery stays hidden from other senders; must exceed the timeout. */
+  WEBHOOK_LEASE_SECONDS: int(15, 600, 60),
+  /** Attempts per delivery before it is marked failed (tests are tried once). */
+  WEBHOOK_MAX_ATTEMPTS: int(1, 20, 6),
+  /** Settled deliveries older than this are deleted daily. */
+  WEBHOOK_RETENTION_DAYS: int(1, 365, 30),
 });
 
 export type Env = z.output<typeof envSchema>;

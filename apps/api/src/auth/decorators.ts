@@ -38,5 +38,9 @@ export const Tenant = createParamDecorator((_: unknown, ctx: ExecutionContext): 
 
 export const Meta = createParamDecorator((_: unknown, ctx: ExecutionContext): RequestMeta => {
   const request = ctx.switchToHttp().getRequest<FastifyRequest>();
-  return { requestId: String(request.id), ip: request.ip ?? null };
+  return {
+    requestId: String(request.id),
+    ip: request.ip ?? null,
+    apiKeyPrefix: request.apiKey?.prefix ?? null,
+  };
 });
