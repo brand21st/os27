@@ -311,7 +311,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "A/B Experiments",
         href: "/dashboard/experiments",
         icon: FlaskConical,
-        status: "planned",
+        status: "ready",
         milestone: "Later",
         endpoint: "GET /experiments",
         permission: "experiments.read",

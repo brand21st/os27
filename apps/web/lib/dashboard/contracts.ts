@@ -1420,6 +1420,7 @@ export const AuditCategory = z.enum([
   "sponsors",
   "intelligence",
   "automations",
+  "experiments",
 ]);
 export type AuditCategory = z.infer<typeof AuditCategory>;
 
@@ -2865,3 +2866,124 @@ export const WorkflowMeta = z.object({
   description: z.string().trim().max(240, "Keep it under 240 characters"),
 });
 export type WorkflowMeta = z.infer<typeof WorkflowMeta>;
+
+/* ---------- A/B experiments (Later, proposed) ---------- */
+/*
+ * Two variants, one primary metric (a conversion rate), a fixed plan. The API assigns each
+ * customer to a variant once (sticky, by hashed customer id), counts exposures and conversions,
+ * and computes results. A winner is only reported once the planned sample is reached and the
+ * 95% interval for the difference excludes zero.
+ */
+
+export const ExperimentKind = z.enum(["campaign", "offer", "message"]);
+export type ExperimentKind = z.infer<typeof ExperimentKind>;
+
+export const ExperimentMetric = z.enum([
+  "join_rate",
+  "verified_visit_rate",
+  "claim_rate",
+  "redemption_rate",
+]);
+export type ExperimentMetric = z.infer<typeof ExperimentMetric>;
+
+export type ExperimentStatus = "draft" | "running" | "stopped" | "completed";
+
+export const ExperimentSegment = z.enum(["all", "new", "active", "lapsed"]);
+export type ExperimentSegment = z.infer<typeof ExperimentSegment>;
+
+export const VariantInput = z.object({
+  name: z.string().trim().min(1, "Name this variant").max(60, "Keep it under 60 characters"),
+  /** Campaign id (campaign), reward id (offer); null for message experiments. */
+  refId: z.string().nullable(),
+  /** Message experiments: the headline and text shown on the campaign page. */
+  headline: z.string().trim().max(80, "Keep it under 80 characters"),
+  body: z.string().trim().max(280, "Keep it under 280 characters"),
+});
+export type VariantInput = z.infer<typeof VariantInput>;
+
+export const ExperimentInput = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Give the experiment a name")
+      .max(80, "Keep it under 80 characters"),
+    kind: ExperimentKind,
+    objective: z
+      .string()
+      .trim()
+      .min(10, "Say what you want to learn, in a sentence")
+      .max(400, "Keep it under 400 characters"),
+    /** The campaign customers are in when they see the variants (message/offer experiments). */
+    campaignId: z.string().nullable(),
+    audience: z.object({ segment: ExperimentSegment, locationId: z.string().nullable() }),
+    a: VariantInput,
+    b: VariantInput,
+    /** Percent of the audience that sees A; the rest sees B. */
+    splitA: z.coerce.number().int().min(10, "At least 10%").max(90, "At most 90%"),
+    metric: ExperimentMetric,
+    /** Current rate of the metric, in percent, used to size the test. */
+    baselineRate: z.coerce
+      .number()
+      .min(0.5, "Between 0.5% and 95%")
+      .max(95, "Between 0.5% and 95%"),
+    /** Smallest change worth detecting, in percentage points. */
+    minDetectable: z.coerce.number().min(0.5, "At least 0.5 points").max(50, "At most 50 points"),
+    durationDays: z.coerce
+      .number()
+      .int()
+      .min(7, "Run it for at least 7 days")
+      .max(90, "At most 90 days"),
+  })
+  .superRefine((v, ctx) => {
+    const needsRef = v.kind !== "message";
+    for (const key of ["a", "b"] as const) {
+      if (needsRef && !v[key].refId)
+        ctx.addIssue({
+          code: "custom",
+          path: [key, "refId"],
+          message: v.kind === "campaign" ? "Choose a campaign" : "Choose a reward",
+        });
+      if (!needsRef && !v[key].headline)
+        ctx.addIssue({ code: "custom", path: [key, "headline"], message: "Write a headline" });
+    }
+    if (needsRef && v.a.refId && v.a.refId === v.b.refId)
+      ctx.addIssue({
+        code: "custom",
+        path: ["b", "refId"],
+        message: "Pick something different from A",
+      });
+    if (!needsRef && v.a.headline && v.a.headline === v.b.headline && v.a.body === v.b.body)
+      ctx.addIssue({ code: "custom", path: ["b", "headline"], message: "B has to differ from A" });
+    if (v.kind !== "campaign" && !v.campaignId)
+      ctx.addIssue({
+        code: "custom",
+        path: ["campaignId"],
+        message: "Choose the campaign it runs in",
+      });
+  });
+export type ExperimentInput = z.input<typeof ExperimentInput>;
+export type ExperimentInputParsed = z.output<typeof ExperimentInput>;
+
+export interface VariantResult {
+  exposed: number;
+  converted: number;
+}
+
+export interface Experiment extends Omit<ExperimentInputParsed, "a" | "b"> {
+  id: string;
+  status: ExperimentStatus;
+  a: VariantInput;
+  b: VariantInput;
+  /** Customers needed per variant, from baseline, minimum change, 95% confidence, 80% power. */
+  plannedPerVariant: number;
+  startedAt: string | null;
+  endsAt: string | null;
+  stoppedAt: string | null;
+  stopReason: string | null;
+  updatedAt: string;
+  updatedBy: string;
+  results: { a: VariantResult; b: VariantResult } | null;
+  /** Cumulative conversion rates by day, for the chart. */
+  daily: { date: string; a: number | null; b: number | null }[];
+}
