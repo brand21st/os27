@@ -5,6 +5,7 @@ import { REQUEST_ID_HEADER, resolveRequestId } from "./common/request-id.js";
 import { ConfigModule } from "./config/config.module.js";
 import type { Env } from "./config/env.js";
 import { HealthModule } from "./health/health.module.js";
+import { TreasureHuntsModule } from "./treasure-hunts/treasure-hunts.module.js";
 
 @Module({})
 export class AppModule {
@@ -53,6 +54,7 @@ export class AppModule {
           },
         }),
         HealthModule,
+        TreasureHuntsModule,
       ],
     };
   }

@@ -28,6 +28,12 @@ export const envSchema = z
     SWAGGER_ENABLED: booleanString.optional(),
     SHUTDOWN_DRAIN_MS: z.coerce.number().int().min(0).max(60_000).default(5_000),
     SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(25_000),
+    /** OpenRouter key provisioned by InsForge. Unset = AI features answer 503. */
+    OPENROUTER_API_KEY: z
+      .string()
+      .optional()
+      .transform((value) => value?.trim() || undefined),
+    OPENROUTER_MODEL: z.string().min(1).default("anthropic/claude-opus-5.5"),
   })
   .transform((env) => ({
     ...env,

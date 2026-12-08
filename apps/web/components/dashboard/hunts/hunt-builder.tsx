@@ -2,11 +2,19 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { cn } from "@/lib/utils";
-import { ArrowLeft, CheckCircle2, CircleAlert, Map as MapIcon, ShieldCheck } from "lucide-react";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  CircleAlert,
+  List,
+  Map as MapIcon,
+  ShieldCheck,
+  Workflow,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -21,16 +29,20 @@ import { useCanWrite } from "@/lib/dashboard/capabilities";
 import {
   HuntInput,
   huntPublishIssues,
+  type HuntAiPlan,
   type HuntInputParsed,
   type TreasureHunt,
 } from "@/lib/dashboard/contracts";
+import { planToInput } from "@/lib/dashboard/hunt-ai";
 import { formatNumber } from "@/lib/dashboard/format";
 import { huntToInput, useHunt, useSaveHunt } from "@/lib/dashboard/hunt-queries";
 import { useBusinesses, useLocations } from "@/lib/dashboard/network-queries";
 import { DemoBadge, QueryErrorState, StatePanel } from "../states";
 import { useWorkspace } from "../workspace-context";
 import { FieldError } from "../network/shared";
+import { AiPlanner } from "./ai-planner";
 import { JourneyEditor, type LocationOption } from "./journey-editor";
+import { JourneyFlow } from "./journey-flow";
 import { HuntStatusBadge, JourneyMap, maxPoints } from "./shared";
 
 function Section({
@@ -111,6 +123,9 @@ function BuilderForm({ hunt }: { hunt: TreasureHunt | null }) {
     mode: "onTouched",
   });
   const { control, register, handleSubmit, setValue, setError, formState } = form;
+  const [journeyView, setJourneyView] = useState<"list" | "flow">("list");
+  const [focus, setFocus] = useState<{ index: number; nonce: number } | null>(null);
+  const beforeAi = useRef<HuntInput | null>(null);
   const errors = formState.errors;
 
   const businesses = useBusinesses({
@@ -157,6 +172,20 @@ function BuilderForm({ hunt }: { hunt: TreasureHunt | null }) {
         .map((l) => ({ id: l.id, name: l.name, hint: l.businessName, businessId: l.businessId })),
     [locations.data, businessIds],
   );
+
+  // AI plans fill the whole form; keep the previous values so the organiser can undo.
+  const applyAiPlan = (plan: HuntAiPlan) => {
+    const current = form.getValues();
+    beforeAi.current ??= current;
+    const { input, dropped } = planToInput(plan, current, locations.data ?? []);
+    form.reset(input, { keepDefaultValues: true });
+    setJourneyView("flow");
+    return dropped;
+  };
+  const undoAiPlan = () => {
+    if (beforeAi.current) form.reset(beforeAi.current, { keepDefaultValues: true });
+    beforeAi.current = null;
+  };
 
   const mapPoints = (checkpoints ?? []).map((c, i) => {
     const loc = locations.data?.find((l) => l.id === c.locationId);
@@ -230,6 +259,14 @@ function BuilderForm({ hunt }: { hunt: TreasureHunt | null }) {
           already earned are kept.
         </p>
       )}
+
+      <AiPlanner
+        locations={(locations.data ?? []).filter((l) => l.status === "active")}
+        onApply={applyAiPlan}
+        onUndo={undoAiPlan}
+        disabled={!can}
+        defaultOpen={!hunt}
+      />
 
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="space-y-5">
@@ -319,13 +356,49 @@ function BuilderForm({ hunt }: { hunt: TreasureHunt | null }) {
             title="Journey"
             description="Drag or use the arrows to set the order. Open a checkpoint to configure it."
           >
-            <JourneyEditor
-              control={control}
-              register={register}
-              errors={errors}
-              setValue={setValue}
-              locations={locationOptions}
-            />
+            <div
+              role="group"
+              aria-label="Journey view"
+              className="inline-flex rounded-md border p-0.5"
+            >
+              {(
+                [
+                  ["list", "List", List],
+                  ["flow", "Flow", Workflow],
+                ] as const
+              ).map(([v, label, Icon]) => (
+                <Button
+                  key={v}
+                  type="button"
+                  size="sm"
+                  variant={journeyView === v ? "secondary" : "ghost"}
+                  aria-pressed={journeyView === v}
+                  onClick={() => setJourneyView(v)}
+                >
+                  <Icon /> {label}
+                </Button>
+              ))}
+            </div>
+            {journeyView === "flow" ? (
+              <JourneyFlow
+                control={control}
+                setValue={setValue}
+                locations={locationOptions}
+                onEdit={(index) => {
+                  setFocus({ index, nonce: Date.now() });
+                  setJourneyView("list");
+                }}
+              />
+            ) : (
+              <JourneyEditor
+                control={control}
+                register={register}
+                errors={errors}
+                setValue={setValue}
+                locations={locationOptions}
+                focus={focus}
+              />
+            )}
           </Section>
 
           <Section id="rules" title="Challenge rules">

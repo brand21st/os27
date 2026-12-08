@@ -702,6 +702,91 @@ export function huntPublishIssues(h: {
   return issues;
 }
 
+/* ---------------- AI hunt planner ----------------
+ * POST /hunts/ai-plan. The organiser describes the hunt; the API asks the AI for a complete
+ * plan (route through the given locations, clues, verification, rules, reward and prize
+ * ideas). Nothing is saved: the plan fills the builder form for review.
+ * Interim: the client sends the candidate locations until the API reads them from the
+ * tenant's network itself (needs auth + tenancy, M2/M3). The API only accepts location ids
+ * from this list.
+ */
+
+export const HuntAiLocation = z.object({
+  id: z.string().min(1).max(100),
+  name: z.string().max(120),
+  businessId: z.string().min(1).max(100),
+  businessName: z.string().max(120),
+  latitude: z.number().min(-90).max(90).nullable(),
+  longitude: z.number().min(-180).max(180).nullable(),
+});
+export type HuntAiLocation = z.infer<typeof HuntAiLocation>;
+
+export const HuntAiPlanRequest = z.object({
+  brief: z
+    .string()
+    .trim()
+    .min(10, "Describe the hunt in a sentence or two")
+    .max(2000, "Keep it under 2,000 characters"),
+  audience: z.string().trim().max(120),
+  durationMinutes: z
+    .number()
+    .int()
+    .min(15)
+    .max(24 * 60)
+    .nullable(),
+  prizeBudget: z.string().trim().max(60),
+  locations: z.array(HuntAiLocation).min(1, "Add active locations first").max(100),
+});
+export type HuntAiPlanRequest = z.infer<typeof HuntAiPlanRequest>;
+
+export const HuntAiCheckpoint = z.object({
+  kind: z.enum(["physical", "digital"]),
+  name: z.string(),
+  clue: z.string(),
+  points: z.number().int(),
+  /** "" for digital checkpoints */
+  locationId: z.string(),
+  verification: z.union([PhysicalVerification, DigitalVerification]),
+  question: z.string(),
+  answer: z.string(),
+  /** why this stop is on the route; shown to the organiser only */
+  why: z.string(),
+});
+export type HuntAiCheckpoint = z.infer<typeof HuntAiCheckpoint>;
+
+export const HuntAiPrize = z.object({
+  name: z.string(),
+  /** "Grand prize", "Every finisher", "Checkpoint 2" ... */
+  forWhom: z.string(),
+  estimatedCost: z.string(),
+});
+export type HuntAiPrize = z.infer<typeof HuntAiPrize>;
+
+export const HuntAiPlan = z.object({
+  name: z.string(),
+  description: z.string(),
+  summary: z.string(),
+  estimatedMinutes: z.number().int(),
+  checkpoints: z.array(HuntAiCheckpoint),
+  rules: z.object({
+    order: z.enum(["any", "sequential"]),
+    requireAll: z.boolean(),
+    required: z.number().int(),
+    completionBonus: z.number().int(),
+  }),
+  reward: z.object({
+    enabled: z.boolean(),
+    description: z.string(),
+    minCheckpoints: z.number().int(),
+    limited: z.boolean(),
+    quantity: z.number().int(),
+  }),
+  leaderboard: HuntLeaderboard,
+  prizes: z.array(HuntAiPrize),
+  organiserTips: z.array(z.string()),
+});
+export type HuntAiPlan = z.infer<typeof HuntAiPlan>;
+
 /* ---------------- Rewards, claims and the points ledger (M5) ----------------
  * Proposed. Claims, redemptions, inventory changes and points are written only by the API,
  * each in one Postgres transaction (ledger append + guarded inventory UPDATE + domain event).
