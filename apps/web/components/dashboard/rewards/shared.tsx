@@ -136,6 +136,8 @@ export const LEDGER_REASONS: Record<LedgerReason, string> = {
   points_reward: "Points reward",
   adjustment: "Adjustment",
   expiry: "Expiry",
+  loyalty_rule: "Loyalty rule",
+  tier_bonus: "Tier bonus",
 };
 
 export const CONDITIONS: Record<

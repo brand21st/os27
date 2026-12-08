@@ -15,7 +15,7 @@ export const LIVE_WRITES = {
   qr: { live: true, milestone: "M4" },
   hunts: { live: false, milestone: "M4" },
   rewards: { live: true, milestone: "M5" },
-  loyalty: { live: false, milestone: "M5" },
+  loyalty: { live: true, milestone: "M5" },
   coupons: { live: false, milestone: "M5" },
   customers: { live: true, milestone: "M3" },
   team: { live: true, milestone: "M3" },

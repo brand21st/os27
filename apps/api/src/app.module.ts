@@ -7,6 +7,7 @@ import type { Env } from "./config/env.js";
 import { AuthModule } from "./auth/auth.module.js";
 import { BusinessesModule } from "./businesses/businesses.module.js";
 import { CounterModule } from "./counter/counter.module.js";
+import { LoyaltyModule } from "./loyalty/loyalty.module.js";
 import { CustomersModule } from "./customers/customers.module.js";
 import { CampaignsModule } from "./campaigns/campaigns.module.js";
 import { DatabaseModule } from "./database/database.module.js";
@@ -69,6 +70,7 @@ export class AppModule {
         OrganizationsModule,
         BusinessesModule,
         CounterModule,
+        LoyaltyModule,
         CustomersModule,
         CampaignsModule,
         QrModule,

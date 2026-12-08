@@ -3,6 +3,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  boolean,
   date,
   foreignKey,
   index,
@@ -46,6 +47,8 @@ export const ledgerReasons = [
   "points_reward",
   "adjustment",
   "expiry",
+  "loyalty_rule",
+  "tier_bonus",
 ] as const;
 export type LedgerReason = (typeof ledgerReasons)[number];
 
@@ -215,3 +218,52 @@ export const rewardClaims = pgTable(
     index("reward_claims_reward_idx").on(t.organizationId, t.rewardId, t.claimedAt.desc()),
   ],
 );
+
+/* ---------- Loyalty programme (insforge/migrations/20261208120000_loyalty.sql) ---------- */
+
+export const loyaltyTierIds = ["bronze", "silver", "gold"] as const;
+export const loyaltyEvents = [
+  "verified_visit",
+  "verified_purchase",
+  "campaign_joined",
+  "checkpoint_verified",
+] as const;
+
+export interface LoyaltyTierConfig {
+  id: (typeof loyaltyTierIds)[number];
+  name: string;
+  threshold: number;
+  multiplier: number;
+  benefits: string[];
+}
+
+export interface LoyaltyRuleConfig {
+  event: (typeof loyaltyEvents)[number];
+  enabled: boolean;
+  points: number;
+  dailyCap: number | null;
+}
+
+/**
+ * One programme per organization. Tiers are worked out from the ledger, never stored per
+ * customer; earning rules and tier bonuses are posted by database triggers.
+ */
+export const loyaltyPrograms = pgTable("loyalty_programs", {
+  organizationId: uuid("organization_id")
+    .primaryKey()
+    .references(() => organizations.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  qualifyBy: text("qualify_by", { enum: ["lifetime", "rolling_12m"] })
+    .notNull()
+    .default("lifetime"),
+  expiryEnabled: boolean("expiry_enabled").notNull().default(false),
+  expiryMonths: integer("expiry_months").notNull().default(12),
+  tiers: jsonb("tiers").$type<LoyaltyTierConfig[]>().notNull(),
+  rules: jsonb("rules")
+    .$type<LoyaltyRuleConfig[]>()
+    .notNull()
+    .default(sql`'[]'::jsonb`),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: uuid("updated_by"),
+});

@@ -892,6 +892,8 @@ export const LedgerReason = z.enum([
   "points_reward",
   "adjustment",
   "expiry",
+  "loyalty_rule",
+  "tier_bonus",
 ]);
 export type LedgerReason = z.infer<typeof LedgerReason>;
 
@@ -1019,6 +1021,8 @@ export interface LoyaltyProgram {
   expiry: { enabled: boolean; months: number };
   tiers: LoyaltyTier[];
   rules: EarningRule[];
+  /** Live mode: the earning rules the server pays out today. Others can't be switched on. */
+  availableEvents?: EarningEvent[];
   stats: {
     members: number | null;
     pointsIssued30d: number | null;

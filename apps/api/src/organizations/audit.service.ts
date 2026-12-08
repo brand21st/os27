@@ -34,6 +34,7 @@ const CATEGORY_OF: Record<string, string> = {
   visit_claim: "campaigns",
   reward: "rewards",
   reward_claim: "rewards",
+  loyalty: "rewards",
   points: "customers",
   customer: "customers",
   consent: "customers",
@@ -262,6 +263,10 @@ export function summarize(
       return `Checked in ${name} at the counter`;
     case "consent.withdrawn":
       return `Recorded ${name}'s opt-out from ${String(m.channel ?? "marketing")}`;
+    case "loyalty.created":
+      return `Set up the loyalty programme ${String(m.name ?? "")}`.trim();
+    case "loyalty.updated":
+      return "Updated the loyalty programme";
     case "points.adjusted":
       return `Adjusted ${name}'s points`;
     default: {

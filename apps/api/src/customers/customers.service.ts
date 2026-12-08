@@ -24,8 +24,13 @@ export interface CustomerSummaryView {
   firstSeenAt: string;
   lastActiveAt: string;
   activity: "new" | "active" | "lapsed";
-  /** null when the customer has never earned or spent points. Tiers come with loyalty. */
-  loyalty: { tierId: null; tierName: null; balance: number; earned: number } | null;
+  /** null when the customer has never earned or spent points. Tier is null without a programme. */
+  loyalty: {
+    tierId: TierId | null;
+    tierName: string | null;
+    balance: number;
+    earned: number;
+  } | null;
   counts: { verifiedActions: number; rewardsClaimed: number; couponsRedeemed: number };
   consent: Record<ConsentChannel, boolean>;
 }
@@ -42,8 +47,16 @@ type SummaryRow = {
   email_ok: boolean;
   sms_ok: boolean;
   whatsapp_ok: boolean;
+  /** engage_loyalty_tier: null without a programme or a wallet. */
+  tier: {
+    id: TierId;
+    name: string;
+    next: { name: string; pointsNeeded: number } | null;
+  } | null;
   total: number;
 };
+
+type TierId = "bronze" | "silver" | "gold";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NEW_DAYS = 7;
@@ -55,6 +68,8 @@ const summarySql = (org: string, extra: SQL = sql``) => sql`
   select c.id, c.display_name, c.created_at,
          greatest(c.created_at, l.last_at, v.last_at, rc.last_at) as last_active_at,
          w.balance, w.lifetime_earned as earned,
+         case when w.customer_id is not null
+              then public.engage_loyalty_tier(c.organization_id, c.id) end as tier,
          coalesce(v.n, 0)::int as visits, coalesce(rc.n, 0)::int as claims,
          coalesce(cc.email_ok, false) as email_ok,
          coalesce(cc.sms_ok, false) as sms_ok,
@@ -121,8 +136,7 @@ export class CustomersService {
           sql`s.created_at <= now() - ${days(NEW_DAYS)} and s.last_active_at >= now() - ${days(LAPSED_DAYS)}`,
         );
       if (q.tier === "none") where.push(sql`s.balance is null`);
-      // No loyalty programme yet, so no customer is in a named tier.
-      else if (q.tier && q.tier !== "all") where.push(sql`false`);
+      else if (q.tier && q.tier !== "all") where.push(sql`s.tier ->> 'id' = ${q.tier}`);
       const reachable = sql`(s.email_ok or s.sms_ok or s.whatsapp_ok)`;
       if (q.consent === "reachable") where.push(reachable);
       if (q.consent === "unreachable") where.push(sql`not ${reachable}`);
@@ -212,7 +226,7 @@ export class CustomersService {
           at: iso(h.recorded_at),
           source: consentSource(h.source, h.recorded_by ? staff.get(h.recorded_by) : undefined),
         })),
-        nextTier: null,
+        nextTier: row.tier?.next ?? null,
       };
     });
   }
@@ -246,6 +260,8 @@ export class CustomersService {
                    when pl.reason = 'claim_refund' then 'Points refunded'
                    when pl.reason = 'points_reward' then 'Bonus points reward'
                    when pl.reason = 'expiry' then 'Points expired'
+                   when pl.reason = 'loyalty_rule' then 'Loyalty points'
+                   when pl.reason = 'tier_bonus' then pl.source
                    else 'Points'
                  end as title,
                  coalesce(cp.name, case when pl.reason = 'adjustment' then pl.source end) as detail,
@@ -373,7 +389,12 @@ function toSummary(r: SummaryRow): CustomerSummaryView {
     loyalty:
       r.balance === null
         ? null
-        : { tierId: null, tierName: null, balance: r.balance, earned: r.earned ?? 0 },
+        : {
+            tierId: r.tier?.id ?? null,
+            tierName: r.tier?.name ?? null,
+            balance: r.balance,
+            earned: r.earned ?? 0,
+          },
     counts: { verifiedActions: r.visits, rewardsClaimed: r.claims, couponsRedeemed: 0 },
     consent: { email: r.email_ok, sms: r.sms_ok, whatsapp: r.whatsapp_ok },
   };

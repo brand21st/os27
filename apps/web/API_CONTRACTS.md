@@ -4,12 +4,12 @@ Every call the web app makes goes through `apiFetch` (`lib/dashboard/api.ts`) to
 This file records how those calls line up with the NestJS routes in `apps/api/src` as of
 2026-12-08. It's checked by comparing every `apiFetch` path with every controller route.
 
-**Summary:** 68 calls hit routes the API serves today. 78 calls are proposed contracts for
+**Summary:** 70 calls hit routes the API serves today. 76 calls are proposed contracts for
 modules the API hasn't built yet; those pages show the "not available yet" error state in live
 mode and work in demo mode. Demo mode never calls the API.
 
-Settings, Team, Customers, the Counter, Businesses, Locations, Smart QR codes, Campaigns and
-Rewards are fully live: reads and writes go to the API (`LIVE_WRITES` in
+Settings, Team, Customers, the Counter, Businesses, Locations, Smart QR codes, Campaigns,
+Rewards and Loyalty are fully live: reads and writes go to the API (`LIVE_WRITES` in
 `lib/dashboard/capabilities.ts`).
 
 ## The spec's required endpoints
@@ -60,8 +60,14 @@ the existing route.
   only offers the four in live mode.
 - **Campaign links:** `GET /campaigns/:id/links` returns QR codes and rewards; `hunts` and
   `coupons` are empty until those modules ship.
-- **Loyalty tiers:** customers return `loyalty.tierId`/`tierName` as null until the loyalty
-  programme ships; `counts.couponsRedeemed` is 0 until coupons ship.
+- **Loyalty:** `GET /loyalty/program` returns `null` until a programme is saved, then the
+  programme with live tier member counts, 30-day points totals and `availableEvents`. `PUT`
+  refuses an enabled `verified_purchase` rule with `RULE_NOT_AVAILABLE` (422) until purchases
+  are recorded; the form shows it switched off. Tiers are worked out from earned points in the
+  ledger, so customers, the counter and the tier filter use them at once. Rule points and tier
+  bonuses are ledger entries (`loyalty_rule`, `tier_bonus`); the worker's daily `expire-points`
+  job writes `expiry` entries. Customers return `loyalty.tierId`/`tierName` as null when the
+  organisation has no programme; `counts.couponsRedeemed` is 0 until coupons ship.
 
 ## API routes the dashboard doesn't call
 
@@ -90,7 +96,6 @@ Calls with no API route yet, from the query hooks named in the first column.
 | integration  | `GET /api-keys`<br>`GET /webhooks/:id`<br>`GET /webhooks/:id/deliveries`<br>`POST /webhooks/:id/deliveries`                                                                                                                                                                                                             |
 | intelligence | `GET /intelligence/answers`<br>`POST /intelligence/answers/:id/proposal`<br>`POST /intelligence/ask`<br>`GET /intelligence/growth-plan`<br>`GET /intelligence/recommendations`<br>`POST /intelligence/recommendations/:id/decision`<br>`GET /intelligence/summary`                                                      |
 | leaderboard  | `GET /leaderboards`                                                                                                                                                                                                                                                                                                     |
-| loyalty      | `GET /loyalty/program`<br>`PUT /loyalty/program`                                                                                                                                                                                                                                                                        |
 | place        | `GET /businesses/:id/activity`<br>`GET /locations/:id/activity`                                                                                                                                                                                                                                                         |
 | play         | `POST /public/actions/verify`<br>`POST /public/campaigns/:id/join`<br>`GET /public/campaigns/:id/leaderboard`<br>`GET /public/campaigns/:id/me`<br>`POST /public/campaigns/:id/reward-claim`                                                                                                                            |
 | sponsor      | `GET /sponsor-packages`<br>`DELETE /sponsor-packages/:id`<br>`GET /sponsors`                                                                                                                                                                                                                                            |

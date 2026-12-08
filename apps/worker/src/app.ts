@@ -19,6 +19,8 @@ export interface WorkerApp {
   db: pg.Pool;
   queues: Map<string, Queue>;
   deadLetters: Queue;
+  /** Scheduled jobs: the stats roll-up and point expiry. */
+  maintenance: Queue;
   /** Resolves once queues, workers, the scheduler and the health server are running. */
   start(): Promise<void>;
   stop(): Promise<void>;
@@ -146,11 +148,21 @@ export function createWorkerApp(
     const worker = new Worker(
       MAINTENANCE_QUEUE,
       async (job) => {
-        if (job.name !== "refresh-recent-stats") return null;
-        const { rows } = await db.query<{ n: number }>(
-          "select public.engage_refresh_recent_stats() as n",
-        );
-        return { refreshed: rows[0]?.n ?? 0 };
+        if (job.name === "refresh-recent-stats") {
+          const { rows } = await db.query<{ n: number }>(
+            "select public.engage_refresh_recent_stats() as n",
+          );
+          return { refreshed: rows[0]?.n ?? 0 };
+        }
+        if (job.name === "expire-points") {
+          // Empties wallets with no activity for the loyalty programme's expiry period.
+          // Safe to run twice: each expiry has its own idempotency key.
+          const { rows } = await db.query<{ n: number }>(
+            "select public.engage_expire_points() as n",
+          );
+          return { expired: rows[0]?.n ?? 0 };
+        }
+        return null;
       },
       { connection: blocking(), prefix, concurrency: 1 },
     );
@@ -198,6 +210,7 @@ export function createWorkerApp(
     db,
     queues,
     deadLetters,
+    maintenance,
     ready,
     async start() {
       if (producer.status !== "ready") {
@@ -217,6 +230,11 @@ export function createWorkerApp(
         "refresh-recent-stats",
         { every: env.STATS_REFRESH_MS },
         { name: "refresh-recent-stats", data: {} },
+      );
+      await maintenance.upsertJobScheduler(
+        "expire-points",
+        { pattern: env.POINTS_EXPIRY_CRON, tz: "UTC" },
+        { name: "expire-points", data: {} },
       );
       relay.start();
       await startHealth();

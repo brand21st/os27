@@ -97,12 +97,15 @@ export class CounterService {
         sql`select * from public.engage_counter_member(${locationId}::uuid, ${code})`,
       );
       const m = r.rows[0]!;
+      const t = await tx.execute<{ tier: { name: string } | null }>(
+        sql`select public.engage_loyalty_tier(${tenant.organizationId}::uuid, ${m.customer_id}::uuid) as tier`,
+      );
       return {
         id: m.customer_id,
         label: m.label,
         memberCode: m.member_code,
-        // Tiers arrive with the loyalty programme.
-        tier: null,
+        // The tier's name, or null without a loyalty programme.
+        tier: t.rows[0]?.tier?.name ?? null,
         points: m.points,
         verifiedVisits: m.verified_visits,
         lastActiveAt: iso(m.last_active_at),

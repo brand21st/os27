@@ -226,4 +226,21 @@ describe("worker app", () => {
     });
     expect(dead[0]!.data).toMatchObject({ eventId, consumer: "failing", error: "consumer broke" });
   });
+
+  it("schedules daily point expiry and runs it through the maintenance queue", async () => {
+    app = createWorkerApp(env(), log);
+    await app.start();
+    const schedulers = await app.maintenance.getJobSchedulers();
+    expect(schedulers.map((s) => s.key).sort()).toEqual(["expire-points", "refresh-recent-stats"]);
+    expect(schedulers.find((s) => s.key === "expire-points")).toMatchObject({
+      pattern: "30 0 * * *",
+    });
+
+    const job = await app.maintenance.add("expire-points", {});
+    const result = await waitFor(async () => {
+      const done = await app!.maintenance.getJob(job.id!);
+      return done?.returnvalue ?? null;
+    });
+    expect(result).toEqual({ expired: expect.any(Number) });
+  });
 });

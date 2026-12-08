@@ -35,6 +35,11 @@ export const envSchema = z.object({
   CONSUMER_CONCURRENCY: int(1, 50, 5),
   /** Scheduled roll-up of today's and yesterday's aggregates (QR scans have no events). */
   STATS_REFRESH_MS: int(10_000, 86_400_000, 300_000),
+  /** When loyalty points expire (cron, UTC). Daily at 00:30 by default. */
+  POINTS_EXPIRY_CRON: z
+    .string()
+    .regex(/^\S+( \S+){4,5}$/, "Must be a cron pattern")
+    .default("30 0 * * *"),
   SHUTDOWN_TIMEOUT_MS: int(1000, 120_000, 25_000),
 });
 
