@@ -89,6 +89,7 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
         messages: s.messages[n.id],
         rewards: s.rewards[n.id],
         codes: s.codes?.[n.id],
+        webhooks: s.webhooks?.[n.id],
       };
     });
   const testOnly = Object.values(s.messages).reduce((a, m) => a + m.testOnly, 0);
@@ -155,6 +156,8 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
                   {st.rewards && ` · ${st.rewards.unlocked} unlocked`}
                   {st.rewards?.redeemed ? ` · ${st.rewards.redeemed} redeemed` : ""}
                   {st.codes ? ` · ${st.codes} codes` : ""}
+                  {st.webhooks &&
+                    ` · ${st.webhooks.delivered} delivered${st.webhooks.failed ? `, ${st.webhooks.failed} failed` : ""}${st.webhooks.pending ? `, ${st.webhooks.pending} sending` : ""}`}
                 </span>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -186,6 +189,24 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
             Amounts your till reported, or fixed amounts set on Track revenue steps. Currencies
             aren’t converted.
           </p>
+        </div>
+      )}
+      {(s.engagement?.length ?? 0) > 0 && (
+        <div className="mt-4 rounded-lg border p-3">
+          <p className="text-xs text-muted-foreground">Engagement recorded by the journey</p>
+          <ul className="mt-1 space-y-0.5">
+            {s.engagement!.map((e) => (
+              <li key={e.name} className="flex justify-between gap-2 text-sm">
+                <span className="truncate">{e.name}</span>
+                <span className="shrink-0 tabular">
+                  <span className="font-semibold">{formatNumber(e.journeys)}</span>
+                  <span className="text-muted-foreground">
+                    {` ${e.journeys === 1 ? "journey" : "journeys"} · ${pct(e.journeys, total)}%`}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       {total > 0 && <AbTests graph={graph} variants={s.variants ?? {}} />}

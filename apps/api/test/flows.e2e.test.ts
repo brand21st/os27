@@ -172,10 +172,12 @@ describe("campaign flows", () => {
     const res = await call("GET", "/flow-nodes", { as: "organizer" });
     expect(res.status).toBe(200);
     const live = res.json.nodes.filter((n: { availability: string }) => n.availability === "live");
-    expect(live.length).toBe(42);
-    expect(res.json.nodes.find((n: { type: string }) => n.type === "ai.content")).toMatchObject({
+    expect(live.length).toBe(48);
+    expect(
+      res.json.nodes.find((n: { type: string }) => n.type === "engagement.quiz"),
+    ).toMatchObject({
       availability: "planned",
-      phase: 10,
+      phase: 11,
     });
     // Phase 9 reward steps tell the editor which rewards fit.
     expect(res.json.nodes.find((n: { type: string }) => n.type === "reward.coupon")).toMatchObject({
@@ -236,7 +238,7 @@ describe("campaign flows", () => {
     const graph = treasureHuntFlow();
     graph.nodes.push({
       id: "wa",
-      type: "ai.content",
+      type: "engagement.quiz",
       typeVersion: 1,
       position: { x: 0, y: 0 },
       config: {},
@@ -707,5 +709,90 @@ describe("campaign flows", () => {
       [id],
     );
     expect(recorded.rows).toHaveLength(2);
+  });
+
+  it("needs a signing secret before publishing Webhook request steps (phase 10)", async () => {
+    const created = await call("POST", "/campaigns", {
+      as: "organizer",
+      org,
+      body: { config: config({ name: "Webhook calls", locationIds: [location] }) },
+    });
+    const id = created.json.id as string;
+    const node = (nid: string, type: string, y: number, cfg: object = {}) => ({
+      id: nid,
+      type,
+      typeVersion: 1,
+      position: { x: 0, y },
+      config: cfg,
+    });
+    const saved = await call("PUT", `/campaigns/${id}/flow`, {
+      as: "organizer",
+      org,
+      body: {
+        revision: 0,
+        graph: {
+          schemaVersion: 1,
+          nodes: [
+            node("start", "trigger.customer_registered", 0),
+            node("hook", "automation.webhook_request", 120, {
+              url: "https://hooks.example.com/engage",
+              event: "journey.step",
+              includeContact: false,
+              timeoutMinutes: 10,
+            }),
+            node("done", "end.completed", 240),
+            node("lost", "end.failed", 240, { reason: "" }),
+          ],
+          edges: [
+            { id: "e1", source: "start", sourcePort: "out", target: "hook" },
+            { id: "e2", source: "hook", sourcePort: "delivered", target: "done" },
+            { id: "e3", source: "hook", sourcePort: "failed", target: "lost" },
+          ],
+        },
+      },
+    });
+    expect(saved.status).toBe(200);
+    const secretUrl = `/campaigns/${id}/flow/signing-secret`;
+    expect((await call("GET", secretUrl, { as: "organizer", org })).json).toEqual({
+      configured: false,
+      hint: null,
+      createdAt: null,
+    });
+    const view = await call("GET", `/campaigns/${id}/flow`, { as: "organizer", org });
+    expect(view.json.publishable).toBe(false);
+    const publish = () =>
+      call("POST", `/campaigns/${id}/flow/publish`, {
+        as: "organizer",
+        org,
+        body: { revision: saved.json.revision },
+      });
+    const refused = await publish();
+    expect(refused.status).toBe(422);
+    expect(refused.json.error.code).toBe("FLOW_INVALID");
+    expect(refused.json.error.details.issues).toContainEqual(
+      expect.objectContaining({
+        nodeId: "hook",
+        message: expect.stringContaining("signing secret"),
+      }),
+    );
+
+    expect((await call("POST", secretUrl, { as: "sponsor", org })).status).toBe(403);
+    const made = await call("POST", secretUrl, { as: "organizer", org });
+    expect(made.status).toBe(200);
+    expect(made.json.secret).toMatch(/^whsec_[A-Za-z0-9_-]{43}$/);
+    expect(made.json).toMatchObject({ configured: true, hint: made.json.secret.slice(-4) });
+    // Shown once: later reads say only that it exists.
+    const later = await call("GET", secretUrl, { as: "organizer", org });
+    expect(later.json).toMatchObject({ configured: true, hint: made.json.secret.slice(-4) });
+    expect(JSON.stringify(later.json)).not.toContain(made.json.secret);
+    const rotated = await call("POST", secretUrl, { as: "organizer", org });
+    expect(rotated.json.secret).not.toBe(made.json.secret);
+
+    expect((await publish()).status).toBe(200);
+    const stored = await admin.query(
+      "select secret from public.flow_signing_secrets where campaign_id = $1",
+      [id],
+    );
+    expect(stored.rows[0].secret).toBe(rotated.json.secret);
   });
 });

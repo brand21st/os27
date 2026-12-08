@@ -97,6 +97,13 @@ export const EditFlowBody = z.object({
 });
 export type EditFlowBody = z.infer<typeof EditFlowBody>;
 
+/** "AI content" steps (phase 10): the channel and what the message should say. */
+export const DraftContentBody = z.object({
+  channel: z.enum(["sms", "email", "push"]),
+  brief: z.string().trim().min(10, "Describe the message in a sentence.").max(300),
+});
+export type DraftContentBody = z.infer<typeof DraftContentBody>;
+
 export const ListFlowRunsQuery = z.object({
   status: z.enum(["active", "waiting", "completed", "failed", "cancelled"]).optional(),
   /** Journeys updated before this time (from the previous page's `nextBefore`). */

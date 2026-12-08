@@ -69,7 +69,7 @@ describe("phase 8 triggers", () => {
       expect(defaultRegistry.live(type)?.category).toBe("trigger");
     }
     const planned = defaultRegistry.all().filter((d) => d.availability === "planned");
-    expect(planned.every((d) => d.availability === "planned" && d.phase === 10)).toBe(true);
+    expect(planned.every((d) => d.availability === "planned" && d.phase === 11)).toBe(true);
     expect(planned.map((d) => d.type)).toContain("trigger.link_click");
     expect(planned.map((d) => d.type)).toContain("trigger.form_submission");
     const types = defaultRegistry.eventTypes();

@@ -40,6 +40,10 @@ export interface ParticipantFacts {
   purchases?: number;
   /** Rewards this journey gave out and their claims' status (phase 9). */
   rewardClaims?: { rewardId: string; status: string }[];
+  /** Profile fields the organization set on the customer, e.g. `{ tier: "gold" }` (phase 10). */
+  attributes?: Record<string, string>;
+  /** Campaigns of the organization where the customer's journey completed (phase 10). */
+  completedCampaigns?: string[];
 }
 
 export type WaitState =
@@ -92,6 +96,30 @@ export type FlowEffect =
       amount: number;
       currency: string;
       orderId?: string;
+    }
+  /** Records a named engagement event, once per run and node (phase 10). */
+  | { kind: "track_engagement"; nodeId: string; name: string }
+  /**
+   * Queues a signed POST to the organiser's https endpoint, once per run and node (phase 10).
+   * The worker sends it and emits `flow.webhook_done`, which the step waits for.
+   * `includeContact`: also send the customer's name, email and phone.
+   */
+  | {
+      kind: "call_webhook";
+      nodeId: string;
+      url: string;
+      event: string;
+      includeContact: boolean;
+    }
+  /**
+   * Sets (or, with an empty value, clears) profile fields and removes tags (phase 10). Keys and
+   * values are checked again in the database.
+   */
+  | {
+      kind: "update_customer";
+      nodeId: string;
+      set: { key: string; value: string }[];
+      removeTags: string[];
     }
   /** Queues a message; the database checks consent, opt-out and contact details first. */
   | { kind: "send_message"; nodeId: string; message: OutgoingMessage }

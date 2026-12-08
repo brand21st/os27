@@ -17,6 +17,7 @@ import {
   SegmentListEditor,
   withFallback,
 } from "./ai-step-editors";
+import { AiContentEditor, AttributesEditor, CampaignPicker } from "./automation-editors";
 import { CheckpointPicker, RewardPicker, SegmentPicker, VariantsEditor } from "./step-pickers";
 import { TriggerPanel } from "./trigger-panels";
 
@@ -409,6 +410,31 @@ function Field({
         />
       );
       break;
+    case "campaign":
+      control = (
+        <CampaignPicker
+          id={id}
+          campaignId={campaignId}
+          value={value}
+          invalid={invalid}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      );
+      break;
+    case "attributes":
+      control = <AttributesEditor value={value} disabled={disabled} onChange={onChange} />;
+      break;
+    case "ai_content":
+      // Has its own labels: channel, brief, subject, message and approval.
+      return (
+        <AiContentEditor
+          campaignId={campaignId}
+          config={config}
+          disabled={disabled}
+          onConfig={onConfig}
+        />
+      );
     case "rules":
       control = (
         <RulesEditor
@@ -452,7 +478,15 @@ const FACTS: { value: Rule["fact"]; label: string }[] = [
   { value: "unique_checkpoints", label: "Checkpoints visited" },
   { value: "unique_businesses", label: "Shops visited" },
   { value: "has_tag", label: "Customer tag" },
+  { value: "attribute", label: "Profile field" },
 ];
+
+const ruleFor = (fact: Rule["fact"]): Rule =>
+  fact === "has_tag"
+    ? { fact, op: "is", value: "vip" }
+    : fact === "attribute"
+      ? { fact, key: "tier", op: "is", value: "gold" }
+      : { fact, op: "gte", value: 1 };
 
 function RulesEditor({
   value,
@@ -475,13 +509,7 @@ function RulesEditor({
               disabled={disabled}
               aria-label="Fact"
               onChange={(e) => {
-                const fact = e.target.value as Rule["fact"];
-                update(
-                  i,
-                  fact === "has_tag"
-                    ? { fact, op: "is", value: "vip" }
-                    : { fact, op: "gte", value: 1 },
-                );
+                update(i, ruleFor(e.target.value as Rule["fact"]));
               }}
             >
               {FACTS.map((f) => (
@@ -500,6 +528,18 @@ function RulesEditor({
               <X />
             </Button>
           </div>
+          {r.fact === "attribute" && (
+            <Input
+              value={r.key}
+              disabled={disabled}
+              aria-label="Profile field name"
+              placeholder="tier"
+              className="font-mono text-xs"
+              onChange={(e) =>
+                update(i, { ...r, key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") })
+              }
+            />
+          )}
           <div className="flex gap-1.5">
             <select
               className={cn(selectClass, "w-24")}
@@ -513,6 +553,13 @@ function RulesEditor({
                   <option value="is">is</option>
                   <option value="is_not">is not</option>
                 </>
+              ) : r.fact === "attribute" ? (
+                <>
+                  <option value="is">is</option>
+                  <option value="is_not">is not</option>
+                  <option value="set">has a value</option>
+                  <option value="not_set">is empty</option>
+                </>
               ) : (
                 <>
                   <option value="gte">at least</option>
@@ -521,18 +568,21 @@ function RulesEditor({
                 </>
               )}
             </select>
-            <Input
-              value={String(r.value)}
-              disabled={disabled}
-              aria-label="Value"
-              inputMode={r.fact === "has_tag" ? "text" : "numeric"}
-              onChange={(e) =>
-                update(i, {
-                  ...r,
-                  value: r.fact === "has_tag" ? e.target.value : Number(e.target.value || 0),
-                } as Rule)
-              }
-            />
+            {!(r.fact === "attribute" && (r.op === "set" || r.op === "not_set")) && (
+              <Input
+                value={String(r.value)}
+                disabled={disabled}
+                aria-label="Value"
+                inputMode={typeof r.value === "number" ? "numeric" : "text"}
+                onChange={(e) =>
+                  update(i, {
+                    ...r,
+                    value:
+                      typeof r.value === "number" ? Number(e.target.value || 0) : e.target.value,
+                  } as Rule)
+                }
+              />
+            )}
           </div>
         </div>
       ))}

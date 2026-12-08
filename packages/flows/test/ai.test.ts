@@ -15,7 +15,10 @@ import {
 describe("aiCatalogue", () => {
   it("offers only live steps, with their paths and settings", () => {
     const cat = aiCatalogue();
-    expect(cat.length).toBe(defaultRegistry.all().filter((d) => d.availability === "live").length);
+    // Every live step except "AI content", which needs a person to approve its text.
+    expect(cat.length).toBe(
+      defaultRegistry.all().filter((d) => d.availability === "live").length - 1,
+    );
     expect(cat.every((c) => defaultRegistry.live(c.type))).toBe(true);
     const ifElse = cat.find((c) => c.type === "condition.if_else")!;
     expect(ifElse).toMatchObject({ paths: ["yes", "no"] });
@@ -87,7 +90,7 @@ describe("draftToGraph", () => {
   it("keeps planned or unknown steps so validation reports them", () => {
     const graph = draftToGraph({
       ...draft,
-      nodes: [...draft.nodes, { id: "wa", type: "ai.content", config: {} }],
+      nodes: [...draft.nodes, { id: "wa", type: "engagement.quiz", config: {} }],
       edges: [...draft.edges],
     });
     const result = validateFlow(graph, { forPublish: true });

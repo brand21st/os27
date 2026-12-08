@@ -46,6 +46,8 @@ export interface JourneyView {
     code?: string;
   }[];
   thankYou: { title: string; message: string } | null;
+  /** Journeys that ended at a Redirect step: the page to continue to (phase 10). */
+  redirect: { url: string; label: string } | null;
 }
 
 /** Steps that give out one of the organization's rewards. */
@@ -123,6 +125,7 @@ export function journeyView(
   const { state } = input;
   if (state.status === "completed") {
     const end = state.nodeId ? nodes.get(state.nodeId) : undefined;
+    const url = String(end?.config.url ?? "");
     return {
       status: "completed",
       next: null,
@@ -131,10 +134,15 @@ export function journeyView(
         end?.type === "end.thank_you"
           ? { title: String(end.config.title ?? ""), message: String(end.config.message ?? "") }
           : null,
+      // Only https links, as the step's settings require.
+      redirect:
+        end?.type === "end.redirect" && /^https:\/\//i.test(url)
+          ? { url, label: String(end.config.label || "Continue") }
+          : null,
     };
   }
   if (state.status === "failed" || state.status === "cancelled") {
-    return { status: "ended", next: null, milestones, thankYou: null };
+    return { status: "ended", next: null, milestones, thankYou: null, redirect: null };
   }
 
   let next: JourneyView["next"] = null;
@@ -166,9 +174,19 @@ export function journeyView(
       state.wait?.kind === "time"
     ) {
       next = { title: "Your next step unlocks soon", opensAt: state.wait.until };
+    } else if (at.type === "automation.webhook_request") {
+      // Internal: never show the step's name or address.
+      next = { title: "Getting your next step ready" };
+    } else if (at.type === "condition.campaign_completion") {
+      next = {
+        title: at.label || "Finish the other campaign to carry on",
+        ...(state.wait?.kind === "event" && state.wait.timeoutAt
+          ? { deadline: state.wait.timeoutAt }
+          : {}),
+      };
     } else {
       next = { title: title(at.id) };
     }
   }
-  return { status: "in_progress", next, milestones, thankYou: null };
+  return { status: "in_progress", next, milestones, thankYou: null, redirect: null };
 }

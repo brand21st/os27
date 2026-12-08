@@ -1,4 +1,4 @@
-import { randomBytes, createHash } from "node:crypto";
+import { randomBytes, createHash, createHmac } from "node:crypto";
 import {
   createDatabase,
   type DatabaseHandle,
@@ -25,6 +25,7 @@ import { loadEnv } from "../src/env.js";
 import { FlowEngine } from "../src/flow-engine.js";
 import { type MessageSender, MessageDispatcher, SendError } from "../src/messages.js";
 import { WebPushSender } from "../src/push.js";
+import { type WebhookDelivery, type WebhookOutcome, WebhookRunner } from "../src/webhooks.js";
 import type { RenderedMessage } from "@engage/flows";
 
 // Campaign flows end to end on the real migrations: journeys start on join, move on verified
@@ -2106,6 +2107,349 @@ describe("phase 9: rewards and codes", () => {
     expect(
       revenue.rows.map((r) => (r.metadata as { orderId?: string }).orderId ?? null).sort(),
     ).toEqual(["R-1", null]);
+  });
+});
+
+describe("phase 10: automation and outputs", () => {
+  const step = (id: string, type: string, config: Record<string, unknown> = {}) => ({
+    id,
+    type,
+    typeVersion: 1,
+    position: { x: 0, y: 0 },
+    config,
+  });
+  const link = (source: string, target: string, sourcePort = "out") => ({
+    id: `${source}-${sourcePort}-${target}`,
+    source,
+    sourcePort,
+    target,
+  });
+  async function joinFlow(name: string, campaignId: string) {
+    const visitor = await createUser(name);
+    const joined = await join(visitor, campaignId);
+    await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
+    return { visitor, ...joined };
+  }
+  const SECRET = `whsec_${"k".repeat(20)}${randomBytes(15).toString("hex")}`;
+  const hookFlow: FlowGraph = {
+    schemaVersion: 1,
+    nodes: [
+      step("start", "trigger.customer_registered"),
+      step("hook", "automation.webhook_request", {
+        url: "https://hooks.example.com/engage?src=fest",
+        event: "journey.joined",
+        includeContact: false,
+        timeoutMinutes: 10,
+      }),
+      step("done", "end.completed"),
+      step("other", "end.failed", { reason: "" }),
+    ],
+    edges: [
+      link("start", "hook"),
+      link("hook", "done", "delivered"),
+      link("hook", "other", "failed"),
+    ],
+  };
+  const requestOf = async (customerId: string) =>
+    (
+      await admin.query<{
+        id: string;
+        status: string;
+        attempts: number;
+        response_status: number | null;
+        last_error: string | null;
+      }>(
+        "select id, status, attempts, response_status, last_error from public.flow_webhook_requests where customer_id = $1",
+        [customerId],
+      )
+    ).rows[0];
+  const resume = async (customerId: string) =>
+    engine().handleEvent(await lastEvent("flow.webhook_done", customerId));
+
+  it("sends signed webhook requests, retries failures and resumes the journey", async () => {
+    const hunt = await createHunt("Outgoing webhooks", hookFlow);
+    const sent: WebhookDelivery[] = [];
+    let answer: WebhookOutcome = { ok: true, status: 204 };
+    const runner = new WebhookRunner(
+      workerDb,
+      async (d) => {
+        sent.push(d);
+        return answer;
+      },
+      log,
+      { timeoutMs: 1000 },
+    );
+
+    // Without a signing secret the call fails at once and the journey takes "Failed".
+    const first = await joinFlow("Hari Hook", hunt.campaignId);
+    expect(await runOf(first.participation_id)).toMatchObject({
+      status: "waiting",
+      node: "hook",
+      waiting_for: ["flow.webhook_done"],
+    });
+    expect(await runner.run()).toEqual({ delivered: 0, failed: 0, retry: 0, stale: 0 });
+    expect(sent).toHaveLength(0);
+    expect(await requestOf(first.customer_id)).toMatchObject({
+      status: "failed",
+      last_error: "no_secret",
+    });
+    await resume(first.customer_id);
+    expect(await runOf(first.participation_id)).toMatchObject({ status: "failed", node: "other" });
+
+    // The secret is created through the API role and never readable again.
+    const created = await inOrg(owner, (tx) =>
+      tx.execute<{ s: { configured: boolean; hint: string } }>(
+        sql`select public.engage_flow_rotate_signing_secret(${hunt.campaignId}::uuid, ${SECRET}) as s`,
+      ),
+    );
+    expect(created.rows[0]!.s).toMatchObject({ configured: true, hint: SECRET.slice(-4) });
+    const info = await inOrg(owner, (tx) =>
+      tx.execute<{ s: Record<string, unknown> }>(
+        sql`select public.engage_flow_signing_secret(${hunt.campaignId}::uuid) as s`,
+      ),
+    );
+    expect(info.rows[0]!.s).toMatchObject({ configured: true, hint: SECRET.slice(-4) });
+    expect(JSON.stringify(info.rows[0]!.s)).not.toContain(SECRET);
+    expect(
+      await pgMessage(
+        inOrg(owner, (tx) => tx.execute(sql`select secret from public.flow_signing_secrets`)),
+      ),
+    ).toMatch(/permission denied/);
+    // Other organizations can't see or replace it.
+    const foreign = await inOrg(
+      otherOwner,
+      (tx) =>
+        tx.execute<{ s: unknown }>(
+          sql`select public.engage_flow_rotate_signing_secret(${hunt.campaignId}::uuid, ${SECRET}) as s`,
+        ),
+      otherOrg,
+    );
+    expect(foreign.rows[0]!.s).toBeNull();
+
+    // A server error is retried later; the second attempt is delivered.
+    const second = await joinFlow("Hema Hook", hunt.campaignId);
+    answer = { ok: false, status: 503, reason: "http_error", retry: true };
+    expect(await runner.run()).toEqual({ delivered: 0, failed: 0, retry: 1, stale: 0 });
+    expect(await requestOf(second.customer_id)).toMatchObject({
+      status: "queued",
+      attempts: 1,
+      response_status: 503,
+      last_error: "http_error",
+    });
+    // Not due yet.
+    expect(await runner.run()).toEqual({ delivered: 0, failed: 0, retry: 0, stale: 0 });
+    await admin.query(
+      "update public.flow_webhook_requests set next_attempt_at = now() where customer_id = $1",
+      [second.customer_id],
+    );
+    answer = { ok: true, status: 204 };
+    expect(await runner.run()).toEqual({ delivered: 1, failed: 0, retry: 0, stale: 0 });
+    expect(await requestOf(second.customer_id)).toMatchObject({
+      status: "delivered",
+      attempts: 2,
+      response_status: 204,
+      last_error: null,
+    });
+    await resume(second.customer_id);
+    expect(await runOf(second.participation_id)).toMatchObject({
+      status: "completed",
+      node: "done",
+    });
+
+    // Signed with the secret over "<timestamp>.<body>"; no contact details unless asked for.
+    const d = sent.at(-1)!;
+    expect(d.url).toBe("https://hooks.example.com/engage?src=fest");
+    const sig = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(d.headers["engage-signature"]!);
+    expect(sig).not.toBeNull();
+    expect(sig![2]).toBe(createHmac("sha256", SECRET).update(`${sig![1]}.${d.body}`).digest("hex"));
+    expect(d.headers).toMatchObject({
+      "content-type": "application/json",
+      "engage-event": "journey.joined",
+    });
+    const body = JSON.parse(d.body);
+    expect(body).toMatchObject({
+      event: "journey.joined",
+      attempt: 2,
+      campaign: { id: hunt.campaignId, name: "Outgoing webhooks" },
+      journey: { step: "hook" },
+      customer: { id: second.customer_id, attributes: {} },
+    });
+    expect(Object.keys(body.customer).sort()).toEqual(["attributes", "id"]);
+    expect(d.headers["engage-delivery"]).toBe(body.id);
+
+    const insights = await inOrg(owner, (tx) =>
+      tx.execute<{ i: { webhooks: Record<string, unknown> } }>(
+        sql`select public.engage_flow_insights(${hunt.campaignId}::uuid) as i`,
+      ),
+    );
+    expect(insights.rows[0]!.i.webhooks.hook).toEqual({ delivered: 1, failed: 1, pending: 0 });
+
+    // Only the worker drives requests.
+    expect(
+      await pgMessage(
+        inOrg(owner, (tx) =>
+          tx.execute(sql`select * from public.engage_flow_claim_webhooks(1, 60)`),
+        ),
+      ),
+    ).toMatch(/permission denied/);
+  });
+
+  it("closes requests whose journey moved on, and sends contact details only when asked", async () => {
+    const graph: FlowGraph = {
+      ...hookFlow,
+      nodes: hookFlow.nodes.map((n) =>
+        n.id === "hook" ? { ...n, config: { ...n.config, includeContact: true } } : n,
+      ),
+    };
+    const hunt = await createHunt("Webhook contact", graph);
+    await inOrg(owner, (tx) =>
+      tx.execute(
+        sql`select public.engage_flow_rotate_signing_secret(${hunt.campaignId}::uuid, ${SECRET})`,
+      ),
+    );
+    const sent: WebhookDelivery[] = [];
+    const runner = new WebhookRunner(
+      workerDb,
+      async (d) => {
+        sent.push(d);
+        return { ok: true, status: 200 };
+      },
+      log,
+      { timeoutMs: 1000 },
+    );
+    const late = await joinFlow("Lata Late", hunt.campaignId);
+    // The step timed out before the worker got to it: the request is closed, nothing is sent.
+    await admin.query(
+      "update public.flow_runs set wait_until = now() - interval '1 second' where participation_id = $1",
+      [late.participation_id],
+    );
+    await engine(() => new Date(Date.now() + 11 * 60_000)).processDue();
+    expect(await runOf(late.participation_id)).toMatchObject({ status: "failed", node: "other" });
+    const withContact = await joinFlow("Cyril Contact", hunt.campaignId);
+    await runner.run();
+    expect((await requestOf(late.customer_id))?.status).toBe("expired");
+    expect(sent).toHaveLength(1);
+    const body = JSON.parse(sent[0]!.body);
+    expect(body.customer).toMatchObject({ id: withContact.customer_id, name: "Cyril Contact" });
+    expect(body.customer.email).toMatch(/@flows\.test$/);
+  });
+
+  it("updates profile fields, routes on them and records engagement", async () => {
+    const graph: FlowGraph = {
+      schemaVersion: 1,
+      nodes: [
+        step("start", "trigger.customer_registered"),
+        step("tag", "automation.add_tag", { tag: "lapsed" }),
+        step("update", "automation.update_customer", {
+          set: [
+            { key: "tier", value: "Gold" },
+            { key: "shop", value: "" },
+          ],
+          removeTags: ["lapsed"],
+        }),
+        step("check", "condition.if_else", {
+          match: "all",
+          rules: [
+            { fact: "attribute", key: "tier", op: "is", value: "gold" },
+            { fact: "has_tag", op: "is_not", value: "lapsed" },
+          ],
+        }),
+        step("eng", "analytics.engagement", { name: "Upgraded" }),
+        step("done", "end.completed"),
+        step("other", "end.failed", { reason: "" }),
+      ],
+      edges: [
+        link("start", "tag"),
+        link("tag", "update"),
+        link("update", "check"),
+        link("check", "eng", "yes"),
+        link("check", "other", "no"),
+        link("eng", "done"),
+      ],
+    };
+    const hunt = await createHunt("Profile fields", graph);
+    const p = await joinFlow("Gita Gold", hunt.campaignId);
+    expect(await runOf(p.participation_id)).toMatchObject({ status: "completed", node: "done" });
+    const attrs = await admin.query<{ key: string; value: string; source: string }>(
+      "select key, value, source from public.customer_attributes where customer_id = $1",
+      [p.customer_id],
+    );
+    expect(attrs.rows).toEqual([{ key: "tier", value: "Gold", source: `flow:${hunt.campaignId}` }]);
+    const tags = await admin.query("select tag from public.customer_tags where customer_id = $1", [
+      p.customer_id,
+    ]);
+    expect(tags.rows).toEqual([]);
+    // The next journey reads the stored field.
+    const facts = await admin.query<{ f: { attributes: Record<string, string> } }>(
+      `select public.engage_flow_run_json(id) -> 'facts' as f from public.flow_runs where participation_id = $1`,
+      [p.participation_id],
+    );
+    expect(facts.rows[0]!.f.attributes).toEqual({ tier: "Gold" });
+    // Managers see profile fields; other organizations don't.
+    const mine = await inOrg(owner, (tx) =>
+      tx.execute(
+        sql`select key from public.customer_attributes where customer_id = ${p.customer_id}::uuid`,
+      ),
+    );
+    expect(mine.rows).toHaveLength(1);
+    const theirs = await inOrg(
+      otherOwner,
+      (tx) =>
+        tx.execute(
+          sql`select key from public.customer_attributes where customer_id = ${p.customer_id}::uuid`,
+        ),
+      otherOrg,
+    );
+    expect(theirs.rows).toHaveLength(0);
+    const insights = await inOrg(owner, (tx) =>
+      tx.execute<{ i: { engagement: unknown } }>(
+        sql`select public.engage_flow_insights(${hunt.campaignId}::uuid) as i`,
+      ),
+    );
+    expect(insights.rows[0]!.i.engagement).toEqual([{ name: "Upgraded", journeys: 1 }]);
+  });
+
+  it("moves a journey on when the customer completes another campaign", async () => {
+    const first = await createHunt("Warm-up walk", {
+      schemaVersion: 1,
+      nodes: [step("start", "trigger.customer_registered"), step("done", "end.completed")],
+      edges: [link("start", "done")],
+    });
+    const second = await createHunt("Grand finale", {
+      schemaVersion: 1,
+      nodes: [
+        step("start", "trigger.customer_registered"),
+        step("cc", "condition.campaign_completion", {
+          campaignId: first.campaignId,
+          waitHours: 24,
+        }),
+        step("done", "end.completed"),
+        step("other", "end.failed", { reason: "" }),
+      ],
+      edges: [link("start", "cc"), link("cc", "done", "yes"), link("cc", "other", "no")],
+    });
+    // Joined the finale first: it waits, then moves on when the warm-up journey completes.
+    const visitor = await createUser("Wendy Wait");
+    const fin = await join(visitor, second.campaignId);
+    await engine().handleEvent(await lastEvent("participation.created", fin.customer_id));
+    expect(await runOf(fin.participation_id)).toMatchObject({
+      status: "waiting",
+      node: "cc",
+      waiting_for: ["flow_run.completed"],
+    });
+    const warm = await join(visitor, first.campaignId);
+    await engine().handleEvent(await lastEvent("participation.created", warm.customer_id));
+    expect(await runOf(warm.participation_id)).toMatchObject({ status: "completed" });
+    await engine().handleEvent(await lastEvent("flow_run.completed", warm.customer_id));
+    expect(await runOf(fin.participation_id)).toMatchObject({ status: "completed", node: "done" });
+
+    // Already completed the warm-up: straight on.
+    const early = await createUser("Esha Early");
+    const w2 = await join(early, first.campaignId);
+    await engine().handleEvent(await lastEvent("participation.created", w2.customer_id));
+    const f2 = await join(early, second.campaignId);
+    await engine().handleEvent(await lastEvent("participation.created", f2.customer_id));
+    expect(await runOf(f2.participation_id)).toMatchObject({ status: "completed", node: "done" });
   });
 });
 

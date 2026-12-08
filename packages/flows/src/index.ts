@@ -2,6 +2,9 @@ export * from "./graph.js";
 export * from "./runtime.js";
 export * from "./registry.js";
 export {
+  AI_CONTENT_CHANNELS,
+  AI_CONTENT_LIMITS,
+  ATTRIBUTE_KEY,
   consentPurposes,
   createDefaultRegistry,
   defaultRegistry,
@@ -9,7 +12,10 @@ export {
   factKeys,
   localDayHour,
   type Rule,
+  RUN_COMPLETED_EVENT,
+  WEBHOOK_DONE_EVENT,
 } from "./nodes.js";
+export * from "./net.js";
 export * from "./validate.js";
 export * from "./interpreter.js";
 export * from "./templates.js";

@@ -84,7 +84,7 @@ const onTimer = (graph: FlowGraph, state: RunState, facts = baseFacts) =>
 const endedAt = (s: RunState) => [s.status, s.nodeId];
 
 describe("phase 9: rewards and codes", () => {
-  it("are live, and the rest of the roadmap moved to phase 10", () => {
+  it("are live, and the rest of the roadmap moved to a later phase", () => {
     for (const type of [
       "reward.coupon",
       "reward.discount",
@@ -99,8 +99,8 @@ describe("phase 9: rewards and codes", () => {
       expect(defaultRegistry.live(type), type).toBeTruthy();
     }
     const planned = defaultRegistry.all().filter((d) => d.availability === "planned");
-    expect(planned).toHaveLength(23);
-    expect(planned.every((d) => d.availability === "planned" && d.phase === 10)).toBe(true);
+    expect(planned).toHaveLength(17);
+    expect(planned.every((d) => d.availability === "planned" && d.phase === 11)).toBe(true);
   });
 
   it("typed reward steps unlock a reward of their kind only", () => {

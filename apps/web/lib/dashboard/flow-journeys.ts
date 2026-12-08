@@ -12,8 +12,10 @@ import {
   inputApplies,
   MESSAGE_CONSENT,
   type ParticipantFacts,
+  RUN_COMPLETED_EVENT,
   type RunState,
   validateFlow,
+  WEBHOOK_DONE_EVENT,
 } from "@engage/flows";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useWorkspace } from "@/components/dashboard/workspace-context";
@@ -84,6 +86,19 @@ export interface JourneyDetail extends JourneySummary {
   }[];
   /** Codes "Generate code" steps created (phase 9). */
   codes?: { nodeId: string; code: string; createdAt: string }[];
+  /** "Webhook request" calls: outcomes only, never the address or body (phase 10). */
+  webhooks?: {
+    nodeId: string;
+    event: string;
+    status: "queued" | "sending" | "delivered" | "failed" | "expired";
+    attempts: number;
+    responseStatus: number | null;
+    lastError: string | null;
+    createdAt: string;
+    completedAt: string | null;
+  }[];
+  /** The customer's profile fields now (phase 10); empty without customers.read. */
+  attributes?: { key: string; value: string }[];
 }
 
 /* ---------- demo mode: demo customers run through the real flow engine ---------- */
@@ -102,6 +117,8 @@ type Membership = ReturnType<typeof demoSegmentMembers>;
 interface DemoExtras {
   purchases: number;
   claims: { rewardId: string; status: string }[];
+  /** Profile fields "Update customer" steps set (phase 10). */
+  attributes: Record<string, string>;
 }
 
 function factsFor(
@@ -109,12 +126,14 @@ function factsFor(
   visits: number,
   segments: Membership,
   managed: Set<string>,
-  extras: DemoExtras = { purchases: 0, claims: [] },
+  extras: DemoExtras = { purchases: 0, claims: [], attributes: {} },
 ): ParticipantFacts {
   const customerId = demoUuid(c.id);
   return {
     purchases: extras.purchases,
     rewardClaims: extras.claims.map((x) => ({ ...x })),
+    attributes: { ...extras.attributes },
+    completedCampaigns: [],
     customerId,
     segments: [
       ...segments.filter((s) => !s.managed && s.members.has(customerId)).map((s) => s.id),
@@ -137,6 +156,8 @@ const demoPushOn = (index: number) => index % 2 === 0;
 const demoBuys = (index: number) => index % 2 === 1;
 /** Demo: two in three customers collect a reward two days after getting it. */
 const demoRedeems = (index: number) => index % 3 !== 0;
+/** Demo: one in three customers finishes the campaign a "Campaign completed" step waits for. */
+const demoCompletesOther = (index: number) => index % 3 === 1;
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /** A stable demo code, shaped like the database's. */
@@ -273,6 +294,7 @@ export function simulateDemoJourneys(
     demoRewards(orgId).rewards.map((r) => [demoUuid(r.id), r.type as string]),
   );
   const revenue: { runId: string; amount: number; currency: string }[] = [];
+  const engagement = new Map<string, Set<string>>();
   /** Managed segment members this flow added (segment id -> customer ids). */
   const added = new Map<string, Set<string>>();
 
@@ -297,7 +319,7 @@ export function simulateDemoJourneys(
       rewards: [],
     };
     let visits = 0;
-    const extras: DemoExtras = { purchases: 0, claims: [] };
+    const extras: DemoExtras = { purchases: 0, claims: [], attributes: {} };
     /** Later demo events (visits, purchases, redemptions), played in time order. */
     const queue: { at: number; event: () => FlowEvent | null }[] = [];
     const apply = (input: AdvanceInput, at: number) => {
@@ -323,6 +345,7 @@ export function simulateDemoJourneys(
         });
       }
       const pendingAi: { nodeId: string; options: string[] }[] = [];
+      const pendingHooks: { nodeId: string; event: string }[] = [];
       for (const e of r.effects) {
         if (e.kind === "request_ai") pendingAi.push(e);
         if (e.kind === "change_segment" && managedIds.has(e.segmentId)) {
@@ -385,11 +408,44 @@ export function simulateDemoJourneys(
           });
         } else if (e.kind === "track_revenue") {
           revenue.push({ runId: detail.id, amount: e.amount, currency: e.currency });
+        } else if (e.kind === "track_engagement") {
+          let set = engagement.get(e.name);
+          if (!set) engagement.set(e.name, (set = new Set()));
+          set.add(detail.id);
+        } else if (e.kind === "call_webhook") {
+          pendingHooks.push({ nodeId: e.nodeId, event: e.event });
+        } else if (e.kind === "update_customer") {
+          for (const f of e.set) {
+            if (f.value) extras.attributes[f.key] = f.value;
+            else delete extras.attributes[f.key];
+          }
         }
       }
       detail.updatedAt = iso;
       // The demo has no AI: each request is answered at once with a fixed pick, so the
       // journey and results show how the step behaves.
+      // Nothing is sent in demo mode: each call is shown as delivered at once.
+      for (const hook of pendingHooks) {
+        (detail.webhooks ??= []).push({
+          nodeId: hook.nodeId,
+          event: hook.event,
+          status: "delivered",
+          attempts: 1,
+          responseStatus: 200,
+          lastError: null,
+          createdAt: iso,
+          completedAt: iso,
+        });
+        const ev: FlowEvent = event(
+          WEBHOOK_DONE_EVENT,
+          at,
+          campaignId,
+          c,
+          3000 + detail.steps.length,
+        );
+        ev.metadata = { nodeId: hook.nodeId, ok: true, status: 200, reason: null };
+        apply({ kind: "event", event: ev }, at);
+      }
       for (const req of pendingAi) {
         aiEvents++;
         const ev: FlowEvent = event(AI_DECIDED_EVENT, at, campaignId, c, 1000 + aiEvents);
@@ -444,6 +500,23 @@ export function simulateDemoJourneys(
         },
       });
     }
+    if (demoCompletesOther(index)) {
+      const at = t + 12 * HOUR;
+      queue.push({
+        at,
+        event: () => {
+          // Only when the journey waits at a "Campaign completed" step, for that campaign.
+          const node = g.nodes.find((n) => n.id === state.nodeId);
+          if (state.status !== "waiting" || node?.type !== "condition.campaign_completion") {
+            return null;
+          }
+          const ev: FlowEvent = event(RUN_COMPLETED_EVENT, at, campaignId, c, 950);
+          ev.campaignId = String(node.config.campaignId ?? "");
+          ev.metadata = {};
+          return ev;
+        },
+      });
+    }
     for (let guard = 0; guard < 50 && queue.length; guard++) {
       queue.sort((a, b) => a.at - b.at);
       const next = queue.shift()!;
@@ -476,6 +549,9 @@ export function simulateDemoJourneys(
       if (!set) added.set(id, (set = new Set()));
       set.add(detail.customer.id);
     }
+    detail.attributes = Object.entries(extras.attributes)
+      .map(([key, value]) => ({ key, value }))
+      .sort((a, b) => a.key.localeCompare(b.key));
     detail.status = state.status;
     detail.nodeId = state.nodeId;
     if (state.status === "completed" || state.status === "failed")
@@ -501,6 +577,10 @@ export function simulateDemoJourneys(
     ai: {},
     codes: {},
     revenue: [],
+    engagement: [...engagement]
+      .map(([name, runs]) => ({ name, journeys: runs.size }))
+      .sort((a, b) => b.journeys - a.journeys || a.name.localeCompare(b.name)),
+    webhooks: {},
   };
   const byCurrency = new Map<string, { amount: number; runs: Set<string> }>();
   for (const x of revenue) {
@@ -515,6 +595,12 @@ export function simulateDemoJourneys(
   for (const r of runs) {
     for (const code of r.codes ?? [])
       stats.codes![code.nodeId] = (stats.codes![code.nodeId] ?? 0) + 1;
+    for (const w of r.webhooks ?? []) {
+      const k = (stats.webhooks![w.nodeId] ??= { delivered: 0, failed: 0, pending: 0 });
+      if (w.status === "delivered") k.delivered++;
+      else if (w.status === "failed") k.failed++;
+      else if (w.status === "queued" || w.status === "sending") k.pending++;
+    }
     for (const s of r.steps) {
       if (!s.ai) continue;
       const v = ((stats.ai![s.nodeId] ??= {})[s.ai.option] ??= {

@@ -54,7 +54,13 @@ export interface FlowStats {
   codes?: Record<string, number>;
   /** Revenue recorded by "Track revenue" steps, per currency (phase 9). */
   revenue?: { currency: string; amount: number; journeys: number }[];
+  /** "Track engagement" steps: journeys that recorded each name (phase 10). */
+  engagement?: { name: string; journeys: number }[];
+  /** "Webhook request" steps: calls per step (phase 10). */
+  webhooks?: Record<string, WebhookCallCounts>;
 }
+
+export type WebhookCallCounts = { delivered: number; failed: number; pending: number };
 
 export type AiOptionCounts = { entered: number; completed: number; byAi: number };
 
@@ -439,5 +445,63 @@ export function useCreateWebhookKey(id: string) {
       qc.setQueryData(["campaign-flow", orgKey, id, "webhook"], view);
     },
     onError: (e) => toast.error("Couldn’t create a key", { description: e.message }),
+  });
+}
+
+/* ---------- phase 10: signing secret for Webhook request steps, AI content drafts ---------- */
+
+/** Matches `SigningSecretView` in apps/api/src/flows/flows.service.ts. */
+export interface SigningSecret {
+  configured: boolean;
+  hint: string | null;
+  createdAt: string | null;
+}
+
+export function useSigningSecret(id: string) {
+  const { demo, orgKey } = useMode();
+  return useQuery({
+    queryKey: ["campaign-flow", orgKey, id, "signing-secret"],
+    enabled: !demo,
+    queryFn: () => apiFetch<SigningSecret>(`/campaigns/${id}/flow/signing-secret`),
+  });
+}
+
+/** Creates a new signing secret (the old one stops working). The secret is in the result only. */
+export function useCreateSigningSecret(id: string) {
+  const { orgKey } = useMode();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<SigningSecret & { secret: string }>(`/campaigns/${id}/flow/signing-secret`, {
+        method: "POST",
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+      }),
+    onSuccess: (created) => {
+      const view: SigningSecret = {
+        configured: created.configured,
+        hint: created.hint,
+        createdAt: created.createdAt,
+      };
+      // The secret itself stays out of the query cache.
+      qc.setQueryData(["campaign-flow", orgKey, id, "signing-secret"], view);
+    },
+    onError: (e) => toast.error("Couldn’t create a signing secret", { description: e.message }),
+  });
+}
+
+export interface ContentDraft {
+  subject: string;
+  body: string;
+  model: string | null;
+}
+
+/** Asks AI to draft an AI content step's message. Nothing is saved or sent. */
+export function useDraftContent(id: string) {
+  return useMutation({
+    mutationFn: (v: { channel: "sms" | "email" | "push"; brief: string }) =>
+      apiFetch<ContentDraft>(`/campaigns/${id}/flow/ai/content`, {
+        method: "POST",
+        body: JSON.stringify(v),
+      }),
   });
 }

@@ -27,6 +27,7 @@ import { OrgHeader } from "../organizations/organizations.controller.js";
 import { FlowAiService } from "./flow-ai.service.js";
 import { FlowRecommendationsService } from "./flow-recommendations.service.js";
 import {
+  DraftContentBody,
   EditFlowBody,
   GenerateFlowBody,
   JourneyWebhookBody,
@@ -213,6 +214,36 @@ export class CampaignFlowController {
     return this.flows.webhookKey(user, tenant, id);
   }
 
+  @Get("signing-secret")
+  @RequirePermissions("campaigns.manage")
+  @ApiOperation({
+    summary:
+      "Whether the campaign has a signing secret for Webhook request steps (the secret itself is never shown again).",
+  })
+  signingSecret(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+  ) {
+    return this.flows.signingSecret(user, tenant, id);
+  }
+
+  @Post("signing-secret")
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions("campaigns.manage")
+  @ApiOperation({
+    summary:
+      "Create a new signing secret for Webhook request steps, replacing the old one. Shown only in this response.",
+  })
+  rotateSigningSecret(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @Meta() meta: RequestMeta,
+    @UuidParam("id") id: string,
+  ) {
+    return this.flows.rotateSigningSecret(user, tenant, meta, id);
+  }
+
   @Post("webhook/key")
   @HttpCode(HttpStatus.OK)
   @RequirePermissions("campaigns.manage")
@@ -378,5 +409,21 @@ export class CampaignFlowController {
     @Body({ schema: EditFlowBody }) body: EditFlowBody,
   ) {
     return this.ai.edit(user, tenant, id, body);
+  }
+
+  @Post("ai/content")
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions("campaigns.manage")
+  @ApiOperation({
+    summary:
+      "Ask AI to draft an AI content step's message. Returns a draft to review; nothing is saved or sent.",
+  })
+  draftContent(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+    @Body({ schema: DraftContentBody }) body: DraftContentBody,
+  ) {
+    return this.ai.draftContent(user, tenant, id, body);
   }
 }

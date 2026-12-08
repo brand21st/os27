@@ -117,6 +117,8 @@ describe("message steps", () => {
         "communication.whatsapp",
       ]),
     );
+    expect(types).not.toContain("engagement.quiz");
+    // Needs a person's approval in the editor, so the flow builder doesn't use it.
     expect(types).not.toContain("ai.content");
   });
 });

@@ -41,7 +41,7 @@ const NOW = new Date("2027-01-15T10:00:00Z");
 describe("registry", () => {
   it("lists live and planned nodes, with every brief category covered", () => {
     const entries = catalogue(defaultRegistry);
-    expect(entries.filter((e) => e.availability === "live").length).toBe(42);
+    expect(entries.filter((e) => e.availability === "live").length).toBe(48);
     const categories = new Set(entries.map((e) => e.category));
     expect(categories.size).toBe(10);
     expect(entries.every((e) => e.availability === "live" || e.phase)).toBe(true);
@@ -53,6 +53,8 @@ describe("registry", () => {
       "flow.manual_start",
       "flow.scheduled_start",
       "flow.webhook",
+      "flow.webhook_done",
+      "flow_run.completed",
       "participation.created",
       "purchase.recorded",
       "reward.redeemed",
@@ -160,7 +162,7 @@ describe("validateFlow", () => {
     const g = starterFlow();
     g.nodes.push({
       id: "wa",
-      type: "ai.content",
+      type: "engagement.quiz",
       typeVersion: 1,
       position: { x: 0, y: 0 },
       config: {},
@@ -440,7 +442,7 @@ describe("advanceRun — other nodes", () => {
       schemaVersion: 1,
       nodes: [
         { id: "t", type: "trigger.customer_registered", typeVersion: 1, position: pos, config: {} },
-        { id: "wa", type: "ai.content", typeVersion: 1, position: pos, config: {} },
+        { id: "wa", type: "engagement.quiz", typeVersion: 1, position: pos, config: {} },
       ],
       edges: [{ id: "1", source: "t", sourcePort: "out", target: "wa" }],
     };

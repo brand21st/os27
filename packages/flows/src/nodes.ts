@@ -8,6 +8,7 @@ import {
 import { assignVariant, VARIANT_IDS } from "./experiments.js";
 import { AI_DECIDED_EVENT, type AiStepKind } from "./ai-steps.js";
 import { MESSAGE_PLACEHOLDERS, type OutgoingMessage, unknownPlaceholders } from "./messages.js";
+import { webhookUrlProblem } from "./net.js";
 import type { ExecContext, FlowEffect, NodeResult, ParticipantFacts } from "./runtime.js";
 
 /* ------------------------------------------------------------------ helpers */
@@ -146,7 +147,21 @@ export const factKeys = [
   "unique_checkpoints",
   "unique_businesses",
   "has_tag",
+  "attribute",
 ] as const;
+
+/** Profile field names (phase 10): lower-case letters, digits and "_", starting with a letter. */
+export const ATTRIBUTE_KEY = /^[a-z][a-z0-9_]{0,39}$/;
+const attributeKey = z
+  .string()
+  .trim()
+  .regex(ATTRIBUTE_KEY, "Field names use a-z, 0-9 and '_', starting with a letter.");
+/** Profile field values: one line of up to 100 characters. */
+const attributeValue = z
+  .string()
+  .trim()
+  .max(100)
+  .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), { message: "Use a single line of text." });
 
 const Rule = z.discriminatedUnion("fact", [
   z.object({
@@ -159,6 +174,18 @@ const Rule = z.discriminatedUnion("fact", [
     op: z.enum(["is", "is_not"]),
     value: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/, "Tags use a-z, 0-9, '-' and '_'"),
   }),
+  // Phase 10: a profile field an "Update customer" step (or your team) set.
+  z
+    .object({
+      fact: z.literal("attribute"),
+      key: attributeKey,
+      op: z.enum(["is", "is_not", "set", "not_set"]),
+      value: attributeValue,
+    })
+    .refine((r) => r.op === "set" || r.op === "not_set" || r.value !== "", {
+      message: "Enter the value to compare with.",
+      path: ["value"],
+    }),
 ]);
 export type Rule = z.infer<typeof Rule>;
 
@@ -178,6 +205,14 @@ function numericFact(facts: ParticipantFacts, fact: Rule["fact"]): number {
 }
 
 export function evaluateRule(rule: Rule, facts: ParticipantFacts): boolean {
+  if (rule.fact === "attribute") {
+    const v = facts.attributes?.[rule.key] ?? "";
+    if (rule.op === "set") return v !== "";
+    if (rule.op === "not_set") return v === "";
+    // Values compare without regard to case or surrounding spaces ("Gold" is "gold").
+    const same = v.toLowerCase() === rule.value.trim().toLowerCase();
+    return rule.op === "is" ? same : !same;
+  }
   if (rule.fact === "has_tag") {
     const has = facts.tags.includes(rule.value);
     return rule.op === "is" ? has : !has;
@@ -197,7 +232,8 @@ const ifElse = live({
   type: "condition.if_else",
   category: "condition",
   title: "If / Else",
-  description: "Splits the journey on points, visits, shops visited or customer tags.",
+  description:
+    "Splits the journey on points, visits, shops visited, customer tags or profile fields.",
   icon: "GitBranch",
   version: 1,
   schema: IfElseConfig,
@@ -1957,6 +1993,373 @@ const trackRevenue = live({
   },
 });
 
+/* ------------------------------------------------------------------ phase 10: automation & outputs */
+
+/** The event the worker emits once a "Webhook request" step's call succeeded or gave up. */
+export const WEBHOOK_DONE_EVENT = "flow.webhook_done";
+/** The event the database emits when a journey completes (any campaign). */
+export const RUN_COMPLETED_EVENT = "flow_run.completed";
+
+const EVENT_NAME = /^[a-z0-9][a-z0-9_.-]{1,59}$/;
+const TAG = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+
+const WebhookRequestConfig = z.object({
+  url: z
+    .string()
+    .trim()
+    .max(500)
+    .superRefine((u, ctx) => {
+      const problem = webhookUrlProblem(u);
+      if (problem) ctx.addIssue({ code: "custom", message: problem });
+    }),
+  event: z
+    .string()
+    .trim()
+    .regex(EVENT_NAME, "Use 2-60 lower-case letters, digits, '.', '-' or '_'."),
+  includeContact: z.boolean(),
+  timeoutMinutes: z.number().int().min(1).max(60),
+});
+
+const webhookRequest = live({
+  type: "automation.webhook_request",
+  category: "automation",
+  title: "Webhook request",
+  description:
+    "Sends a signed POST to your system (https only), then carries on with 'Delivered' or 'Failed'. Failed calls are retried.",
+  icon: "Send",
+  version: 1,
+  schema: WebhookRequestConfig,
+  defaults: { url: "", event: "journey.step", includeContact: false, timeoutMinutes: 10 },
+  fields: [
+    {
+      key: "url",
+      label: "Address",
+      kind: "text",
+      placeholder: "https://example.com/engage-hook",
+      help: "Your system checks the Engage-Signature header with this campaign's signing secret.",
+    },
+    {
+      key: "event",
+      label: "Event name",
+      kind: "text",
+      placeholder: "journey.step",
+      help: "Sent as 'event' so your system knows which step called it.",
+    },
+    {
+      key: "includeContact",
+      label: "Include name, email and phone",
+      kind: "boolean",
+      help: "Off: only the customer's id and profile fields are sent.",
+    },
+    {
+      key: "timeoutMinutes",
+      label: "Give up after (minutes)",
+      kind: "number",
+      min: 1,
+      max: 60,
+      help: "Then the journey takes 'Failed'.",
+    },
+  ],
+  ports: () => [
+    { id: "delivered", label: "Delivered" },
+    { id: "failed", label: "Failed" },
+  ],
+  listensTo: [WEBHOOK_DONE_EVENT],
+  execute: (ctx: ExecContext<z.infer<typeof WebhookRequestConfig>>): NodeResult => {
+    const c = ctx.config;
+    if (ctx.input.kind === "timer") {
+      return { kind: "next", port: "failed", detail: { reason: "timed_out" } };
+    }
+    if (ctx.input.kind === "event") {
+      const m = ctx.input.event.metadata;
+      if (m.nodeId !== ctx.nodeId) {
+        return { kind: "wait", wait: ctx.wait!, detail: { ignored: ctx.input.event.id } };
+      }
+      const status = typeof m.status === "number" ? m.status : null;
+      return m.ok === true
+        ? { kind: "next", port: "delivered", detail: { status } }
+        : {
+            kind: "next",
+            port: "failed",
+            detail: { status, reason: typeof m.reason === "string" ? m.reason : "failed" },
+          };
+    }
+    return {
+      kind: "wait",
+      wait: {
+        kind: "event",
+        eventTypes: [WEBHOOK_DONE_EVENT],
+        timeoutAt: new Date(ctx.now.getTime() + c.timeoutMinutes * 60_000).toISOString(),
+      },
+      effects: [
+        {
+          kind: "call_webhook",
+          nodeId: ctx.nodeId,
+          url: c.url,
+          event: c.event,
+          includeContact: c.includeContact,
+        },
+      ],
+    };
+  },
+});
+
+const UpdateCustomerConfig = z
+  .object({
+    set: z.array(z.object({ key: attributeKey, value: attributeValue })).max(5),
+    removeTags: z
+      .array(z.string().trim().regex(TAG, "Tags use a-z, 0-9, '-' and '_' (max 40)"))
+      .max(10),
+  })
+  .refine((c) => c.set.length + c.removeTags.length > 0, {
+    message: "Set a profile field or remove a tag.",
+    path: ["set"],
+  })
+  .refine((c) => new Set(c.set.map((r) => r.key)).size === c.set.length, {
+    message: "Each profile field can be set once.",
+    path: ["set"],
+  });
+
+const updateCustomer = live({
+  type: "automation.update_customer",
+  category: "automation",
+  title: "Update customer",
+  description:
+    "Sets profile fields such as tier or favourite shop, or removes tags. If / Else and webhooks can use the fields.",
+  icon: "UserPen",
+  version: 1,
+  schema: UpdateCustomerConfig,
+  defaults: { set: [{ key: "tier", value: "" }], removeTags: [] },
+  fields: [
+    {
+      key: "set",
+      label: "Profile fields",
+      kind: "attributes",
+      help: "Up to 5. An empty value clears the field. Names and contact details can't be changed here.",
+    },
+    { key: "removeTags", label: "Remove tags (optional)", kind: "list", placeholder: "lapsed" },
+  ],
+  ports: () => OUT,
+  execute: (ctx: ExecContext<z.infer<typeof UpdateCustomerConfig>>) => ({
+    kind: "next",
+    port: "out",
+    effects: [
+      {
+        kind: "update_customer",
+        nodeId: ctx.nodeId,
+        set: ctx.config.set,
+        removeTags: ctx.config.removeTags,
+      },
+    ],
+  }),
+});
+
+const CampaignCompletionConfig = z.object({
+  campaignId: z.uuid({ error: "Choose a campaign." }).toLowerCase(),
+  waitHours: z.number().int().min(0).max(2160),
+});
+
+const campaignCompletion = live({
+  type: "condition.campaign_completion",
+  category: "condition",
+  title: "Campaign completed",
+  description:
+    "Splits on whether the customer completed the journey of another of your campaigns. Can wait for it.",
+  icon: "CheckCheck",
+  version: 1,
+  schema: CampaignCompletionConfig,
+  defaults: { campaignId: "", waitHours: 0 },
+  fields: [
+    { key: "campaignId", label: "Campaign", kind: "campaign" },
+    {
+      key: "waitHours",
+      label: "Wait for it (hours)",
+      kind: "number",
+      min: 0,
+      max: 2160,
+      help: "0 decides right away. Otherwise the journey waits up to this long before 'Not completed'.",
+    },
+  ],
+  ports: () => [
+    { id: "yes", label: "Completed" },
+    { id: "no", label: "Not completed" },
+  ],
+  listensTo: [RUN_COMPLETED_EVENT],
+  execute: (ctx: ExecContext<z.infer<typeof CampaignCompletionConfig>>): NodeResult => {
+    const c = ctx.config;
+    if (ctx.input.kind === "timer") return branch(false, { reason: "timed_out" });
+    if (ctx.input.kind === "event") {
+      if (ctx.input.event.campaignId === c.campaignId) return branch(true);
+      return { kind: "wait", wait: ctx.wait!, detail: { ignored: ctx.input.event.id } };
+    }
+    if ((ctx.facts.completedCampaigns ?? []).includes(c.campaignId)) return branch(true);
+    if (c.waitHours === 0) return branch(false);
+    return {
+      kind: "wait",
+      wait: {
+        kind: "event",
+        eventTypes: [RUN_COMPLETED_EVENT],
+        timeoutAt: new Date(ctx.now.getTime() + hours(c.waitHours)).toISOString(),
+      },
+    };
+  },
+});
+
+const EngagementConfig = z.object({ name: z.string().trim().min(2).max(60) });
+
+const trackEngagement = live({
+  type: "analytics.engagement",
+  category: "analytics",
+  title: "Track engagement",
+  description:
+    "Records a named engagement, such as 'Opened the map', for campaign analytics. Counted once per journey.",
+  icon: "Activity",
+  version: 1,
+  schema: EngagementConfig,
+  defaults: { name: "Engaged" },
+  fields: [{ key: "name", label: "Engagement name", kind: "text", placeholder: "Opened the map" }],
+  ports: () => OUT,
+  execute: (ctx: ExecContext<z.infer<typeof EngagementConfig>>) => ({
+    kind: "next",
+    port: "out",
+    effects: [{ kind: "track_engagement", nodeId: ctx.nodeId, name: ctx.config.name }],
+  }),
+});
+
+/** An https link without user name or password, for a participant to open. */
+const linkUrl = z
+  .string()
+  .trim()
+  .max(500)
+  .refine(
+    (u) => {
+      try {
+        const url = new URL(u);
+        return url.protocol === "https:" && !url.username && !url.password && !!url.hostname;
+      } catch {
+        return false;
+      }
+    },
+    { message: "Use a full https:// address." },
+  );
+
+const RedirectConfig = z.object({
+  url: linkUrl,
+  label: z.string().trim().min(1).max(40),
+});
+
+const redirect = live({
+  type: "end.redirect",
+  category: "end",
+  title: "Redirect",
+  description:
+    "Completes the journey and shows the participant a button to a web page, such as your shop or a feedback form.",
+  icon: "ExternalLink",
+  version: 1,
+  terminal: true,
+  schema: RedirectConfig,
+  defaults: { url: "", label: "Continue" },
+  fields: [
+    { key: "url", label: "Page", kind: "text", placeholder: "https://example.com/thanks" },
+    { key: "label", label: "Button text", kind: "text", placeholder: "Continue" },
+  ],
+  ports: () => [],
+  execute: () => ({ kind: "end", status: "completed", detail: { redirect: true } }),
+});
+
+export const AI_CONTENT_CHANNELS = ["sms", "email", "push"] as const;
+/** Length limits per channel, as the matching message steps. */
+export const AI_CONTENT_LIMITS = {
+  sms: { subject: 0, body: 300 },
+  email: { subject: 120, body: 2000 },
+  push: { subject: 60, body: 200 },
+} as const;
+
+const AiContentConfig = z
+  .object({
+    channel: z.enum(AI_CONTENT_CHANNELS),
+    brief: z.string().trim().max(300),
+    subject: z.string().trim().max(120),
+    body: z.string().trim().max(2000),
+    approved: z.boolean(),
+  })
+  .superRefine((c, ctx) => {
+    const limits = AI_CONTENT_LIMITS[c.channel];
+    if (c.subject.length > limits.subject && limits.subject > 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["subject"],
+        message: `Keep it to ${limits.subject} characters.`,
+      });
+    }
+    if (c.body.length > limits.body) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["body"],
+        message: `Keep it to ${limits.body} characters.`,
+      });
+    }
+    for (const key of ["subject", "body"] as const) {
+      if (unknownPlaceholders(c[key]).length) {
+        ctx.addIssue({
+          code: "custom",
+          path: [key],
+          message: `Only ${PLACEHOLDER_LIST} can be used.`,
+        });
+      }
+    }
+  });
+type AiContentConfig = z.infer<typeof AiContentConfig>;
+
+function aiContentMessage(c: AiContentConfig): OutgoingMessage {
+  if (c.channel === "email") return { channel: "email", subject: c.subject, body: c.body };
+  if (c.channel === "push") return { channel: "push", title: c.subject, body: c.body };
+  return { channel: "sms", body: c.body };
+}
+
+const aiContent = live({
+  type: "ai.content",
+  category: "ai",
+  title: "AI content",
+  description:
+    "AI drafts a message from your brief; you edit and approve it before publishing. Customers get exactly the approved text.",
+  icon: "PenLine",
+  version: 1,
+  schema: AiContentConfig,
+  defaults: { channel: "sms", brief: "", subject: "", body: "", approved: false },
+  fields: [{ key: "body", label: "Message", kind: "ai_content" }],
+  ports: () => OUT,
+  check: (c) => {
+    const issues: { level: "error" | "warning"; message: string }[] = [];
+    if (!c.body) issues.push({ level: "error", message: "Write the message or draft it with AI." });
+    if (c.channel !== "sms" && !c.subject) {
+      issues.push({
+        level: "error",
+        message: c.channel === "email" ? "Add a subject." : "Add a title.",
+      });
+    }
+    if (c.body && !c.approved) {
+      issues.push({
+        level: "error",
+        message: "Review the message and approve it before publishing.",
+      });
+    }
+    return issues;
+  },
+  execute: (ctx: ExecContext<AiContentConfig>): NodeResult => {
+    const c = ctx.config;
+    if (!c.approved || !c.body || (c.channel !== "sms" && !c.subject)) {
+      return { kind: "next", port: "out", detail: { skipped: "not_approved" } };
+    }
+    return {
+      kind: "next",
+      port: "out",
+      detail: { channel: c.channel },
+      effects: [{ kind: "send_message", nodeId: ctx.nodeId, message: aiContentMessage(c) }],
+    };
+  },
+});
+
 /* ------------------------------------------------------------------ roadmap */
 
 type Planned = Omit<PlannedNodeDefinition, "availability">;
@@ -1968,7 +2371,7 @@ const planned: Planned[] = [
     title: "Link click",
     description: "Starts when a tracked link is opened.",
     icon: "Link",
-    phase: 10,
+    phase: 11,
   },
   {
     type: "trigger.form_submission",
@@ -1976,7 +2379,7 @@ const planned: Planned[] = [
     title: "Form submitted",
     description: "Starts when a campaign form is submitted.",
     icon: "FileInput",
-    phase: 10,
+    phase: 11,
   },
   // Customer data
   {
@@ -1985,7 +2388,7 @@ const planned: Planned[] = [
     title: "Registration form",
     description: "Collects name and contact details.",
     icon: "ClipboardList",
-    phase: 10,
+    phase: 11,
   },
   {
     type: "customer.phone",
@@ -1993,7 +2396,7 @@ const planned: Planned[] = [
     title: "Phone number",
     description: "Asks for a phone number.",
     icon: "Phone",
-    phase: 10,
+    phase: 11,
   },
   {
     type: "customer.whatsapp_otp",
@@ -2001,7 +2404,7 @@ const planned: Planned[] = [
     title: "WhatsApp OTP",
     description: "Verifies the phone number with a WhatsApp code.",
     icon: "MessageSquareLock",
-    phase: 10,
+    phase: 11,
   },
   {
     type: "customer.custom_form",
@@ -2009,7 +2412,7 @@ const planned: Planned[] = [
     title: "Custom form",
     description: "Your own questions.",
     icon: "FormInput",
-    phase: 10,
+    phase: 11,
   },
   {
     type: "customer.profile",
@@ -2017,7 +2420,7 @@ const planned: Planned[] = [
     title: "Customer profile",
     description: "Updates profile fields.",
     icon: "IdCard",
-    phase: 10,
+    phase: 11,
   },
   // Engagement
   {
@@ -2026,7 +2429,7 @@ const planned: Planned[] = [
     title: "Quiz",
     description: "A short quiz.",
     icon: "CircleHelp",
-    phase: 10,
+    phase: 11,
   },
   {
     type: "engagement.poll",
@@ -2034,7 +2437,7 @@ const planned: Planned[] = [
     title: "Poll",
     description: "A one-question poll.",
     icon: "Vote",
-    phase: 10,
+    phase: 11,
   },
   {
     type: "engagement.survey",
@@ -2042,7 +2445,7 @@ const planned: Planned[] = [
     title: "Survey",
     description: "A multi-question survey.",
     icon: "ListChecks",
-    phase: 10,
+    phase: 11,
   },
   {
     type: "engagement.contest",
@@ -2050,7 +2453,7 @@ const planned: Planned[] = [
     title: "Contest",
     description: "Entries judged for prizes.",
     icon: "Trophy",
-    phase: 10,
+    phase: 11,
   },
   {
     type: "engagement.treasure_hunt",
@@ -2058,7 +2461,7 @@ const planned: Planned[] = [
     title: "Treasure hunt",
     description: "Clues that lead to shops.",
     icon: "Map",
-    phase: 10,
+    phase: 11,
   },
   {
     type: "engagement.spin_win",
@@ -2066,7 +2469,7 @@ const planned: Planned[] = [
     title: "Spin & win",
     description: "A prize wheel with odds and stock limits.",
     icon: "Disc3",
-    phase: 10,
+    phase: 11,
   },
   {
     type: "engagement.scratch_card",
@@ -2074,7 +2477,7 @@ const planned: Planned[] = [
     title: "Scratch card",
     description: "A digital scratch card.",
     icon: "Ticket",
-    phase: 10,
+    phase: 11,
   },
   {
     type: "engagement.challenge",
@@ -2082,7 +2485,7 @@ const planned: Planned[] = [
     title: "Challenge",
     description: "A task to complete.",
     icon: "Medal",
-    phase: 10,
+    phase: 11,
   },
   {
     type: "engagement.referral",
@@ -2090,7 +2493,7 @@ const planned: Planned[] = [
     title: "Referral",
     description: "Invite friends to join.",
     icon: "Share2",
-    phase: 10,
+    phase: 11,
   },
   // Conditions
   {
@@ -2099,62 +2502,14 @@ const planned: Planned[] = [
     title: "Location check",
     description: "Checks the customer is near a place (with permission).",
     icon: "MapPin",
-    phase: 10,
-  },
-  {
-    type: "condition.campaign_completion",
-    category: "condition",
-    title: "Campaign completed",
-    description: "Splits on another campaign's completion.",
-    icon: "CheckCheck",
-    phase: 10,
+    phase: 11,
   },
   // Rewards
   // Messages
   // Automation
-  {
-    type: "automation.webhook_request",
-    category: "automation",
-    title: "Webhook request",
-    description: "Calls your system with a signed request.",
-    icon: "Send",
-    phase: 10,
-  },
-  {
-    type: "automation.update_customer",
-    category: "automation",
-    title: "Update customer",
-    description: "Changes profile fields.",
-    icon: "UserPen",
-    phase: 10,
-  },
   // AI
-  {
-    type: "ai.content",
-    category: "ai",
-    title: "AI content",
-    description: "Drafts copy for review.",
-    icon: "PenLine",
-    phase: 10,
-  },
   // Analytics
-  {
-    type: "analytics.engagement",
-    category: "analytics",
-    title: "Track engagement",
-    description: "Records an engagement event.",
-    icon: "Activity",
-    phase: 10,
-  },
   // Endings
-  {
-    type: "end.redirect",
-    category: "end",
-    title: "Redirect",
-    description: "Sends the customer to a web page.",
-    icon: "ExternalLink",
-    phase: 10,
-  },
 ];
 
 export function createDefaultRegistry(): NodeRegistry {
@@ -2202,6 +2557,12 @@ export function createDefaultRegistry(): NodeRegistry {
     waitUntil,
     purchaseStatus,
     trackRevenue,
+    webhookRequest,
+    updateCustomer,
+    campaignCompletion,
+    trackEngagement,
+    redirect,
+    aiContent,
   ]) {
     registry.register(def);
   }

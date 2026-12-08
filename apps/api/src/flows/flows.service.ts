@@ -9,8 +9,10 @@ import {
   UnprocessableEntityException,
 } from "@nestjs/common";
 import {
+  customerAttributes,
   customers,
   flowMessages,
+  flowWebhookRequests,
   flowCodes,
   flowRewardGrants,
   rewardClaims,
@@ -95,6 +97,37 @@ export interface WebhookKeyView {
   path: string;
 }
 
+/** A campaign's webhook signing secret, without the secret itself (phase 10). */
+export interface SigningSecretView {
+  configured: boolean;
+  /** Last four characters, to tell secrets apart. */
+  hint: string | null;
+  createdAt: string | null;
+}
+
+/**
+ * "Webhook request" steps sign with the campaign's secret, so a flow that has them can't be
+ * published without one (the calls would all fail).
+ */
+async function signingSecretIssues(
+  tx: Transaction,
+  campaignId: string,
+  graph: FlowGraph,
+): Promise<FlowIssue[]> {
+  const hooks = graph.nodes.filter((n) => n.type === "automation.webhook_request");
+  if (!hooks.length) return [];
+  const r = await tx.execute<{ s: { configured: boolean } | null }>(
+    sql`select public.engage_flow_signing_secret(${campaignId}::uuid) as s`,
+  );
+  if (r.rows[0]?.s?.configured) return [];
+  return hooks.map((n) => ({
+    level: "error" as const,
+    code: "NODE_CHECK" as const,
+    message: "Create the campaign's signing secret (in this step's settings) before publishing.",
+    nodeId: n.id,
+  }));
+}
+
 const hashKey = (key: string) => createHash("sha256").update(key, "utf8").digest("hex");
 const webhookPath = (campaignId: string) => `/public/journeys/${campaignId}/webhook`;
 
@@ -157,6 +190,10 @@ export interface FlowInsights {
    * those choices the AI made (the rest were fallbacks).
    */
   ai?: Record<string, Record<string, { entered: number; completed: number; byAi: number }>>;
+  /** Named engagements recorded by "Track engagement" steps: journeys per name (phase 10). */
+  engagement?: { name: string; journeys: number }[];
+  /** "Webhook request" steps: calls delivered, failed and still being tried (phase 10). */
+  webhooks?: Record<string, { delivered: number; failed: number; pending: number }>;
 }
 
 export interface SegmentStats {
@@ -324,6 +361,8 @@ export class FlowsService {
       }
       const result = validateFlow(flow.graph, { forPublish: true });
       if (!result.ok || !result.graph) throw invalidGraph(result.issues);
+      const secretIssues = await signingSecretIssues(tx, campaignId, result.graph);
+      if (secretIssues.length) throw invalidGraph(secretIssues);
 
       const [latest] = await tx
         .select({
@@ -612,6 +651,36 @@ export class FlowsService {
         .from(flowCodes)
         .where(and(eq(flowCodes.organizationId, tenant.organizationId), eq(flowCodes.runId, runId)))
         .orderBy(flowCodes.seq);
+      // Outcomes only: the address and the body sent are not shown here.
+      const webhooks = await tx
+        .select({
+          nodeId: flowWebhookRequests.nodeId,
+          event: flowWebhookRequests.event,
+          status: flowWebhookRequests.status,
+          attempts: flowWebhookRequests.attempts,
+          responseStatus: flowWebhookRequests.responseStatus,
+          lastError: flowWebhookRequests.lastError,
+          createdAt: flowWebhookRequests.createdAt,
+          completedAt: flowWebhookRequests.completedAt,
+        })
+        .from(flowWebhookRequests)
+        .where(
+          and(
+            eq(flowWebhookRequests.organizationId, tenant.organizationId),
+            eq(flowWebhookRequests.runId, runId),
+          ),
+        );
+      // Profile fields; empty for members without customers.read (row-level security).
+      const attributes = await tx
+        .select({ key: customerAttributes.key, value: customerAttributes.value })
+        .from(customerAttributes)
+        .where(
+          and(
+            eq(customerAttributes.organizationId, tenant.organizationId),
+            eq(customerAttributes.customerId, run.customerId),
+          ),
+        )
+        .orderBy(customerAttributes.key);
       return {
         id: run.id,
         status: run.status,
@@ -637,6 +706,12 @@ export class FlowsService {
           claim: g.claimStatus,
         })),
         codes: codes.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })),
+        webhooks: webhooks.map((w) => ({
+          ...w,
+          createdAt: w.createdAt.toISOString(),
+          completedAt: w.completedAt?.toISOString() ?? null,
+        })),
+        attributes,
       };
     });
   }
@@ -733,6 +808,54 @@ export class FlowsService {
     });
   }
 
+  async signingSecret(
+    user: AuthUser,
+    tenant: TenantAccess,
+    campaignId: string,
+  ): Promise<SigningSecretView> {
+    return this.tx(user, tenant, async (tx) => {
+      await this.campaign(tx, tenant, campaignId);
+      const r = await tx.execute<{ s: SigningSecretView | null }>(
+        sql`select public.engage_flow_signing_secret(${campaignId}::uuid) as s`,
+      );
+      const s = r.rows[0]?.s;
+      return {
+        configured: !!s?.configured,
+        hint: s?.hint ?? null,
+        createdAt: s?.createdAt ?? null,
+      };
+    });
+  }
+
+  /**
+   * Creates the campaign's signing secret for "Webhook request" steps, replacing any earlier
+   * one at once. The secret is returned only here.
+   */
+  async rotateSigningSecret(
+    user: AuthUser,
+    tenant: TenantAccess,
+    meta: RequestMeta,
+    campaignId: string,
+  ): Promise<SigningSecretView & { secret: string }> {
+    return this.tx(user, tenant, async (tx) => {
+      await this.campaign(tx, tenant, campaignId, true);
+      const secret = `whsec_${randomBytes(32).toString("base64url")}`;
+      const r = await tx.execute<{ s: SigningSecretView | null }>(
+        sql`select public.engage_flow_rotate_signing_secret(${campaignId}::uuid, ${secret}) as s`,
+      );
+      const s = r.rows[0]?.s;
+      if (!s) throw new NotFoundException("Campaign not found.");
+      await recordChange(tx, user, meta, {
+        organizationId: tenant.organizationId,
+        type: "campaign_flow.signing_secret_created",
+        targetType: "campaign",
+        targetId: campaignId,
+        eventMetadata: { hint: s.hint },
+      });
+      return { secret, configured: true, hint: s.hint, createdAt: s.createdAt };
+    });
+  }
+
   /** A call to a journey webhook. No sign-in; the key is the proof. */
   async receiveWebhook(
     campaignId: string,
@@ -808,6 +931,7 @@ export class FlowsService {
     const graph = (flow?.graph as FlowGraph | undefined) ?? starterFlow();
     const draft = validateFlow(graph);
     const publish = validateFlow(graph, { forPublish: true });
+    const secretIssues = await signingSecretIssues(tx, campaignId, graph);
     let hasUnpublishedChanges = true;
     if (flow?.publishedVersion) {
       const [published] = await tx
@@ -828,8 +952,8 @@ export class FlowsService {
       hasUnpublishedChanges,
       graph: draft.graph ?? graph,
       // Publish-level issues, so the editor shows what blocks publishing.
-      issues: publish.issues,
-      publishable: publish.ok && !!flow,
+      issues: [...publish.issues, ...secretIssues],
+      publishable: publish.ok && !secretIssues.length && !!flow,
       updatedAt: flow?.updatedAt.toISOString() ?? null,
     };
   }

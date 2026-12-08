@@ -10,6 +10,8 @@ import {
   MessageCircle,
   MessageSquare,
   Route,
+  UserPen,
+  Webhook,
   Workflow,
 } from "lucide-react";
 import Link from "next/link";
@@ -496,6 +498,51 @@ function JourneyBody({ run, graph }: { run: JourneyDetail; graph: FlowGraph | un
               <li key={c.nodeId} className="flex items-center gap-2 text-sm">
                 <Hash className="size-4 shrink-0 text-muted-foreground" />
                 <span className="font-mono">{c.code}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {(run.webhooks?.length ?? 0) > 0 && (
+        <section className="space-y-2">
+          <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+            Webhook calls
+          </h3>
+          <ul className="space-y-1.5">
+            {run.webhooks!.map((w) => (
+              <li key={w.nodeId} className="flex items-start gap-2 text-sm">
+                <Webhook className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <span>
+                  <span className="font-mono text-xs">{w.event}</span>:{" "}
+                  <span className="text-muted-foreground">
+                    {w.status === "delivered"
+                      ? `delivered${w.responseStatus ? ` (${w.responseStatus})` : ""}`
+                      : w.status === "failed"
+                        ? `failed${w.lastError ? ` (${w.lastError.replaceAll("_", " ")})` : ""}${w.responseStatus ? `, HTTP ${w.responseStatus}` : ""}`
+                        : w.status === "expired"
+                          ? "not sent (the journey had moved on)"
+                          : "sending"}
+                    {w.attempts > 1 ? ` · ${w.attempts} attempts` : ""}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {(run.attributes?.length ?? 0) > 0 && (
+        <section className="space-y-2">
+          <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+            Profile fields
+          </h3>
+          <ul className="space-y-1.5">
+            {run.attributes!.map((a) => (
+              <li key={a.key} className="flex items-center gap-2 text-sm">
+                <UserPen className="size-4 shrink-0 text-muted-foreground" />
+                <span className="font-mono text-xs">{a.key}</span>
+                <span className="truncate text-muted-foreground">{a.value}</span>
               </li>
             ))}
           </ul>

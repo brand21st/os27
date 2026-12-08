@@ -93,6 +93,7 @@ export function advanceRun(
     ...facts,
     tags: [...facts.tags],
     ...(facts.segments && { segments: [...facts.segments] }),
+    ...(facts.attributes && { attributes: { ...facts.attributes } }),
   };
   const steps: FlowStep[] = [];
   const effects: FlowEffect[] = [];
@@ -130,6 +131,15 @@ export function advanceRun(
         ...(localFacts.rewardClaims ?? []),
         { rewardId: e.rewardId, status: "pending" },
       ];
+    }
+    if (e.kind === "update_customer") {
+      const attributes = { ...localFacts.attributes };
+      for (const { key, value } of e.set) {
+        if (value) attributes[key] = value;
+        else delete attributes[key];
+      }
+      localFacts.attributes = attributes;
+      localFacts.tags = localFacts.tags.filter((t) => !e.removeTags.includes(t));
     }
     if (e.kind === "change_segment") {
       const current = (localFacts.segments ?? []).filter((id) => id !== e.segmentId);

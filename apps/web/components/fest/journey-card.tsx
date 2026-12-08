@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { CircleCheck, Clock, Hash, PartyPopper, Sparkles } from "lucide-react";
+import { CircleCheck, Clock, ExternalLink, Hash, PartyPopper, Sparkles } from "lucide-react";
 import { useMyJourney } from "@/lib/fest/queries";
 
 const timeFmt = new Intl.DateTimeFormat("en-IN", {
@@ -20,9 +20,11 @@ export function JourneyCard({ campaignId, joined }: { campaignId: string; joined
   const query = useMyJourney(campaignId, joined);
   const journey = query.data?.journey;
   if (!joined || !journey) return null;
-  if (!journey.next && journey.milestones.length === 0 && !journey.thankYou) return null;
+  if (!journey.next && journey.milestones.length === 0 && !journey.thankYou && !journey.redirect) {
+    return null;
+  }
 
-  const { next, milestones, thankYou } = journey;
+  const { next, milestones, thankYou, redirect } = journey;
   const pct = next?.progress
     ? Math.round((Math.min(next.progress.done, next.progress.needed) / next.progress.needed) * 100)
     : null;
@@ -43,6 +45,17 @@ export function JourneyCard({ campaignId, joined }: { campaignId: string; joined
             <p className="mt-1 text-sm text-forest-ink/80">{thankYou.message}</p>
           ) : null}
         </div>
+      ) : null}
+
+      {redirect ? (
+        <a
+          href={redirect.url}
+          rel="noopener noreferrer"
+          className="mt-3 inline-flex items-center gap-2 rounded-full bg-forest px-5 py-2.5 text-sm font-semibold text-white hover:bg-forest/90"
+        >
+          {redirect.label}
+          <ExternalLink className="size-4" aria-hidden />
+        </a>
       ) : null}
 
       {next ? (

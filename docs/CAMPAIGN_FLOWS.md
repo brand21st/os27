@@ -1,6 +1,6 @@
 # Campaign Flow Builder — plan and design
 
-Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5), Phase 3 (rewards, consent and the participant's journey, §6), Phase 4 (messages, §7), Phase 5 (segments, A/B tests and AI recommendations, §8) Phase 6 (push, managed segments and AI steps, §9) Phase 7 (AI segmentation and campaign recommendation, §10) Phase 8 (more triggers, §11) and Phase 9 (rewards and codes, §12, 2026-12-08) implemented on the same branch. The remaining spec steps (link and form triggers, games and forms, outgoing webhooks, customer updates, `ai.content`…) are planned for phase 10.
+Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5), Phase 3 (rewards, consent and the participant's journey, §6), Phase 4 (messages, §7), Phase 5 (segments, A/B tests and AI recommendations, §8) Phase 6 (push, managed segments and AI steps, §9) Phase 7 (AI segmentation and campaign recommendation, §10) Phase 8 (more triggers, §11), Phase 9 (rewards and codes, §12, 2026-12-08) and Phase 10 (automation and outputs, §13, 2026-12-08) implemented on the same branch. The remaining spec steps (link and form triggers, games, forms, location checks…) are planned for phase 11.
 
 This plan is based on the code as it is today (M0–M8). It extends what exists instead of rebuilding it.
 
@@ -99,6 +99,7 @@ fields, validation badges on nodes, and a top bar with save status, undo/redo, v
 | 7     | AI segmentation and AI campaign recommendation steps.                                                                                               |
 | 8     | More triggers: check-in QR scan, manual start, scheduled start, journey webhook and purchases.                                                      |
 | 9     | Rewards and codes: coupon, discount, gift, digital voucher, prize redemption, generated codes, wait until, purchase status and revenue tracking.    |
+| 10    | Automation and outputs: signed outgoing webhooks, customer profile updates, campaign completion, engagement tracking, redirects, AI content.        |
 
 ## 4. Phase 1 node catalogue
 
@@ -536,4 +537,82 @@ day after their journey starts, two in three collect a reward two days after get
 are generated per customer, and revenue adds up in the results.
 
 **Not in this phase.** Outgoing webhook requests, customer updates, location checks, campaign
-completion, link and form triggers, games, forms and `ai.content` (phase 10).
+completion, link and form triggers, games, forms and `ai.content` (phase 10, §13).
+
+## 13. Phase 10: automation and outputs
+
+Migration `20261214090000_flows-phase10.sql` (additive: the `customer_attributes`,
+`flow_signing_secrets` and `flow_webhook_requests` tables, new functions, and create-or-replace of
+`engage_flow_run_json`, `engage_flow_apply`, `engage_flow_event_context` and
+`engage_flow_insights` with the same signatures). Six more steps are live; the remaining 17
+planned steps move to phase 11.
+
+| Step               | Type                            | What it does                                                                                                           |
+| ------------------ | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Webhook request    | `automation.webhook_request`    | POSTs a signed JSON body to the organiser's https address and waits: "Delivered" or "Failed" (after `timeoutMinutes`). |
+| Update customer    | `automation.update_customer`    | Sets or clears up to 5 profile fields and removes tags.                                                                |
+| Campaign completed | `condition.campaign_completion` | "Completed" when the customer completed another campaign's journey; can wait `waitHours` (0-2160) for it.              |
+| Track engagement   | `analytics.engagement`          | Records a named engagement (`flow.engagement`), counted once per journey.                                              |
+| Redirect           | `end.redirect`                  | Ends the journey; the participant's journey card shows a button to an https `url` with `label`.                        |
+| AI content         | `ai.content`                    | Sends an SMS, email or push message that AI drafted in the editor and a person approved.                               |
+
+**Outgoing webhooks.** The step emits `call_webhook`; `engage_flow_request_webhook` queues a row in
+`flow_webhook_requests` (one per run and step) and the run waits for `flow.webhook_done`. The
+worker's `flow-webhooks` job (every `WEBHOOK_INTERVAL_MS`, `WEBHOOK_BATCH` at a time) claims due
+requests with `engage_flow_claim_webhooks`, which returns the campaign's secret and the payload;
+requests whose run moved on are marked `expired`, and a campaign without a secret fails with
+`no_secret`. Each call:
+
+- is a POST of `{id, event, occurredAt, attempt, campaign{id,name}, journey{id,step}, customer{id,
+attributes}}`, plus the customer's name, email and phone only when `includeContact` is on and
+  the customer is active;
+- carries `Engage-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<body>")>`,
+  `Engage-Event` and `Engage-Delivery` (the request id, for de-duplication);
+- must answer 2xx within `WEBHOOK_TIMEOUT_MS` (10 s). 408, 425, 429, 5xx, time-outs and network
+  errors are retried (3 attempts, 30 s then 2 min apart); other 4xx are final (`rejected`), and
+  3xx are never followed (`redirect`).
+
+`engage_flow_webhook_result` records the outcome and, when it is final, emits `flow.webhook_done`
+with `{nodeId, ok, status, reason}`. The worker never logs the address, body or secret, and
+ignores response bodies.
+
+**Private networks.** The editor and the engine accept only https addresses on the default port,
+without credentials, local names (`localhost`, `.local`, `.internal`…) or private IP literals
+(`webhookUrlProblem`). The worker checks again when connecting: a host name that resolves to any
+private, loopback, link-local or metadata address is refused (`blocked_address`), which also
+covers DNS rebinding.
+
+**Signing secret.** One per campaign (`whsec_` + 32 random bytes, base64url), generated by the API,
+shown once and stored in `flow_signing_secrets`, which has no table privileges: only
+`engage_flow_signing_secret` (configured, last 4 characters, created) and
+`engage_flow_rotate_signing_secret` touch it, both checking `campaigns.manage`. A flow with a
+Webhook request step can't be published until the campaign has a secret (an error on the step in
+`GET .../flow` and `POST .../flow/publish`).
+
+**Profile fields.** `customer_attributes` holds short key-value pairs per customer (names
+`^[a-z][a-z0-9_]{0,39}$`, values one line of up to 100 characters, at most 50 per customer).
+Update customer can't change names or contact details. The facts gain `attributes`, and If/else
+rules gain `{fact: "attribute", key, op: is | is_not | set | not_set, value}` (case-insensitive).
+
+**Campaign completed.** The facts gain `completedCampaigns`. `engage_flow_event_context` also
+routes `flow_run.completed` to the customer's journeys in other campaigns that wait for it.
+
+**AI content.** `POST /campaigns/:id/flow/ai/content` (`campaigns.manage`, the organization's AI
+rate limit) sends the channel, the brief and the campaign's name, type and dates to the model,
+never customer data. The answer is checked against the channel's length limits and the allowed
+placeholders, with one repair round; nothing is saved. The organiser edits the draft and ticks
+"approve"; any change to the message clears the approval, and an unapproved step can't be
+published. At run time the step sends exactly the approved text with the same consent and opt-out
+rules as the message steps (a step that somehow isn't approved is skipped). The step isn't offered
+to the flow-design AI.
+
+**Results.** `GET /campaigns/:id/flow/stats` adds `engagement` (journeys per name) and `webhooks`
+(delivered, failed and pending per step). The journey detail adds `webhooks` (outcomes only, no
+address or body) and the customer's `attributes` (empty without `customers.read`).
+
+**Demo mode.** Demo journeys play the new steps through the engine: webhook calls are shown as
+delivered at once (nothing is sent), profile fields and engagement are recorded, and one in three
+customers completes the campaign a "Campaign completed" step waits for, 12 hours in.
+
+**Not in this phase.** Link and form triggers, location checks, games, quizzes, polls, forms and the
+other planned steps (phase 11).

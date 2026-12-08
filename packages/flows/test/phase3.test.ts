@@ -140,6 +140,7 @@ describe("journeyView", () => {
       },
       milestones: [],
       thankYou: null,
+      redirect: null,
     });
   });
 

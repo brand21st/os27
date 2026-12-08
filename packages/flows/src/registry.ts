@@ -81,7 +81,16 @@ export type ConfigField =
   /** 2–4 managed segments, in order (AI segmentation). */
   | { key: string; label: string; kind: "segments"; help?: string }
   /** 2–4 rows of campaign, name and note (AI campaign recommendation). */
-  | { key: string; label: string; kind: "ai_campaigns"; help?: string };
+  | { key: string; label: string; kind: "ai_campaigns"; help?: string }
+  /** One of the organization's other campaigns (phase 10, "Campaign completed"). */
+  | { key: string; label: string; kind: "campaign"; help?: string }
+  /** 1–5 rows of profile field name and value (phase 10, "Update customer"). */
+  | { key: string; label: string; kind: "attributes"; help?: string }
+  /**
+   * The AI content editor (phase 10): channel, brief, "Draft with AI", the editable draft and
+   * the approval box. It edits the whole step's settings.
+   */
+  | { key: string; label: string; kind: "ai_content"; help?: string };
 
 export interface PortDefinition {
   id: string;
@@ -126,7 +135,7 @@ export interface LiveNodeDefinition<S extends z.ZodType = z.ZodType> extends Bas
 export interface PlannedNodeDefinition extends BaseDefinition {
   availability: "planned";
   /** Delivery phase from docs/CAMPAIGN_FLOWS.md. */
-  phase: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+  phase: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
 }
 
 export type NodeDefinition = LiveNodeDefinition | PlannedNodeDefinition;

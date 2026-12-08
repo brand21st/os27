@@ -8,7 +8,9 @@ import { Label } from "@/components/ui/label";
 import { API_BASE_URL } from "@/lib/dashboard/api";
 import {
   useCampaignFlow,
+  useCreateSigningSecret,
   useCreateWebhookKey,
+  useSigningSecret,
   useStartJourneys,
   useWebhookKey,
 } from "@/lib/dashboard/flow-queries";
@@ -47,6 +49,9 @@ export function TriggerPanel({
         readOnly={readOnly}
       />
     );
+  }
+  if (nodeType === "automation.webhook_request") {
+    return <SigningSecretPanel campaignId={campaignId} readOnly={readOnly} />;
   }
   if (PURCHASE_STEPS.has(nodeType)) {
     return <WebhookPanel campaignId={campaignId} purchase step readOnly={readOnly} />;
@@ -259,6 +264,93 @@ function WebhookPanel({
       <p className="text-[11px] text-muted-foreground">
         Calls work once this journey is published.
       </p>
+    </Section>
+  );
+}
+
+/**
+ * The campaign's signing secret for "Webhook request" steps (phase 10). Each call carries
+ * `Engage-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">` so the receiver can
+ * check it came from us. Publishing is blocked until a secret exists.
+ */
+function SigningSecretPanel({ campaignId, readOnly }: { campaignId: string; readOnly: boolean }) {
+  const { demo } = useWorkspace();
+  const secret = useSigningSecret(campaignId);
+  const create = useCreateSigningSecret(campaignId);
+  const [fresh, setFresh] = useState<string | null>(null);
+  const title = "Signing secret";
+
+  if (demo) {
+    return (
+      <Section title={title}>
+        <p className="text-xs text-muted-foreground">
+          Signing secrets need a signed-in workspace. In demo mode, nothing is sent and calls are
+          shown as delivered.
+        </p>
+      </Section>
+    );
+  }
+  return (
+    <Section title={title}>
+      <p className="text-xs text-muted-foreground">
+        Each call is a POST with a JSON body and the header{" "}
+        <code className="rounded bg-muted px-1">Engage-Signature: t=…,v1=…</code>: an HMAC-SHA256 of{" "}
+        <code className="rounded bg-muted px-1">&lt;t&gt;.&lt;body&gt;</code> with this secret.
+        Check it, and reject old timestamps. Answer with a 2xx within 10 seconds; server errors are
+        retried twice. Redirects aren’t followed, and private network addresses are refused.
+      </p>
+      {fresh ? (
+        <div className="space-y-1 rounded-md bg-amber-500/10 p-2">
+          <p className="text-[11px] font-medium text-amber-900">
+            Copy this secret now. It won’t be shown again.
+          </p>
+          <div className="flex items-center gap-1">
+            <code className="min-w-0 flex-1 break-all text-[11px]">{fresh}</code>
+            <CopyButton text={fresh} label="Copy signing secret" />
+          </div>
+        </div>
+      ) : secret.isPending ? (
+        <p className="text-[11px] text-muted-foreground">Checking the secret…</p>
+      ) : secret.isError ? (
+        <p className="text-[11px] text-destructive">
+          {readOnly
+            ? "Only campaign managers can see the secret."
+            : "The secret couldn’t be loaded."}
+        </p>
+      ) : secret.data?.configured ? (
+        <p className="text-[11px] text-muted-foreground">
+          Secret ending <span className="font-mono">…{secret.data.hint}</span>, created{" "}
+          {new Date(secret.data.createdAt!).toLocaleDateString()}.
+        </p>
+      ) : (
+        <p className="text-[11px] text-amber-800">
+          No secret yet. The flow can’t be published until you create one.
+        </p>
+      )}
+      <Button
+        size="sm"
+        variant="outline"
+        className="w-full"
+        disabled={readOnly || create.isPending || secret.isError}
+        onClick={() => {
+          if (
+            secret.data?.configured &&
+            !window.confirm(
+              "Create a new secret? Calls are signed with the new one right away, so update your receiver too.",
+            )
+          ) {
+            return;
+          }
+          create.mutate(undefined, { onSuccess: (r) => setFresh(r.secret) });
+        }}
+      >
+        <KeyRound />
+        {create.isPending
+          ? "Creating…"
+          : secret.data?.configured
+            ? "Replace secret"
+            : "Create secret"}
+      </Button>
     </Section>
   );
 }

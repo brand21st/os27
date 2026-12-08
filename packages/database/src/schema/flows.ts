@@ -2,6 +2,7 @@
 // The SQL is the source of truth; the schema-drift test compares both.
 import {
   bigint,
+  boolean,
   index,
   integer,
   jsonb,
@@ -285,4 +286,59 @@ export const flowAiDecisions = pgTable(
     decidedAt: timestamp("decided_at", { withTimezone: true }),
   },
   (t) => [unique("flow_ai_decisions_run_node_key").on(t.runId, t.nodeId)],
+);
+
+// Phase 10 (20261214090000_flows-phase10.sql): profile fields set by journeys or the team,
+// each campaign's webhook signing secret, and outgoing webhook requests.
+export const customerAttributes = pgTable(
+  "customer_attributes",
+  {
+    organizationId: uuid("organization_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    key: text("key").notNull(),
+    value: text("value").notNull(),
+    source: text("source").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: "customer_attributes_pkey", columns: [t.customerId, t.key] }),
+    index("customer_attributes_org_key_idx").on(t.organizationId, t.key),
+  ],
+);
+
+/** No table access for the app: only definer functions read or write the secret. */
+export const flowSigningSecrets = pgTable("flow_signing_secrets", {
+  campaignId: uuid("campaign_id").primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  secret: text("secret").notNull(),
+  hint: text("hint").notNull(),
+  createdBy: uuid("created_by"),
+  createdAt,
+});
+
+export const flowWebhookRequests = pgTable(
+  "flow_webhook_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    runId: uuid("run_id").notNull(),
+    nodeId: text("node_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    url: text("url").notNull(),
+    event: text("event").notNull(),
+    includeContact: boolean("include_contact").notNull().default(false),
+    status: text("status").notNull().default("queued"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    responseStatus: integer("response_status"),
+    lastError: text("last_error"),
+    createdAt,
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (t) => [
+    unique("flow_webhook_requests_run_node_key").on(t.runId, t.nodeId),
+    index("flow_webhook_requests_campaign_idx").on(t.organizationId, t.campaignId, t.nodeId),
+  ],
 );

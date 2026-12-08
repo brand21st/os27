@@ -82,6 +82,10 @@ export const envSchema = z.object({
   AI_STEP_PER_ORG_HOUR: int(1, 100_000, 500),
   AI_STEP_INTERVAL_MS: int(1000, 600_000, 5000),
   AI_STEP_BATCH: int(1, 100, 10),
+  /** Outgoing "Webhook request" calls (phase 10): how often, how many at once, time limit. */
+  WEBHOOK_INTERVAL_MS: int(1000, 600_000, 5000),
+  WEBHOOK_BATCH: int(1, 100, 20),
+  WEBHOOK_TIMEOUT_MS: int(1000, 30_000, 10_000),
   SHUTDOWN_TIMEOUT_MS: int(1000, 120_000, 25_000),
 });
 

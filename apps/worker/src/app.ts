@@ -17,6 +17,7 @@ import { FlowEngine } from "./flow-engine.js";
 import { LogSender, MessageDispatcher } from "./messages.js";
 import { WebPushSender } from "./push.js";
 import { OutboxRelay } from "./relay.js";
+import { httpsTransport, WebhookRunner } from "./webhooks.js";
 
 export interface WorkerApp {
   relay: OutboxRelay;
@@ -134,6 +135,9 @@ export function createWorkerApp(
     aiLog,
     { perOrgHour: env.AI_STEP_PER_ORG_HOUR },
   );
+  const webhooks = new WebhookRunner(db, httpsTransport(), log.child({ component: "webhooks" }), {
+    timeoutMs: env.WEBHOOK_TIMEOUT_MS,
+  });
   const workers: Worker[] = [];
   let server: Server | null = null;
 
@@ -191,6 +195,7 @@ export function createWorkerApp(
           return messages ? await messages.dispatch(env.MESSAGE_BATCH) : null;
         }
         if (job.name === "flow-ai-steps") return await aiSteps.run(env.AI_STEP_BATCH);
+        if (job.name === "flow-webhooks") return await webhooks.run(env.WEBHOOK_BATCH);
         if (job.name === "flow-timers") {
           const scheduled = await flowEngine.fireSchedules();
           const moved = await flowEngine.processDue(env.FLOW_TIMER_BATCH);
@@ -277,6 +282,11 @@ export function createWorkerApp(
         "flow-ai-steps",
         { every: env.AI_STEP_INTERVAL_MS },
         { name: "flow-ai-steps", data: {} },
+      );
+      await maintenance.upsertJobScheduler(
+        "flow-webhooks",
+        { every: env.WEBHOOK_INTERVAL_MS },
+        { name: "flow-webhooks", data: {} },
       );
       if (messages) {
         await maintenance.upsertJobScheduler(

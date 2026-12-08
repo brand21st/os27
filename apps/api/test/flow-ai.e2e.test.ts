@@ -392,6 +392,45 @@ describe("AI flow design", () => {
     expect(prompt).not.toContain("Rival's mug");
   });
 
+  it("drafts AI content step messages for a person to review (phase 10)", async () => {
+    const draft = (body: unknown, as = "organizer", o = org) =>
+      call("POST", `/campaigns/${campaignId}/flow/ai/content`, { as, org: o, body });
+    fake.queue.push({ subject: "  Last day at the fest  ", body: "Hi {{name}}, pop by today." });
+    const sent = fake.calls.length;
+    const ok = await draft({ channel: "email", brief: "Remind visitors the fest ends today." });
+    expect(ok.status).toBe(200);
+    expect(ok.json).toEqual({
+      subject: "Last day at the fest",
+      body: "Hi {{name}}, pop by today.",
+      model: "test/scripted",
+    });
+    expect(fake.calls[sent]!.tool.name).toBe("submit_message");
+
+    // One repair round: an unknown placeholder and an over-long SMS go back to the model.
+    fake.queue.push({ body: `Hi {{nickname}} ${"x".repeat(300)}` }, { body: "Hi {{name}}!" });
+    const repaired = await draft({ channel: "sms", brief: "A short nudge to come back today." });
+    expect(repaired.json).toMatchObject({ subject: "", body: "Hi {{name}}!" });
+    const repair = fake.calls.at(-1)!.messages.at(-1)!.content as string;
+    expect(repair).toContain("unknown placeholders: nickname");
+    expect(repair).toContain("longer than 300");
+
+    fake.queue.push({ body: "" }, { body: "" });
+    expect(
+      (await draft({ channel: "push", brief: "Tell them about tonight's show." })).status,
+    ).toBe(503);
+
+    const calls = fake.calls.length;
+    expect((await draft({ channel: "fax", brief: "Remind visitors today." })).status).toBe(400);
+    expect((await draft({ channel: "sms", brief: "short" })).status).toBe(400);
+    expect(
+      (await draft({ channel: "sms", brief: "Remind visitors today." }, "sponsor")).status,
+    ).toBe(403);
+    expect(
+      (await draft({ channel: "sms", brief: "Remind visitors today." }, "rival", otherOrg)).status,
+    ).toBe(404);
+    expect(fake.calls.length).toBe(calls);
+  });
+
   it("needs campaigns.manage and stays inside the organization", async () => {
     const body = { brief: "A hunt across three shops." };
     const calls = fake.calls.length;

@@ -298,7 +298,33 @@ function summary(data: StepNode["data"]): string {
     }
     case "analytics.goal":
     case "analytics.conversion":
+    case "analytics.engagement":
       return String(c.name ?? "");
+    case "automation.webhook_request": {
+      try {
+        return c.url ? `POST ${new URL(String(c.url)).host}` : "Add the address";
+      } catch {
+        return "Add the address";
+      }
+    }
+    case "automation.update_customer": {
+      const set = Array.isArray(c.set) ? (c.set as { key: string; value: string }[]) : [];
+      const tags = Array.isArray(c.removeTags) ? (c.removeTags as string[]) : [];
+      return [
+        ...set.map((f) => (f.value ? `${f.key} = ${f.value}` : `clear ${f.key}`)),
+        ...tags.map((t) => `remove #${t}`),
+      ].join(" · ");
+    }
+    case "condition.campaign_completion":
+      return c.campaignId
+        ? `Completed another campaign${Number(c.waitHours) > 0 ? ` · waits ${c.waitHours} h` : ""}`
+        : "Choose a campaign";
+    case "end.redirect":
+      return `“${String(c.label ?? "Continue")}” button`;
+    case "ai.content":
+      return c.approved === true
+        ? `${String(c.channel ?? "sms").toUpperCase()}: ${String(c.subject || c.body || "")}`
+        : "Draft and approve the message";
     default:
       return def(data.type)?.description ?? "";
   }

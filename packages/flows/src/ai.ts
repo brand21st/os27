@@ -14,10 +14,16 @@ export const AI_MAX_QUESTIONS = 3;
 export const AI_TEXT_LIMIT = 2000;
 
 /** Live steps only, as plain data for a prompt. Planned steps are never offered to a model. */
+/**
+ * Steps the flow builder AI may not use: "AI content" needs a person to approve its text in
+ * the editor, and the builder writes message steps' text for the organiser to review anyway.
+ */
+const NOT_FOR_BUILDER = new Set(["ai.content"]);
+
 export function aiCatalogue(registry: NodeRegistry = defaultRegistry) {
   return registry
     .all()
-    .flatMap((d) => (d.availability === "live" ? [d] : []))
+    .flatMap((d) => (d.availability === "live" && !NOT_FOR_BUILDER.has(d.type) ? [d] : []))
     .map((d) => {
       return {
         type: d.type,
