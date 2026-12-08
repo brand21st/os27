@@ -4,9 +4,11 @@ import { createContext, useContext, useEffect, useMemo, type ReactNode } from "r
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth/auth-context";
 import { apiFetch, setApiOrganization } from "@/lib/dashboard/api";
+import type { TeamRole } from "@/lib/dashboard/contracts";
 import { DEMO_ORGS, DEMO_USER, type DemoOrg } from "@/lib/dashboard/demo";
 import { ALL_MODULES, type NavViewer, type OrgType } from "@/lib/dashboard/modules";
 import { PREF, useDemoMode, usePreference } from "@/lib/dashboard/preferences";
+import { BUSINESS_SCOPED, roleAllows, rolesFor } from "@/lib/dashboard/role-views";
 
 export interface Workspace {
   demo: boolean;
@@ -23,6 +25,12 @@ export interface Workspace {
   permissions: ReadonlySet<string>;
   /** Live only: still loading the session, organizations or permissions. */
   loading: boolean;
+  /**
+   * Demo "View as" role (§19). Null in live mode, where the API's permissions apply. Only
+   * shapes the interface: the API enforces every permission.
+   */
+  role: TeamRole | null;
+  setRole: (role: TeamRole) => void;
 }
 
 interface OrgListItem {
@@ -49,6 +57,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [demoOrgId, setDemoOrgId] = usePreference<string>(PREF.demoOrg, DEMO_ORGS[0].id);
   const [liveOrgId, setLiveOrgId] = usePreference<string>(PREF.liveOrg, "");
   const [businessId, setBusinessId] = usePreference<string>(PREF.demoBusiness, "all");
+  const [roleRaw, setRoleRaw] = usePreference<string>(PREF.demoRole, "org_owner");
   const auth = useAuth();
   const qc = useQueryClient();
   const live = !demo && auth.status === "signed-in";
@@ -89,8 +98,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setDemoRaw(on);
       qc.removeQueries();
     };
+    const setRole = (r: TeamRole) => {
+      setRoleRaw(r);
+      setBusinessId("all");
+    };
     if (demo) {
-      const org = DEMO_ORGS.find((o) => o.id === demoOrgId) ?? DEMO_ORGS[0];
+      const base = DEMO_ORGS.find((o) => o.id === demoOrgId) ?? DEMO_ORGS[0];
+      const role: TeamRole = rolesFor(base.type).includes(roleRaw as TeamRole)
+        ? (roleRaw as TeamRole)
+        : "org_owner";
+      // A merchant owner or staff member works inside one business: their selector shows only it.
+      const scoped = BUSINESS_SCOPED.includes(role);
+      const org = scoped ? { ...base, businesses: base.businesses.slice(1, 2) } : base;
       return {
         demo,
         setDemo,
@@ -101,11 +120,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           setDemoOrgId(id);
           setBusinessId("all");
         },
-        businessId,
+        businessId: scoped ? org.businesses[0]!.id : businessId,
         setBusinessId,
-        viewer: { orgType: org.type, permissions: ALL_MODULES.map((m) => m.permission) },
+        viewer: {
+          orgType: org.type,
+          permissions: ALL_MODULES.map((m) => m.permission),
+          allow: (id) => roleAllows(role, id),
+        },
         permissions: NO_PERMISSIONS,
         loading: false,
+        role,
+        setRole,
       };
     }
 
@@ -142,11 +167,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       loading:
         auth.status === "loading" ||
         (live && (orgList.isPending || (!!selected && current.isPending))),
+      role: null,
+      setRole,
     };
   }, [
     demo,
     demoOrgId,
     businessId,
+    roleRaw,
+    setRoleRaw,
     setDemoRaw,
     setDemoOrgId,
     setLiveOrgId,

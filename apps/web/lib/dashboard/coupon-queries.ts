@@ -392,6 +392,7 @@ export function demoCouponRedemptions(orgId: string) {
           customer: x.customer!,
           redeemedAt: x.redeemedAt!,
           location: x.location,
+          verifiedBy: x.verifiedBy,
         })),
     );
 }

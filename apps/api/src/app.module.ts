@@ -13,6 +13,7 @@ import { OrganizationsModule } from "./organizations/organizations.module.js";
 import { QrModule } from "./qr/qr.module.js";
 import { AnalyticsModule } from "./analytics/analytics.module.js";
 import { RewardsModule } from "./rewards/rewards.module.js";
+import { TreasureHuntsModule } from "./treasure-hunts/treasure-hunts.module.js";
 
 @Module({})
 export class AppModule {
@@ -69,6 +70,7 @@ export class AppModule {
         QrModule,
         RewardsModule,
         AnalyticsModule,
+        TreasureHuntsModule,
       ],
     };
   }

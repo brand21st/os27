@@ -49,6 +49,13 @@ export const envSchema = z
      * restart when the API restarts.
      */
     QR_VISITOR_SECRET: z.string().min(32).optional(),
+
+    /** OpenRouter key provisioned by InsForge. Unset = AI features answer 503. */
+    OPENROUTER_API_KEY: z
+      .string()
+      .optional()
+      .transform((value) => value?.trim() || undefined),
+    OPENROUTER_MODEL: z.string().min(1).default("anthropic/claude-opus-5.5"),
   })
   .transform((env) => ({
     ...env,

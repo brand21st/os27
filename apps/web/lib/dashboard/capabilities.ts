@@ -18,6 +18,22 @@ export const LIVE_WRITES = {
   loyalty: { live: false, milestone: "M5" },
   coupons: { live: false, milestone: "M5" },
   customers: { live: false, milestone: "M3" },
+  team: { live: false, milestone: "M3" },
+  settings: { live: false, milestone: "M3" },
+  billing: { live: false, milestone: "Later" },
+  integrations: { live: false, milestone: "Later" },
+  festival: { live: false, milestone: "M7" },
+  contests: { live: false, milestone: "Later" },
+  challenges: { live: false, milestone: "Later" },
+  leaderboards: { live: false, milestone: "M6" },
+  gamification: { live: false, milestone: "Later" },
+  sponsors: { live: false, milestone: "M6" },
+  intelligence: { live: false, milestone: "Later" },
+  automations: { live: false, milestone: "Later" },
+  experiments: { live: false, milestone: "Later" },
+  counter: { live: false, milestone: "M5" },
+  judging: { live: false, milestone: "Later" },
+  platform: { live: false, milestone: "Later" },
 } as const;
 
 export type WriteCapability = keyof typeof LIVE_WRITES;

@@ -227,7 +227,7 @@ export function AiGrowthCard({ className }: { className?: string }) {
       </div>
       <footer className="border-t px-4 py-2.5">
         <Link
-          href="/dashboard/intelligence"
+          href="/dashboard/intelligence?view=opportunities"
           className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
         >
           View recommendations <ChevronRight className="size-3.5" />
