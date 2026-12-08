@@ -10,6 +10,8 @@ import type {
   PlatformOrg,
   PlatformOrgFilters,
   PlatformUsage,
+  PlatformUser,
+  PlatformUserFilters,
   SecurityEvent,
   SecurityFilters,
   SystemHealth,
@@ -20,6 +22,10 @@ import {
   demoPlatformOrg,
   demoPlatformOrgs,
   demoPlatformUsage,
+  demoPlatformUsers,
+  lockDemoUser,
+  revokeDemoSessions,
+  unlockDemoUser,
   demoSecurityEvents,
   demoSystemHealth,
   reactivateDemoOrg,
@@ -35,6 +41,8 @@ import {
  *   GET  /admin/api-monitoring?window POST /admin/organizations/:id/suspend { reason }
  *   GET  /admin/billing               POST /admin/organizations/:id/reactivate
  *   GET  /admin/security-events?q&severity&kind&orgId
+ *   GET  /admin/users?q&status&twoStep  POST /admin/users/:id/lock { reason }
+ *   POST /admin/users/:id/unlock        POST /admin/users/:id/revoke-sessions
  */
 
 const delay = <T>(v: T, ms = 250) => new Promise<T>((r) => setTimeout(() => r(v), ms));
@@ -181,5 +189,61 @@ export function useReactivateOrg() {
       toast.success(`${o.name} reactivated`, demo ? DEMO_NOTE : undefined);
     },
     onError: (e) => toast.error("Couldn’t reactivate it", { description: e.message }),
+  });
+}
+
+export function usePlatformUsers(f: PlatformUserFilters) {
+  const { demo, key } = useMode();
+  return useQuery({
+    queryKey: ["admin-users", key, f],
+    queryFn: () =>
+      demo
+        ? demoCall(() => demoPlatformUsers(f), 150)
+        : apiFetch<{ items: PlatformUser[] }>("/admin/users", {
+            query: {
+              q: f.q,
+              status: f.status === "all" ? undefined : f.status,
+              twoStep: f.twoStep === "all" ? undefined : f.twoStep,
+            },
+          }).then((r) => r.items),
+    placeholderData: keepPreviousData,
+  });
+}
+
+type UserAction =
+  | { kind: "lock"; id: string; reason: string }
+  | { kind: "unlock"; id: string }
+  | { kind: "revoke"; id: string };
+
+const USER_DONE: Record<UserAction["kind"], (u: PlatformUser) => string> = {
+  lock: (u) => `${u.name} locked`,
+  unlock: (u) => `${u.name} unlocked`,
+  revoke: (u) => `${u.name} signed out everywhere`,
+};
+
+export function useUserAction() {
+  const { demo } = useMode();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (a: UserAction) => {
+      if (demo)
+        return demoCall(() =>
+          a.kind === "lock"
+            ? lockDemoUser(a.id, a.reason)
+            : a.kind === "unlock"
+              ? unlockDemoUser(a.id)
+              : revokeDemoSessions(a.id),
+        );
+      const path = a.kind === "revoke" ? "revoke-sessions" : a.kind;
+      return apiFetch<PlatformUser>(`/admin/users/${enc(a.id)}/${path}`, {
+        method: "POST",
+        ...(a.kind === "lock" ? { body: JSON.stringify({ reason: a.reason }) } : {}),
+      });
+    },
+    onSuccess: (u, a) => {
+      for (const k of ["admin-users", "admin-security"]) qc.invalidateQueries({ queryKey: [k] });
+      toast.success(USER_DONE[a.kind](u), demo ? DEMO_NOTE : undefined);
+    },
+    onError: (e) => toast.error("Couldn’t do that", { description: e.message }),
   });
 }
