@@ -5,18 +5,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Controller, useForm, useWatch, type FieldPath } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Construction,
-  Gift,
-  MapPin,
-  Rocket,
-  Save,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Construction, MapPin, Rocket, Save } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -518,7 +510,19 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
             )}
 
             {step === 4 &&
-              (demo ? (
+              (options.loading ? (
+                <Skeleton className="h-32" />
+              ) : options.failed.locations ? (
+                <StatePanel
+                  icon={<MapPin />}
+                  title="Couldn’t load your locations"
+                  actions={
+                    <Button type="button" size="sm" variant="outline" onClick={options.retry}>
+                      Try again
+                    </Button>
+                  }
+                />
+              ) : options.locations.length > 0 ? (
                 <Controller
                   control={control}
                   name="locationIds"
@@ -561,9 +565,21 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
                   )}
                 />
               ) : (
-                <StatePanel icon={<MapPin />} title="No locations to choose from">
-                  Locations come from the businesses module (M3). Add your first location there once
-                  it ships.
+                <StatePanel
+                  icon={<MapPin />}
+                  title="No active locations yet"
+                  actions={
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      nativeButton={false}
+                      render={<Link href="/dashboard/locations" />}
+                    >
+                      Add a location
+                    </Button>
+                  }
+                >
+                  Customers take part at a location. Add one, then come back to this step.
                 </StatePanel>
               ))}
 
@@ -594,10 +610,20 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
                         <legend className="mb-2 text-sm font-medium">
                           Rewards offered in this campaign
                         </legend>
-                        {!demo ? (
-                          <StatePanel icon={<Gift />} title="No rewards to choose from">
-                            Rewards come from the rewards API (M5).
-                          </StatePanel>
+                        {rewards.isPending ? (
+                          <Skeleton className="h-20" />
+                        ) : rewards.error ? (
+                          <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                            Couldn’t load your rewards.
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => rewards.refetch()}
+                            >
+                              Try again
+                            </Button>
+                          </p>
                         ) : list.length === 0 ? (
                           <p className="text-sm text-muted-foreground">
                             No active rewards.{" "}

@@ -61,6 +61,15 @@ export function useQrOptions() {
       hint: l.businessName,
     })) as Option[],
     loading: campaigns.isPending || businesses.isPending || locations.isPending,
+    /** Lists that failed to load; pickers say so instead of looking empty. */
+    failed: {
+      campaigns: !!campaigns.error,
+      businesses: !!businesses.error,
+      locations: !!locations.error,
+    },
+    retry: () => {
+      for (const q of [campaigns, businesses, locations]) if (q.error) q.refetch();
+    },
   };
 }
 
@@ -71,6 +80,8 @@ export function OptionSelect({
   placeholder,
   label,
   invalid,
+  failed,
+  onRetry,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -78,7 +89,21 @@ export function OptionSelect({
   placeholder: string;
   label: string;
   invalid?: boolean;
+  /** The list didn't load. Shown instead of an empty picker. */
+  failed?: boolean;
+  onRetry?: () => void;
 }) {
+  if (failed)
+    return (
+      <p className="flex flex-wrap items-center gap-2 rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground">
+        Couldn’t load the {label.toLowerCase()} list.
+        {onRetry && (
+          <Button type="button" size="sm" variant="outline" onClick={onRetry}>
+            Try again
+          </Button>
+        )}
+      </p>
+    );
   return (
     <Select
       value={value || null}
@@ -297,6 +322,8 @@ export function GenerateQrSheet({
                       value={field.value}
                       onChange={field.onChange}
                       options={opts.campaigns}
+                      failed={opts.failed.campaigns}
+                      onRetry={opts.retry}
                       placeholder="Choose a campaign"
                       invalid={!!errors.campaignId}
                     />
@@ -318,6 +345,8 @@ export function GenerateQrSheet({
                       value={field.value}
                       onChange={field.onChange}
                       options={opts.businesses}
+                      failed={opts.failed.businesses}
+                      onRetry={opts.retry}
                       placeholder="Choose a business"
                       invalid={!!errors.businessId}
                     />
@@ -339,6 +368,8 @@ export function GenerateQrSheet({
                       value={field.value}
                       onChange={field.onChange}
                       options={opts.locations}
+                      failed={opts.failed.locations}
+                      onRetry={opts.retry}
                       placeholder="Choose a location"
                       invalid={!!errors.locationId}
                     />
