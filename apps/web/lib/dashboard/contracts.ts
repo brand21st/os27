@@ -2468,3 +2468,201 @@ export const SponsorInput = z
   });
 export type SponsorInput = z.input<typeof SponsorInput>;
 export type SponsorInputParsed = z.output<typeof SponsorInput>;
+
+/* ---------- Analytics (M6, proposed) ---------- */
+/*
+ * Every figure carries its availability. The API applies the caller's permissions and the
+ * privacy threshold before aggregating; the dashboard never receives customer-level rows here.
+ */
+
+export const ANALYTICS_SECTIONS = [
+  { id: "engagement", label: "Engagement" },
+  { id: "acquisition", label: "Acquisition" },
+  { id: "campaigns", label: "Campaigns" },
+  { id: "qr", label: "QR codes" },
+  { id: "locations", label: "Locations" },
+  { id: "retention", label: "Retention" },
+  { id: "funnels", label: "Funnels" },
+  { id: "journeys", label: "Journeys" },
+  { id: "rewards", label: "Rewards" },
+  { id: "sponsors", label: "Sponsors" },
+] as const;
+export type AnalyticsSection = (typeof ANALYTICS_SECTIONS)[number]["id"];
+
+export const ANALYTICS_SEGMENTS = [
+  { value: "all", label: "All customers" },
+  { value: "new", label: "New (first seen in period)" },
+  { value: "returning", label: "Returning" },
+  { value: "members", label: "Loyalty members" },
+  { value: "lapsed", label: "Lapsed" },
+] as const;
+export type AnalyticsSegment = (typeof ANALYTICS_SEGMENTS)[number]["value"];
+
+export const ANALYTICS_CHANNELS = [
+  { value: "all", label: "All channels" },
+  { value: "qr", label: "QR scan" },
+  { value: "whatsapp", label: "WhatsApp" },
+  { value: "web", label: "Web link" },
+  { value: "referral", label: "Referral" },
+  { value: "staff", label: "Added by staff" },
+] as const;
+export type AnalyticsChannel = (typeof ANALYTICS_CHANNELS)[number]["value"];
+
+export type AnalyticsFilterKey =
+  "range" | "campaign" | "business" | "location" | "segment" | "channel";
+
+export interface AnalyticsFilters {
+  range: DateRange;
+  campaignId: string;
+  businessId: string;
+  locationId: string;
+  segment: AnalyticsSegment;
+  channel: AnalyticsChannel;
+}
+
+export interface AnalyticsFilterOptions {
+  campaigns: { id: string; name: string }[];
+  locations: { id: string; name: string; businessId: string }[];
+}
+
+/** A single figure. `value` is null when unavailable or withheld. */
+export interface AnalyticsStat {
+  key: string;
+  label: string;
+  value: number | null;
+  unit: "count" | "percent" | "minutes" | "inr";
+  availability: Availability;
+  /** Same figure for the previous period of equal length, when comparable. */
+  previous?: number | null;
+  /** How it is measured or why it is missing. */
+  note?: string;
+}
+
+export interface AnalyticsPeriod {
+  from: string;
+  to: string;
+}
+
+export interface EngagementAnalytics {
+  period: AnalyticsPeriod;
+  stats: AnalyticsStat[];
+  daily: { date: string; scans: number; joins: number; visits: number; claims: number }[];
+  /** 7 rows (Mon–Sun) × hours 8–21, verified actions. */
+  heatmap: { day: number; hour: number; count: number }[];
+}
+
+export interface AcquisitionAnalytics {
+  period: AnalyticsPeriod;
+  stats: AnalyticsStat[];
+  daily: { date: string; newCustomers: number }[];
+  byChannel: {
+    channel: Exclude<AnalyticsChannel, "all">;
+    customers: number;
+    availability: Availability;
+  }[];
+  byCampaign: { id: string; name: string; customers: number }[];
+}
+
+export interface CampaignAnalyticsRow {
+  id: string;
+  name: string;
+  status: CampaignStatus;
+  participants: number;
+  engagements: number;
+  verified: number;
+  /** verified ÷ participants, percent. */
+  conversion: number | null;
+  /** Budget per verified action in INR; null without a budget. */
+  costPerVerified: number | null;
+}
+export interface CampaignsAnalytics {
+  period: AnalyticsPeriod;
+  rows: CampaignAnalyticsRow[];
+}
+
+export interface QrAnalyticsRow {
+  id: string;
+  label: string;
+  type: QrType;
+  scans: number;
+  uniqueVisitors: number;
+  /** null when the code type can't verify a visit. */
+  verified: number | null;
+  location: string | null;
+}
+export interface QrSectionAnalytics {
+  period: AnalyticsPeriod;
+  stats: AnalyticsStat[];
+  rows: QrAnalyticsRow[];
+}
+
+export interface LocationAnalyticsRow {
+  id: string;
+  name: string;
+  businessName: string;
+  scans: number | null;
+  verified: number | null;
+  redemptions: number;
+  /** Share of this location's visitors who came back within the period, percent. */
+  repeatRate: number | null;
+}
+export interface LocationsAnalytics {
+  period: AnalyticsPeriod;
+  rows: LocationAnalyticsRow[];
+}
+
+export interface RetentionAnalytics {
+  stats: AnalyticsStat[];
+  /** Weekly cohorts by first verified action; `retained[i]` is percent active in week i. */
+  cohorts: { week: string; size: number; retained: (number | null)[] }[];
+  returningDaily: { date: string; returningPct: number }[];
+}
+
+export interface FunnelAnalytics {
+  period: AnalyticsPeriod;
+  steps: { stage: string; count: number; availability: Availability; note?: string }[];
+}
+
+export interface JourneyAnalytics {
+  period: AnalyticsPeriod;
+  stats: AnalyticsStat[];
+  /** Most common first-three-step paths. */
+  paths: { steps: string[]; customers: number }[];
+  /** Days between first and second verified action. */
+  timeToReturn: { bucket: string; customers: number }[];
+}
+
+export interface RewardAnalytics {
+  period: AnalyticsPeriod;
+  stats: AnalyticsStat[];
+  daily: { date: string; claimed: number; redeemed: number }[];
+  byStatus: { status: ClaimStatus; count: number }[];
+  top: { id: string; name: string; claimed: number; redeemed: number; sponsor: string | null }[];
+}
+
+export interface SponsorAnalytics {
+  rows: {
+    id: string;
+    name: string;
+    status: SponsorStatus;
+    impressions: SponsorReportMetric;
+    participants: SponsorReportMetric;
+    claims: SponsorReportMetric;
+    redeemed: SponsorReportMetric;
+    contributed: number;
+  }[];
+  privacyThreshold: number;
+}
+
+export interface AnalyticsData {
+  engagement: EngagementAnalytics;
+  acquisition: AcquisitionAnalytics;
+  campaigns: CampaignsAnalytics;
+  qr: QrSectionAnalytics;
+  locations: LocationsAnalytics;
+  retention: RetentionAnalytics;
+  funnels: FunnelAnalytics;
+  journeys: JourneyAnalytics;
+  rewards: RewardAnalytics;
+  sponsors: SponsorAnalytics;
+}

@@ -277,7 +277,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Analytics",
         href: "/dashboard/analytics",
         icon: BarChart3,
-        status: "planned",
+        status: "ready",
         milestone: "M6",
         endpoint: "GET /analytics/overview",
         permission: "analytics.read",
