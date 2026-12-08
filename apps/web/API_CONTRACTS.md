@@ -4,12 +4,12 @@ Every call the web app makes goes through `apiFetch` (`lib/dashboard/api.ts`) to
 This file records how those calls line up with the NestJS routes in `apps/api/src` as of
 2026-12-08. It's checked by comparing every `apiFetch` path with every controller route.
 
-**Summary:** 85 calls hit routes the API serves today. 63 calls are proposed contracts for
+**Summary:** 86 calls hit routes the API serves today. 62 calls are proposed contracts for
 modules the API hasn't built yet; those pages show the "not available yet" error state in live
 mode and work in demo mode. Demo mode never calls the API.
 
 Settings, Team, Customers, the Counter, Businesses, Locations, Smart QR codes, Campaigns,
-Rewards, Loyalty, Coupons and Sponsors are fully live: reads and writes go to the API
+Rewards, Loyalty, Coupons, Sponsors and Leaderboards are fully live: reads and writes go to the API
 (`LIVE_WRITES` in `lib/dashboard/capabilities.ts`).
 
 ## The spec's required endpoints
@@ -91,6 +91,15 @@ the existing route.
   and reported as unavailable rather than estimated. Funded rewards are sponsor rewards whose
   sponsor field matches the sponsor's name.
 
+- **Leaderboards:** `/leaderboards` CRUD, `/publish`, `/close` and `/standings`, with
+  `campaigns.read` to see and `campaigns.manage` to change. Only loyalty boards are served: they
+  rank points earned in the period (not adjustments, spending or expiry), with weeks and months
+  in the organisation's time zone. Hunt and challenge sources return `SOURCE_NOT_AVAILABLE`
+  (422) and the builder disables them in live mode. A live board's period and dates are locked
+  (`LEADERBOARD_LOCKED`); closing freezes standings and prize winners in one transaction, and
+  prizes are recorded, not handed out. Standings include `customer` only for staff with
+  `customers.read`; players show as masked names ("Asha M.") or "Player 1234".
+
 ## API routes the dashboard doesn't call
 
 - Customer-side routes used by the festival app and the player app: `/me/*`, `/public/campaigns/:id/rewards`,
@@ -116,5 +125,4 @@ Calls with no API route yet, from the query hooks named in the first column.
 | hunt         | `GET /treasure-hunts`<br>`GET /treasure-hunts/:id`<br>`POST /treasure-hunts/:id/:id`<br>`GET /treasure-hunts/:id/leaderboard`<br>`POST /treasure-hunts/:id/publish`                                                                                                                                                     |
 | integration  | `GET /api-keys`<br>`GET /webhooks/:id`<br>`GET /webhooks/:id/deliveries`<br>`POST /webhooks/:id/deliveries`                                                                                                                                                                                                             |
 | intelligence | `GET /intelligence/answers`<br>`POST /intelligence/answers/:id/proposal`<br>`POST /intelligence/ask`<br>`GET /intelligence/growth-plan`<br>`GET /intelligence/recommendations`<br>`POST /intelligence/recommendations/:id/decision`<br>`GET /intelligence/summary`                                                      |
-| leaderboard  | `GET /leaderboards`                                                                                                                                                                                                                                                                                                     |
 | play         | `POST /public/actions/verify`<br>`POST /public/campaigns/:id/join`<br>`GET /public/campaigns/:id/leaderboard`<br>`GET /public/campaigns/:id/me`<br>`POST /public/campaigns/:id/reward-claim`                                                                                                                            |

@@ -84,6 +84,9 @@ export const DOMAIN_ERROR_STATUS: Record<string, number> = {
   MEMBER_REQUIRED: 422,
   INVALID_QUANTITY: 422,
   CODE_SPACE_EXHAUSTED: 409,
+  // Leaderboards
+  LEADERBOARD_NOT_FOUND: 404,
+  LEADERBOARD_NOT_LIVE: 409,
 };
 
 /** Splits `CODE: message`. Returns null for other messages. */

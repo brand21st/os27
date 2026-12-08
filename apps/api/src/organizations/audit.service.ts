@@ -38,6 +38,7 @@ const CATEGORY_OF: Record<string, string> = {
   coupon: "rewards",
   sponsor: "sponsors",
   sponsor_package: "sponsors",
+  leaderboard: "leaderboards",
   points: "customers",
   customer: "customers",
   consent: "customers",
@@ -63,6 +64,7 @@ const TARGET_LABEL: Record<string, string> = {
   coupon: "Coupon",
   sponsor: "Sponsor",
   sponsor_package: "Sponsorship package",
+  leaderboard: "Leaderboard",
   visit_claim: "Visit request",
   invitation: "Invitation",
   user: "Team member",
@@ -301,6 +303,16 @@ export function summarize(
       return `Updated the sponsorship package ${name}`;
     case "sponsor_package.deleted":
       return `Deleted the sponsorship package ${name}`;
+    case "leaderboard.created":
+      return `Created the leaderboard ${name}`;
+    case "leaderboard.updated":
+      return `Updated the leaderboard ${name}`;
+    case "leaderboard.published":
+      return `Published the leaderboard ${name}`;
+    case "leaderboard.closed":
+      return `Closed the leaderboard ${name} and froze its standings`;
+    case "leaderboard.deleted":
+      return `Deleted the draft leaderboard ${name}`;
     case "points.adjusted":
       return `Adjusted ${name}'s points`;
     default: {

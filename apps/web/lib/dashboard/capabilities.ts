@@ -27,7 +27,7 @@ export const LIVE_WRITES = {
   festival: { live: false, milestone: "M7" },
   contests: { live: false, milestone: "Later" },
   challenges: { live: false, milestone: "Later" },
-  leaderboards: { live: false, milestone: "M6" },
+  leaderboards: { live: true, milestone: "M6" },
   gamification: { live: false, milestone: "Later" },
   sponsors: { live: true, milestone: "M6" },
   intelligence: { live: false, milestone: "Later" },
