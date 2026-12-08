@@ -13,6 +13,9 @@ import {
 } from "recharts";
 import { Check, ChevronRight, Circle, Gift, QrCode, ScanLine, Store, UserPlus } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useOnboarding } from "@/lib/dashboard/onboarding";
+import { roleAllows } from "@/lib/dashboard/role-views";
+import { useWorkspace } from "../workspace-context";
 import type { OverviewResponse } from "@/lib/dashboard/contracts";
 import { CAMPAIGN_TYPE_BY_ID } from "@/lib/dashboard/campaign-types";
 import { formatNumber, relativeTime } from "@/lib/dashboard/format";
@@ -321,39 +324,35 @@ export function CampaignFunnel({
   );
 }
 
-const ONBOARDING = [
-  { label: "Complete business profile", href: "/dashboard/settings" },
-  { label: "Add business location", href: "/dashboard/locations" },
-  { label: "Create first campaign", href: "/dashboard/campaigns/create" },
-  { label: "Generate QR code", href: "/dashboard/qr" },
-  { label: "Configure first reward", href: "/dashboard/rewards" },
-  { label: "Publish campaign", href: "/dashboard/campaigns" },
-  { label: "Monitor customer engagement", href: "/dashboard" },
-];
-
-/** Completion comes from the API (organisation onboarding state); the demo passes a fixed count. */
-export function OnboardingChecklist({ completed }: { completed: number }) {
-  if (completed >= ONBOARDING.length) return null;
+/**
+ * Set-up progress from real workspace data (see lib/dashboard/onboarding.ts). Hidden while it
+ * loads, once everything is done, and for roles that don't set up the organisation.
+ */
+export function OnboardingChecklist() {
+  const { role } = useWorkspace();
+  const o = useOnboarding();
+  if ((role && !roleAllows(role, "campaigns")) || o.loading || o.complete) return null;
   return (
     <Panel
       title="Get set up"
       action={
-        <span className="text-xs text-muted-foreground tabular">
-          {completed} of {ONBOARDING.length} done
-        </span>
+        <Link
+          href="/dashboard/getting-started"
+          className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+        >
+          {o.done} of {o.total} done <ChevronRight className="size-3.5" />
+        </Link>
       }
     >
       <div className="mb-3 h-1.5 overflow-hidden rounded-full bg-muted">
-        <div
-          className="h-full bg-primary"
-          style={{ width: `${(completed / ONBOARDING.length) * 100}%` }}
-        />
+        <div className="h-full bg-primary" style={{ width: `${(o.done / o.total) * 100}%` }} />
       </div>
       <ol className="grid gap-1 sm:grid-cols-2 lg:grid-cols-4">
-        {ONBOARDING.map((step, i) => {
-          const done = i < completed;
+        {o.steps.map((step) => {
+          const done = step.state === "done";
+          const next = o.next?.id === step.id;
           return (
-            <li key={step.label}>
+            <li key={step.id}>
               <Link
                 href={step.href}
                 className={cn(
@@ -362,16 +361,16 @@ export function OnboardingChecklist({ completed }: { completed: number }) {
                 )}
               >
                 {done ? (
-                  <Check className="size-4 shrink-0 text-emerald-600" />
+                  <Check className="size-4 shrink-0 text-emerald-600" aria-label="Done" />
                 ) : (
                   <Circle
                     className={cn(
                       "size-4 shrink-0",
-                      i === completed ? "text-primary" : "text-muted-foreground/50",
+                      next ? "text-primary" : "text-muted-foreground/50",
                     )}
                   />
                 )}
-                <span className={cn(done && "line-through")}>{step.label}</span>
+                <span className={cn(done && "line-through")}>{step.title}</span>
               </Link>
             </li>
           );

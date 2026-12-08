@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { FlaskConical, Moon, Plus, Sun, Monitor, LayoutTemplate } from "lucide-react";
+import { FlaskConical, Moon, Plus, Sun, Monitor, LayoutTemplate, ListChecks } from "lucide-react";
 import {
   CommandDialog,
   Command,
@@ -51,6 +51,12 @@ export function CommandPalette({
             </CommandItem>
             <CommandItem onSelect={() => run(() => router.push("/dashboard/campaigns/templates"))}>
               <LayoutTemplate /> Browse campaign templates
+            </CommandItem>
+            <CommandItem
+              value="Getting started set-up onboarding checklist"
+              onSelect={() => run(() => router.push("/dashboard/getting-started"))}
+            >
+              <ListChecks /> Getting started
             </CommandItem>
             <CommandItem onSelect={() => run(() => setDemo(!demo))}>
               <FlaskConical /> {demo ? "Turn off demo mode" : "Turn on demo mode"}

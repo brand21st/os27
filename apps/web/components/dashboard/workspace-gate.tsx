@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Building2, FlaskConical, KeyRound, Settings2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
@@ -45,6 +46,7 @@ function slugify(name: string) {
 export function CreateOrganization() {
   const qc = useQueryClient();
   const { setOrgId } = useWorkspace();
+  const router = useRouter();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState<"create" | "seed" | null>(null);
   const [step, setStep] = useState<string | null>(null);
@@ -67,6 +69,7 @@ export function CreateOrganization() {
       });
       toast.success(`${name.trim()} created`);
       await done(org.id);
+      router.push("/dashboard/getting-started");
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Couldn't create the organisation");
     } finally {
