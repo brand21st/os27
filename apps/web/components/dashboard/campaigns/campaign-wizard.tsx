@@ -136,10 +136,12 @@ function ChoiceCard({
   );
 }
 
+/** `YYYY-MM-DD` in the user's own timezone (toISOString would give the UTC day). */
 function today(offset = 0) {
   const d = new Date();
   d.setDate(d.getDate() + offset);
-  return d.toISOString().slice(0, 10);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 function configFromSummary(c: CampaignDetail): CampaignConfigInput {
