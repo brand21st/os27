@@ -6,9 +6,12 @@
  * same demo store the Rewards page reads, so both pages agree. Member and pickup codes are what the
  * customer's phone would show; in the product they are generated and checked by the API.
  */
+import { demoCouponStore } from "./coupon-queries";
 import type {
   CounterCustomer,
   CounterEvent,
+  CouponCode,
+  CouponLookup,
   PickupLookup,
   RewardClaim,
   VisitRequest,
@@ -224,6 +227,108 @@ export function redeemDemoPickup(orgId: string, code: string, locationId: string
   return structuredClone(claim);
 }
 
+/* ---------- Coupons ---------- */
+
+/** The manual coupon behind a code, and the single-use code row if it is one. */
+function findCoupon(orgId: string, code: string) {
+  const s = demoCouponStore(orgId);
+  const want = code.trim().toUpperCase();
+  for (const c of s.coupons) {
+    if (c.source.kind !== "manual" || c.kind !== "single_use") continue;
+    const row = (s.codes[c.id] ?? []).find((x) => x.code === want);
+    if (row) return { coupon: c, row, code: want };
+  }
+  const shared = s.coupons
+    .filter((c) => c.source.kind === "manual" && c.kind === "shared" && c.code === want)
+    .sort((a, b) => Number(a.status === "ended") - Number(b.status === "ended"))[0];
+  return shared ? { coupon: shared, row: null, code: want } : null;
+}
+
+type Found = NonNullable<ReturnType<typeof findCoupon>>;
+
+/** Same checks, in the same order, as engage_coupon_problem in the API. */
+function couponProblem(orgId: string, f: Found, locationId: string, customerId: string | null) {
+  const { coupon: c, row } = f;
+  const day = iso(clock).slice(0, 10);
+  const uses = demoCouponStore(orgId).codes[c.id] ?? [];
+  if (c.status === "ended" || row?.status === "void") return "This coupon has ended.";
+  if (row?.status === "redeemed") return "This code has already been used.";
+  if (c.status === "paused") return "This coupon is paused.";
+  if (c.validFrom && day < c.validFrom) return `This coupon starts on ${c.validFrom}.`;
+  if (c.validUntil && day > c.validUntil) return `This coupon expired on ${c.validUntil}.`;
+  const business = demoNetworkSnapshot(orgId).locations.find(
+    (l) => l.id === locationId,
+  )?.businessId;
+  if (c.businesses !== "all" && !c.businesses.some((b) => b.id === business))
+    return "This coupon isn’t valid at this business.";
+  if (c.kind === "shared") {
+    if (c.usageLimit !== null && uses.length >= c.usageLimit)
+      return "This coupon has been used up.";
+    if (customerId && uses.filter((u) => u.customer?.id === customerId).length >= c.perCustomer)
+      return "This customer has already used this coupon the most times allowed.";
+  }
+  return null;
+}
+
+export function lookupDemoCoupon(orgId: string, code: string, locationId: string): CouponLookup {
+  locationOf(orgId, locationId);
+  const f = findCoupon(orgId, code);
+  if (!f) throw new Error("No coupon has that code.");
+  const c = f.coupon;
+  const uses = (demoCouponStore(orgId).codes[c.id] ?? []).length;
+  return structuredClone({
+    code: f.code,
+    coupon: {
+      id: c.id,
+      name: c.name,
+      kind: c.kind,
+      discount: c.discount,
+      validUntil: c.validUntil,
+      perCustomer: c.perCustomer,
+    },
+    usesLeft:
+      c.kind === "shared" && c.usageLimit !== null ? Math.max(c.usageLimit - uses, 0) : null,
+    needsMember: c.kind === "shared",
+    problem: couponProblem(orgId, f, locationId, null),
+  });
+}
+
+export function redeemDemoCoupon(
+  orgId: string,
+  code: string,
+  locationId: string,
+  member: string | null,
+) {
+  const loc = locationOf(orgId, locationId);
+  const f = findCoupon(orgId, code);
+  if (!f) throw new Error("No coupon has that code.");
+  const customer = member ? lookupDemoMember(orgId, member, locationId) : null;
+  if (f.coupon.kind === "shared" && !customer)
+    throw new Error("Enter the customer’s member code to use a shared coupon.");
+  const problem = couponProblem(orgId, f, locationId, customer?.id ?? null);
+  if (problem) throw new Error(problem);
+  const used: Partial<CouponCode> = {
+    status: "redeemed",
+    customer: customer ? { id: customer.id, label: customer.label } : null,
+    redeemedAt: iso(now()),
+    location: loc,
+    verifiedBy: STAFF_NAME,
+  };
+  if (f.row) Object.assign(f.row, used);
+  else
+    (demoCouponStore(orgId).codes[f.coupon.id] ??= []).unshift({
+      code: f.code,
+      issuedAt: used.redeemedAt!,
+      ...(used as Omit<CouponCode, "code" | "issuedAt">),
+    });
+  log(orgId, {
+    kind: "coupon_redeemed",
+    summary: `Accepted ${f.coupon.name}${customer ? ` from ${customer.label}` : ""}`,
+    location: loc,
+  });
+  return { coupon: { id: f.coupon.id, name: f.coupon.name } };
+}
+
 /* ---------- Activity ---------- */
 
 export function demoCounterActivity(orgId: string, locationId: string | null): CounterEvent[] {
@@ -246,11 +351,27 @@ export function demoSampleCodes(orgId: string, locationId: string) {
   const members = demoCustomers(orgId)
     .slice(0, 2)
     .map((c) => ({ code: memberCode(c.id), what: c.label }));
+  const coupons = demoCouponStore(orgId)
+    .coupons.flatMap((c) => {
+      const f =
+        c.kind === "shared"
+          ? findCoupon(orgId, c.code)
+          : findCoupon(
+              orgId,
+              (demoCouponStore(orgId).codes[c.id] ?? []).find((x) => x.status === "issued")?.code ??
+                "",
+            );
+      return f && f.coupon.id === c.id && couponProblem(orgId, f, locationId, null) === null
+        ? [{ code: f.code, what: c.name }]
+        : [];
+    })
+    .slice(0, 3);
   return {
     pickups: used
       ? [...pickups, { code: pickupCode(used.id), what: "Already handed over" }]
       : pickups,
     members,
+    coupons,
   };
 }
 

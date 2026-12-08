@@ -373,6 +373,11 @@ export function useExportCodes() {
   });
 }
 
+/** The demo coupon store itself, so the demo counter can accept codes from it. */
+export function demoCouponStore(orgId: string): DemoCouponsState {
+  return demoState(orgId);
+}
+
 /** Read-only view of the demo coupons, for other demo stores (e.g. campaign links). */
 export function demoCouponsSnapshot(orgId: string): readonly DemoCouponsState["coupons"][number][] {
   return demoState(orgId).coupons;

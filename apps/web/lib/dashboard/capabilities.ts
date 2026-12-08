@@ -16,7 +16,9 @@ export const LIVE_WRITES = {
   hunts: { live: false, milestone: "M4" },
   rewards: { live: true, milestone: "M5" },
   loyalty: { live: true, milestone: "M5" },
-  coupons: { live: false, milestone: "M5" },
+  coupons: { live: true, milestone: "M5" },
+  /** Coupon QR codes open the customer coupon page in the festival app, not built yet. */
+  couponQr: { live: false, milestone: "M7" },
   customers: { live: true, milestone: "M3" },
   team: { live: true, milestone: "M3" },
   settings: { live: true, milestone: "M3" },

@@ -1091,8 +1091,9 @@ export type LoyaltyInput = z.input<typeof LoyaltyInput>;
 export type LoyaltyInputParsed = z.output<typeof LoyaltyInput>;
 
 /* ---------------- Coupons (M5) ----------------
- * Proposed. Codes are generated and validated by the API; a code is redeemed by inserting a
+ * Served. Codes are generated and validated by the API; a code is redeemed by inserting a
  * unique redemption row in the same transaction, so a single-use code can't be used twice.
+ * Staff accept codes on the Counter page (POST /counter/coupon-redemptions).
  */
 
 export const CouponKind = z.enum(["single_use", "shared"]);
@@ -3117,6 +3118,25 @@ export interface CounterCustomer {
   checkedInToday: boolean;
 }
 
+/** A coupon code typed at the counter (GET /counter/coupons/:code?locationId). */
+export interface CouponLookup {
+  code: string;
+  coupon: {
+    id: string;
+    name: string;
+    kind: CouponKind;
+    discount: CouponSummary["discount"];
+    validUntil: string | null;
+    perCustomer: number;
+  };
+  /** Shared codes with a total limit: uses left. */
+  usesLeft: number | null;
+  /** Shared codes need the customer's member code, so the per-customer limit holds. */
+  needsMember: boolean;
+  /** Why it can't be accepted here, or null. */
+  problem: string | null;
+}
+
 export interface PickupLookup {
   code: string;
   claim: RewardClaim;
@@ -3129,7 +3149,7 @@ export interface PickupLookup {
 export interface CounterEvent {
   id: string;
   at: string;
-  kind: "visit_confirmed" | "visit_rejected" | "check_in" | "redeemed";
+  kind: "visit_confirmed" | "visit_rejected" | "check_in" | "redeemed" | "coupon_redeemed";
   summary: string;
   by: string;
   location: { id: string; name: string };

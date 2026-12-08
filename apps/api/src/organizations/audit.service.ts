@@ -35,6 +35,7 @@ const CATEGORY_OF: Record<string, string> = {
   reward: "rewards",
   reward_claim: "rewards",
   loyalty: "rewards",
+  coupon: "rewards",
   points: "customers",
   customer: "customers",
   consent: "customers",
@@ -57,6 +58,7 @@ const TARGET_LABEL: Record<string, string> = {
   qr_code: "QR code",
   reward: "Reward",
   reward_claim: "Reward claim",
+  coupon: "Coupon",
   visit_claim: "Visit request",
   invitation: "Invitation",
   user: "Team member",
@@ -267,6 +269,16 @@ export function summarize(
       return `Set up the loyalty programme ${String(m.name ?? "")}`.trim();
     case "loyalty.updated":
       return "Updated the loyalty programme";
+    case "coupon.created":
+      return `Created the coupon ${name}`;
+    case "coupon.paused":
+      return `Paused the coupon ${name}`;
+    case "coupon.resumed":
+      return `Resumed the coupon ${name}`;
+    case "coupon.ended":
+      return `Ended the coupon ${name}`;
+    case "coupon.codes_issued":
+      return `Added ${Number(m.quantity ?? 0).toLocaleString("en-IN")} codes to ${name}`;
     case "points.adjusted":
       return `Adjusted ${name}'s points`;
     default: {

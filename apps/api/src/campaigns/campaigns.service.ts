@@ -129,7 +129,7 @@ export class CampaignsService {
 
   /**
    * What depends on this campaign: its QR codes (including its checkpoints' codes) and the
-   * rewards it offers or that require joining it. Hunts and coupons are listed once those
+   * rewards it offers or that require joining it, and coupons tied to it. Hunts are listed once those
    * modules exist; until then the lists are empty rather than invented.
    */
   async links(user: AuthUser, tenant: TenantAccess, id: string) {
@@ -170,6 +170,16 @@ export class CampaignsService {
               select 1 from jsonb_array_elements(r.eligibility -> 'rules') rule
               where rule ->> 'type' = 'campaign_joined' and rule ->> 'refId' = ${id}))
         order by r.name`);
+      // Row-level security hides coupons from callers who can't read rewards.
+      const coupons = await tx.execute<{
+        id: string;
+        name: string;
+        code: string;
+        status: string;
+      }>(sql`
+        select c.id, c.name, c.code, c.status from public.coupons c
+        where c.organization_id = ${tenant.organizationId}::uuid and c.campaign_id = ${id}::uuid
+        order by c.created_at desc`);
       return {
         hunts: [] as { id: string; name: string; status: string }[],
         qrCodes: qr.rows.map((q) => ({ ...q, scans: withScans ? q.scans : null })),
@@ -179,7 +189,7 @@ export class CampaignsService {
           status: r.status,
           via: r.configured ? ("config" as const) : ("eligibility" as const),
         })),
-        coupons: [] as { id: string; name: string; code: string; status: string }[],
+        coupons: coupons.rows,
       };
     });
   }

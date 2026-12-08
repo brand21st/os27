@@ -44,6 +44,7 @@ type SummaryRow = {
   earned: number | null;
   visits: number;
   claims: number;
+  coupons: number;
   email_ok: boolean;
   sms_ok: boolean;
   whatsapp_ok: boolean;
@@ -71,6 +72,8 @@ const summarySql = (org: string, extra: SQL = sql``) => sql`
          case when w.customer_id is not null
               then public.engage_loyalty_tier(c.organization_id, c.id) end as tier,
          coalesce(v.n, 0)::int as visits, coalesce(rc.n, 0)::int as claims,
+         (select count(*)::int from public.coupon_redemptions cr
+           where cr.organization_id = c.organization_id and cr.customer_id = c.id) as coupons,
          coalesce(cc.email_ok, false) as email_ok,
          coalesce(cc.sms_ok, false) as sms_ok,
          coalesce(cc.whatsapp_ok, false) as whatsapp_ok
@@ -294,6 +297,14 @@ export class CustomersService {
           join public.rewards rw on rw.organization_id = r.organization_id and rw.id = r.reward_id
           where r.organization_id = ${org} and r.customer_id = ${id} and r.status = 'cancelled'
           union all
+          select 'coupon-' || cr.id, cr.redeemed_at, 'coupon_redeemed', 'Used ' || cp.name,
+                 lo.name, null, '/dashboard/coupons/' || cp.id
+          from public.coupon_redemptions cr
+          join public.coupons cp on cp.id = cr.coupon_id
+          left join public.locations lo
+            on lo.organization_id = cr.organization_id and lo.id = cr.location_id
+          where cr.organization_id = ${org} and cr.customer_id = ${id}
+          union all
           select 'consent-' || k.id, k.recorded_at, 'consent',
                  case when k.status = 'granted' then 'Opted in to ' else 'Opted out of ' end ||
                  case k.purpose when 'marketing_email' then 'email'
@@ -395,7 +406,7 @@ function toSummary(r: SummaryRow): CustomerSummaryView {
             balance: r.balance,
             earned: r.earned ?? 0,
           },
-    counts: { verifiedActions: r.visits, rewardsClaimed: r.claims, couponsRedeemed: 0 },
+    counts: { verifiedActions: r.visits, rewardsClaimed: r.claims, couponsRedeemed: r.coupons },
     consent: { email: r.email_ok, sms: r.sms_ok, whatsapp: r.whatsapp_ok },
   };
 }

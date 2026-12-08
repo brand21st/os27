@@ -224,7 +224,7 @@ export function GenerateQrSheet({
 }) {
   const create = useCreateQr();
   const can = useCanWrite("qr");
-  const coupons = useCanWrite("coupons");
+  const coupons = useCanWrite("couponQr");
   const opts = useQrOptions();
   const { register, control, handleSubmit, reset, setValue, formState } = useForm<QrInput>({
     resolver: zodResolver(QrInput),
@@ -285,7 +285,7 @@ export function GenerateQrSheet({
               >
                 {QR_TYPE_ORDER.map((t) => {
                   const { label, icon: Icon, description } = QR_TYPES[t];
-                  // Coupon codes open the coupon page, which ships with the coupons module.
+                  // Coupon codes open the customer coupon page, which isn’t built yet.
                   const off = t === "coupon" && !coupons.allowed;
                   return (
                     <label
@@ -306,7 +306,7 @@ export function GenerateQrSheet({
                       <span>
                         <span className="block font-medium">{label}</span>
                         <span className="block text-xs text-muted-foreground">
-                          {off ? "Available once coupons are live." : description}
+                          {off ? "Available once the customer coupon page is live." : description}
                         </span>
                       </span>
                     </label>

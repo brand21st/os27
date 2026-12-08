@@ -111,9 +111,10 @@ export class QrService {
 
   async create(user: AuthUser, tenant: TenantAccess, meta: RequestMeta, body: CreateQrBody) {
     if (body.type === "coupon") {
-      // Coupon codes open the coupon page, which ships with the coupons module.
+      // Coupon codes open the customer coupon page in the festival app, which isn't built yet.
+      // Staff can accept coupon codes at the counter today.
       throw new UnprocessableEntityException(
-        "Coupon QR codes are available once coupons are live.",
+        "Coupon QR codes are available once the customer coupon page is live.",
         { errorCode: "FEATURE_NOT_AVAILABLE" },
       );
     }

@@ -4,12 +4,12 @@ Every call the web app makes goes through `apiFetch` (`lib/dashboard/api.ts`) to
 This file records how those calls line up with the NestJS routes in `apps/api/src` as of
 2026-12-08. It's checked by comparing every `apiFetch` path with every controller route.
 
-**Summary:** 70 calls hit routes the API serves today. 76 calls are proposed contracts for
+**Summary:** 80 calls hit routes the API serves today. 68 calls are proposed contracts for
 modules the API hasn't built yet; those pages show the "not available yet" error state in live
 mode and work in demo mode. Demo mode never calls the API.
 
 Settings, Team, Customers, the Counter, Businesses, Locations, Smart QR codes, Campaigns,
-Rewards and Loyalty are fully live: reads and writes go to the API (`LIVE_WRITES` in
+Rewards, Loyalty and Coupons are fully live: reads and writes go to the API (`LIVE_WRITES` in
 `lib/dashboard/capabilities.ts`).
 
 ## The spec's required endpoints
@@ -53,13 +53,20 @@ the existing route.
   the older `/businesses/:id/members/:businessMemberId` routes still work.
 - **Invitation emails:** need SMTP. Until then `POST /invitations` and `/invitations/:id/resend`
   return `acceptUrl` once, and the dashboard shows it with a copy button.
+- **Coupons:** managed with `rewards.read`/`rewards.manage`; staff accept codes at the counter
+  with `GET /counter/coupons/:code?locationId` and `POST /counter/coupon-redemptions
+{ code, locationId, memberCode }`. Shared codes need the customer's member code
+  (`MEMBER_REQUIRED`, 422) so the per-customer limit holds. Minimum spend is shown to staff, not
+  checked, because bills aren't recorded. `GET /coupons?kind=reward` is empty: discount rewards
+  are still handed over as reward pickups.
 - **Coupon QR codes:** `POST /qr-codes` refuses `type: "coupon"` with `FEATURE_NOT_AVAILABLE`
-  (422) until coupons ship; the QR form disables that type in live mode.
+  (422) until the customer coupon page in the festival app is built; the QR form disables that
+  type in live mode (`couponQr` in `LIVE_WRITES`).
 - **Reward eligibility:** the server evaluates points balance, verified visits, businesses visited
   and campaign joined. Purchases, hunts and tiers return `CONDITION_NOT_AVAILABLE`, and the form
   only offers the four in live mode.
-- **Campaign links:** `GET /campaigns/:id/links` returns QR codes and rewards; `hunts` and
-  `coupons` are empty until those modules ship.
+- **Campaign links:** `GET /campaigns/:id/links` returns QR codes, rewards and coupons; `hunts`
+  is empty until that module ships.
 - **Loyalty:** `GET /loyalty/program` returns `null` until a programme is saved, then the
   programme with live tier member counts, 30-day points totals and `availableEvents`. `PUT`
   refuses an enabled `verified_purchase` rule with `RULE_NOT_AVAILABLE` (422) until purchases
@@ -67,7 +74,7 @@ the existing route.
   ledger, so customers, the counter and the tier filter use them at once. Rule points and tier
   bonuses are ledger entries (`loyalty_rule`, `tier_bonus`); the worker's daily `expire-points`
   job writes `expiry` entries. Customers return `loyalty.tierId`/`tierName` as null when the
-  organisation has no programme; `counts.couponsRedeemed` is 0 until coupons ship.
+  organisation has no programme. `counts.couponsRedeemed` counts the customer's coupon uses.
 
 ## API routes the dashboard doesn't call
 
@@ -89,7 +96,6 @@ Calls with no API route yet, from the query hooks named in the first column.
 | billing      | `GET /billing`                                                                                                                                                                                                                                                                                                          |
 | challenge    | `GET /challenges`                                                                                                                                                                                                                                                                                                       |
 | contest      | `GET /contests`                                                                                                                                                                                                                                                                                                         |
-| coupon       | `GET /coupons`<br>`POST /coupons`<br>`GET /coupons/:id`<br>`GET /coupons/:id/analytics`<br>`GET /coupons/:id/codes`<br>`POST /coupons/:id/codes`<br>`GET /coupons/:id/codes/export`<br>`POST /coupons/:id/status`                                                                                                       |
 | experiment   | `GET /experiments`<br>`GET /experiments/:id`<br>`POST /experiments/:id/start`<br>`POST /experiments/:id/stop`<br>`GET /experiments/options`                                                                                                                                                                             |
 | gamification | `GET /achievements`<br>`GET /gamification/overview`<br>`PUT /gamification/settings`                                                                                                                                                                                                                                     |
 | hunt         | `GET /treasure-hunts`<br>`GET /treasure-hunts/:id`<br>`POST /treasure-hunts/:id/:id`<br>`GET /treasure-hunts/:id/leaderboard`<br>`POST /treasure-hunts/:id/publish`                                                                                                                                                     |

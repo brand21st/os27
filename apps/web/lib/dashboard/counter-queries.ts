@@ -4,14 +4,22 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspace } from "@/components/dashboard/workspace-context";
 import { apiFetch } from "./api";
-import type { CounterCustomer, CounterEvent, PickupLookup, VisitRequest } from "./contracts";
+import type {
+  CounterCustomer,
+  CounterEvent,
+  CouponLookup,
+  PickupLookup,
+  VisitRequest,
+} from "./contracts";
 import {
   checkInDemo,
   decideDemoVisit,
   demoCounterActivity,
   demoVisitQueue,
+  lookupDemoCoupon,
   lookupDemoMember,
   lookupDemoPickup,
+  redeemDemoCoupon,
   redeemDemoPickup,
 } from "./demo-counter";
 
@@ -21,6 +29,7 @@ import {
  *   GET  /counter/visits?locationId           POST /visit-claims/:id/(confirm|reject) { reason }
  *   GET  /counter/members/:code?locationId    POST /counter/check-ins { code, locationId }
  *   GET  /redemptions/lookup?code&locationId  POST /redemptions { staffCode, locationId }
+ *   GET  /counter/coupons/:code?locationId    POST /counter/coupon-redemptions { code, locationId, memberCode }
  *   GET  /counter/activity?locationId
  * Redeeming is atomic and idempotent per claim, so a code can't be accepted twice.
  */
@@ -162,5 +171,46 @@ export function useRedeemPickup() {
       toast.success(`${v.reward} handed over`, demo ? DEMO_NOTE : undefined);
     },
     onError: (e) => toast.error("Couldn’t redeem it", { description: e.message }),
+  });
+}
+
+export function useLookupCoupon() {
+  const { demo, orgId } = useMode();
+  return useMutation({
+    mutationFn: (v: { code: string; locationId: string }) =>
+      demo
+        ? demoCall(() => lookupDemoCoupon(orgId, v.code, v.locationId), 200)
+        : apiFetch<CouponLookup>(`/counter/coupons/${enc(v.code)}`, {
+            query: { locationId: v.locationId },
+          }),
+  });
+}
+
+export function useRedeemCoupon() {
+  const { demo, orgId } = useMode();
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (v: {
+      code: string;
+      locationId: string;
+      memberCode: string | null;
+      name: string;
+    }) =>
+      demo
+        ? demoCall(() => redeemDemoCoupon(orgId, v.code, v.locationId, v.memberCode))
+        : apiFetch<unknown>("/counter/coupon-redemptions", {
+            method: "POST",
+            body: JSON.stringify({
+              code: v.code,
+              locationId: v.locationId,
+              memberCode: v.memberCode,
+            }),
+            headers: { "Idempotency-Key": crypto.randomUUID() },
+          }),
+    onSuccess: (_r, v) => {
+      invalidate("coupons", "coupon", "coupon-codes", "coupon-analytics", "customers", "customer");
+      toast.success(`${v.name} accepted`, demo ? DEMO_NOTE : undefined);
+    },
+    onError: (e) => toast.error("Couldn’t accept the coupon", { description: e.message }),
   });
 }
