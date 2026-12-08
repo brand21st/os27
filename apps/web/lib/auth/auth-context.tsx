@@ -24,13 +24,15 @@ type Status = "loading" | "signed-in" | "signed-out" | "unconfigured";
 interface AuthValue {
   status: Status;
   user: SignedInUser | null;
-  signIn(email: string, password: string): Promise<{ error?: string }>;
+  signIn(email: string, password: string): Promise<{ error?: string; verify?: boolean }>;
   signUp(
     name: string,
     email: string,
     password: string,
+    redirectTo?: string,
   ): Promise<{ error?: string; verify?: boolean }>;
   verifyEmail(email: string, code: string): Promise<{ error?: string }>;
+  resendVerification(email: string, redirectTo?: string): Promise<{ error?: string }>;
   signInWithGoogle(next: string): Promise<{ error?: string }>;
   signOut(): Promise<void>;
 }
@@ -53,6 +55,10 @@ const toUser = (u: SdkUser): SignedInUser => ({
 
 const message = (e: { message?: string } | null | undefined, fallback: string) =>
   e?.message || fallback;
+
+/** InsForge refuses password sign-in until the address is verified (403, "...verif..."). */
+const needsVerification = (e: { message?: string; statusCode?: number; error?: string } | null) =>
+  Boolean(e) && (e!.statusCode === 403 || /verif/i.test(`${e!.error ?? ""} ${e!.message ?? ""}`));
 
 /**
  * InsForge sign-in for the whole web app. The SDK keeps the access token in memory and
@@ -93,14 +99,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       async signIn(email, password) {
         const { data, error } = await getInsforge().auth.signInWithPassword({ email, password });
+        if (error && needsVerification(error)) return { verify: true };
         if (error || !data) return { error: message(error, "Couldn't sign you in.") };
         setUser(toUser(data.user as SdkUser));
         setStatus("signed-in");
         qc.removeQueries();
         return {};
       },
-      async signUp(name, email, password) {
-        const { data, error } = await getInsforge().auth.signUp({ name, email, password });
+      async signUp(name, email, password, redirectTo) {
+        const { data, error } = await getInsforge().auth.signUp({
+          name,
+          email,
+          password,
+          ...(redirectTo ? { redirectTo } : {}),
+        });
         if (error || !data) return { error: message(error, "Couldn't create your account.") };
         if (data.requireEmailVerification || !data.accessToken) return { verify: true };
         await load();
@@ -111,6 +123,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (error || !data) return { error: message(error, "That code didn't work.") };
         await load();
         return {};
+      },
+      async resendVerification(email, redirectTo) {
+        const { error } = await getInsforge().auth.resendVerificationEmail({
+          email,
+          ...(redirectTo ? { redirectTo } : {}),
+        });
+        return error ? { error: message(error, "Couldn't send a new code.") } : {};
       },
       async signInWithGoogle(next) {
         const redirectTo = `${window.location.origin}${next.startsWith("/") ? next : "/"}`;

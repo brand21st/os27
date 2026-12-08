@@ -276,7 +276,7 @@ function ProfileMenu({ onShowShortcuts }: { onShowShortcuts: () => void }) {
             <LogOut /> Sign out
           </DropdownMenuItem>
         ) : (
-          <DropdownMenuItem render={<Link href="/sign-in?next=/dashboard" />}>
+          <DropdownMenuItem render={<Link href="/login?next=/dashboard" />}>
             <LogIn /> Sign in
           </DropdownMenuItem>
         )}
