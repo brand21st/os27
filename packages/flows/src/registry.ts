@@ -51,8 +51,11 @@ export type ConfigField =
   | { key: string; label: string; kind: "datetime"; help?: string }
   | { key: string; label: string; kind: "list"; placeholder?: string; help?: string }
   | { key: string; label: string; kind: "rules"; help?: string }
-  /** One of the organization's rewards (the editor shows a picker). */
-  | { key: string; label: string; kind: "reward"; help?: string }
+  /**
+   * One of the organization's rewards (the editor shows a picker). `rewardTypes`: only rewards
+   * of these types (phase 9 reward steps).
+   */
+  | { key: string; label: string; kind: "reward"; help?: string; rewardTypes?: string[] }
   /** Checkpoints of this campaign (the editor shows a multi-select). */
   | { key: string; label: string; kind: "checkpoints"; help?: string }
   /**
@@ -123,7 +126,7 @@ export interface LiveNodeDefinition<S extends z.ZodType = z.ZodType> extends Bas
 export interface PlannedNodeDefinition extends BaseDefinition {
   availability: "planned";
   /** Delivery phase from docs/CAMPAIGN_FLOWS.md. */
-  phase: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+  phase: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 }
 
 export type NodeDefinition = LiveNodeDefinition | PlannedNodeDefinition;

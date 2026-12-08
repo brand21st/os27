@@ -15,7 +15,18 @@ import {
 import { useWorkspace } from "../workspace-context";
 import { SegmentPicker } from "./step-pickers";
 
-/** Extra controls for triggers that someone has to set in motion (phase 8). */
+/** Steps that use purchases reported through the journey webhook (phase 9). */
+const PURCHASE_STEPS = new Set([
+  "condition.purchase_status",
+  "analytics.revenue",
+  "reward.coupon",
+  "reward.discount",
+]);
+
+/**
+ * Extra controls for triggers that someone has to set in motion (phase 8), and the purchase
+ * webhook for steps that use reported purchases (phase 9).
+ */
 export function TriggerPanel({
   campaignId,
   nodeType,
@@ -36,6 +47,9 @@ export function TriggerPanel({
         readOnly={readOnly}
       />
     );
+  }
+  if (PURCHASE_STEPS.has(nodeType)) {
+    return <WebhookPanel campaignId={campaignId} purchase step readOnly={readOnly} />;
   }
   if (nodeType === "trigger.scheduled" || nodeType === "trigger.qr_scan") {
     return (
@@ -142,10 +156,13 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 function WebhookPanel({
   campaignId,
   purchase,
+  step = false,
   readOnly,
 }: {
   campaignId: string;
   purchase: boolean;
+  /** Shown on a step rather than the trigger: purchases are reported, not started. */
+  step?: boolean;
   readOnly: boolean;
 }) {
   const { demo } = useWorkspace();
@@ -154,28 +171,33 @@ function WebhookPanel({
   const [fresh, setFresh] = useState<string | null>(null);
   const url = `${API_BASE_URL}/public/journeys/${campaignId}/webhook`;
   const example = purchase
-    ? `{ "type": "purchase", "email": "…", "amount": 24.5, "currency": "EUR", "orderId": "A-1001" }`
+    ? `{ "type": "purchase", "email": "…", "amount": 24.5, "currency": "EUR", "orderId": "A-1001", "couponCode": "K7M2QX" }`
     : `{ "email": "…" }`;
+  const title = step ? "Purchases from your till" : "Webhook";
 
   if (demo) {
     return (
-      <Section title="Webhook">
+      <Section title={title}>
         <p className="text-xs text-muted-foreground">
-          Webhook keys need a signed-in workspace. In demo mode, everyone who joined is shown as
-          started.
+          {step
+            ? "Webhook keys need a signed-in workspace. In demo mode, about half of the customers are shown as buying."
+            : "Webhook keys need a signed-in workspace. In demo mode, everyone who joined is shown as started."}
         </p>
       </Section>
     );
   }
   return (
-    <Section title="Webhook">
+    <Section title={title}>
       <p className="text-xs text-muted-foreground">
-        Your system sends a POST to this address with the key as{" "}
+        {step ? "This step uses purchases your till reports. " : ""}Your system sends a POST to this
+        address with the key as{" "}
         <code className="rounded bg-muted px-1">Authorization: Bearer &lt;key&gt;</code>. Name the
         customer by <code className="rounded bg-muted px-1">email</code> or{" "}
         <code className="rounded bg-muted px-1">customerId</code>; they must have joined the
         campaign.
-        {purchase ? " Each order id counts once." : ""}
+        {purchase
+          ? " Each order id counts once. An optional couponCode redeems that customer’s coupon when the purchase meets its minimum spend."
+          : ""}
       </p>
       <div className="flex items-center gap-1">
         <code

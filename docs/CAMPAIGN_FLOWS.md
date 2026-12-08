@@ -1,6 +1,6 @@
 # Campaign Flow Builder — plan and design
 
-Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5), Phase 3 (rewards, consent and the participant's journey, §6), Phase 4 (messages, §7), Phase 5 (segments, A/B tests and AI recommendations, §8) Phase 6 (push, managed segments and AI steps, §9) Phase 7 (AI segmentation and campaign recommendation, §10) and Phase 8 (more triggers, §11, 2026-12-08) implemented on the same branch. The remaining spec steps (link and form triggers, games and forms, coupon-style rewards, outgoing webhooks, `ai.content`…) are planned for phase 9.
+Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5), Phase 3 (rewards, consent and the participant's journey, §6), Phase 4 (messages, §7), Phase 5 (segments, A/B tests and AI recommendations, §8) Phase 6 (push, managed segments and AI steps, §9) Phase 7 (AI segmentation and campaign recommendation, §10) Phase 8 (more triggers, §11) and Phase 9 (rewards and codes, §12, 2026-12-08) implemented on the same branch. The remaining spec steps (link and form triggers, games and forms, outgoing webhooks, customer updates, `ai.content`…) are planned for phase 10.
 
 This plan is based on the code as it is today (M0–M8). It extends what exists instead of rebuilding it.
 
@@ -98,6 +98,7 @@ fields, validation badges on nodes, and a top bar with save status, undo/redo, v
 | 6     | Push notifications, automatic segment changes, AI steps inside journeys.                                                                            |
 | 7     | AI segmentation and AI campaign recommendation steps.                                                                                               |
 | 8     | More triggers: check-in QR scan, manual start, scheduled start, journey webhook and purchases.                                                      |
+| 9     | Rewards and codes: coupon, discount, gift, digital voucher, prize redemption, generated codes, wait until, purchase status and revenue tracking.    |
 
 ## 4. Phase 1 node catalogue
 
@@ -403,7 +404,7 @@ segments. The flow-design assistant gets the organization's other draft and publ
 **Demo mode.** Both steps run in demo journeys with the same instant demo picks as phase 6; demo
 campaign ids are mapped to UUIDs like other demo records.
 
-**Not in this phase.** `ai.content` and the other remaining spec steps (phase 9). The AI never
+**Not in this phase.** `ai.content` and the other remaining spec steps (a later phase). The AI never
 creates segments or campaigns.
 
 ## 11. Phase 8: more triggers
@@ -474,4 +475,65 @@ segment members when set), and manual, webhook and purchase starts as if everyon
 been started an hour later. Starting by hand and webhook keys need a signed-in workspace.
 
 **Not in this phase.** `trigger.link_click` (needs tracked links) and `trigger.form_submission`
-(needs forms) move to phase 9 with the rest of the roadmap.
+(needs forms) move to a later phase with the rest of the roadmap.
+
+## 12. Phase 9: rewards and codes
+
+Migration `20261213090000_flows-phase9.sql` (additive: the `flow_codes` table, new functions, a
+widened check on `flow_reward_grants.reason`, two new overloads whose old signatures now call
+them, and create-or-replace of `engage_flow_run_json`, `engage_flow_apply`,
+`engage_flow_event_context`, `engage_flow_insights` and `engage_my_flow_journey` with the same
+signatures). Nine more steps are live; the remaining 23 planned steps move to phase 10.
+
+| Step             | Type                        | What it does                                                                                                           |
+| ---------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Coupon           | `reward.coupon`             | Gives one of the organization's `discount_coupon` or `sponsor` rewards.                                                |
+| Discount         | `reward.discount`           | Gives a `discount_coupon` reward (percent or amount off the next purchase).                                            |
+| Gift             | `reward.gift`               | Gives a `physical_gift` reward, collected in a shop.                                                                   |
+| Digital voucher  | `reward.voucher`            | Gives a `digital` reward; the customer's wallet shows its code.                                                        |
+| Prize redemption | `reward.prize_redemption`   | Waits until a reward this journey gave out is redeemed: "Redeemed" or "Not redeemed" (after `timeoutHours`, 1-2160).   |
+| Generate code    | `automation.unique_code`    | Creates a code unique in the organization (`PREFIX-7K2M9QXA`, prefix optional), once per journey and step.             |
+| Wait until       | `automation.schedule`       | Waits until `until` (ISO 8601 with offset); journeys that arrive later go straight on.                                 |
+| Purchase status  | `condition.purchase_status` | "Bought" when the customer has at least `minPurchases` reported purchases in the campaign; can wait `waitHours` first. |
+| Track revenue    | `analytics.revenue`         | Records the purchase that moved the journey here (`source: "purchase"`) or a fixed `amount` and `currency`.            |
+
+**Typed reward steps.** Coupon, discount, gift and voucher work like "Unlock reward" (§6): stock,
+dates and per-customer limits apply, and the claim's 6-character code is what the customer
+shows. The effect carries the allowed reward types; a reward of another type is recorded as
+unavailable with reason `wrong_type` and the journey carries on. The editor only offers rewards of
+the step's types.
+
+**Prize redemption.** The facts gain `rewardClaims` (rewards this journey gave out and their claim
+status; open claims past their expiry count as expired). The step goes straight to "Redeemed"
+when the claim is already redeemed, straight to "Not redeemed" when nothing was given or the
+claim expired or was cancelled, and otherwise waits for `reward.redeemed` with that reward. A
+reward given out earlier in the same pass is pending until the database issues it, so the step
+waits for it. Staff redeem rewards without a campaign, so `engage_flow_event_context` routes a
+`reward.redeemed` event to the campaign of the journey that issued the claim
+(`flow_reward_grants.claim_id`).
+
+**Codes.** `engage_flow_generate_code` (private) inserts into `flow_codes` (unique per run and
+step, and per organization). Message text may use `{{code}}`: `engage_flow_apply` fills in the
+journey's latest code when it queues the message (empty when there is none), so the worker and
+providers never see the placeholder. Participants see their codes on the campaign page; organisers
+see them in the journey detail.
+
+**Purchases.** The journey webhook (§11) now records `type: "purchase"` calls whenever the journey
+is live, whatever its trigger, and also after the customer's journey started; only plain start
+calls still need `trigger.webhook`. The facts gain `purchases` (reported purchases in this
+campaign). A purchase may carry `couponCode`: when it matches an open `discount_coupon` or
+`sponsor` claim of that customer and the amount meets the reward's `min_spend`, the claim is
+redeemed (method `automatic`) and `reward.redeemed` is emitted. The response then includes
+`coupon`: `redeemed`, `not_found` or `below_min_spend`.
+
+**Revenue.** `track_revenue` emits `flow.revenue` (amount, currency, order id; keyed per run and
+step). `GET /campaigns/:id/flow/stats` adds `revenue` (per currency: amount and journeys; never
+converted), `codes` (per step) and `redeemed` per reward step. These are measured values: amounts
+the till reported or fixed amounts the organiser set.
+
+**Demo mode.** Demo journeys play the new steps through the engine: every other customer buys a
+day after their journey starts, two in three collect a reward two days after getting it, codes
+are generated per customer, and revenue adds up in the results.
+
+**Not in this phase.** Outgoing webhook requests, customer updates, location checks, campaign
+completion, link and form triggers, games, forms and `ai.content` (phase 10).

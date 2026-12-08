@@ -231,8 +231,8 @@ export function MessageVariantsEditor({
         }
       />
       <p className="text-[11px] text-muted-foreground">
-        Use {"{{name}}"} and {"{{campaign}}"} to personalise. The AI only picks a version; it never
-        writes or changes text.
+        Use {"{{name}}"}, {"{{campaign}}"} and {"{{code}}"} to personalise. The AI only picks a
+        version; it never writes or changes text.
       </p>
     </div>
   );

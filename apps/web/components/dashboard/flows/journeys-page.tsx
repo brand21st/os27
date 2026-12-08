@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Bell,
   Gift,
+  Hash,
   Mail,
   MessageCircle,
   MessageSquare,
@@ -469,10 +470,32 @@ function JourneyBody({ run, graph }: { run: JourneyDetail; graph: FlowGraph | un
                   {w.reward.name}:{" "}
                   <span className="text-muted-foreground">
                     {w.status === "unlocked"
-                      ? "unlocked"
-                      : `not available${w.reason ? ` (${w.reason.replaceAll("_", " ")})` : ""}`}
+                      ? w.claim === "redeemed"
+                        ? "unlocked, redeemed"
+                        : w.claim === "expired" || w.claim === "cancelled"
+                          ? `unlocked, ${w.claim}`
+                          : "unlocked"
+                      : w.reason === "wrong_type"
+                        ? "not given (the step expects another kind of reward)"
+                        : `not available${w.reason ? ` (${w.reason.replaceAll("_", " ")})` : ""}`}
                   </span>
                 </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {(run.codes?.length ?? 0) > 0 && (
+        <section className="space-y-2">
+          <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+            Codes
+          </h3>
+          <ul className="space-y-1.5">
+            {run.codes!.map((c) => (
+              <li key={c.nodeId} className="flex items-center gap-2 text-sm">
+                <Hash className="size-4 shrink-0 text-muted-foreground" />
+                <span className="font-mono">{c.code}</span>
               </li>
             ))}
           </ul>

@@ -79,7 +79,11 @@ export interface JourneyDetail extends JourneySummary {
     status: "unlocked" | "unavailable";
     reason: string | null;
     reward: { id: string; name: string };
+    /** The claim's status when a reward was issued (phase 9). */
+    claim?: "claimed" | "redeemed" | "expired" | "cancelled" | "reserved" | null;
   }[];
+  /** Codes "Generate code" steps created (phase 9). */
+  codes?: { nodeId: string; code: string; createdAt: string }[];
 }
 
 /* ---------- demo mode: demo customers run through the real flow engine ---------- */
@@ -94,14 +98,23 @@ interface DemoJourneys {
 
 type Membership = ReturnType<typeof demoSegmentMembers>;
 
+/** Demo extras a journey has collected so far (phase 9). */
+interface DemoExtras {
+  purchases: number;
+  claims: { rewardId: string; status: string }[];
+}
+
 function factsFor(
   c: CustomerSummary,
   visits: number,
   segments: Membership,
   managed: Set<string>,
+  extras: DemoExtras = { purchases: 0, claims: [] },
 ): ParticipantFacts {
   const customerId = demoUuid(c.id);
   return {
+    purchases: extras.purchases,
+    rewardClaims: extras.claims.map((x) => ({ ...x })),
     customerId,
     segments: [
       ...segments.filter((s) => !s.managed && s.members.has(customerId)).map((s) => s.id),
@@ -120,6 +133,23 @@ function factsFor(
 
 /** Demo: every other customer turned notifications on. */
 const demoPushOn = (index: number) => index % 2 === 0;
+/** Demo: every other customer buys something a day after their journey starts. */
+const demoBuys = (index: number) => index % 2 === 1;
+/** Demo: two in three customers collect a reward two days after getting it. */
+const demoRedeems = (index: number) => index % 3 !== 0;
+
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+/** A stable demo code, shaped like the database's. */
+function demoCode(seed: string, prefix: string) {
+  // demoUuid's last 12 hex digits carry the hash (48 bits, enough for 8 × 5-bit characters).
+  let n = parseInt(demoUuid(seed).slice(-12), 16);
+  let code = "";
+  for (let i = 0; i < 8; i++) {
+    code += CODE_ALPHABET[n % 32];
+    n = Math.floor(n / 32);
+  }
+  return prefix ? `${prefix}-${code}` : code;
+}
 
 /** Demo AI: a fixed choice per customer and step, so results stay put between reloads. */
 function demoAiChoice(customerId: string, nodeId: string, options: string[]) {
@@ -239,6 +269,10 @@ export function simulateDemoJourneys(
   const now = Date.now();
   const runs: JourneyDetail[] = [];
   const managedIds = new Set(segments.filter((s) => s.managed).map((s) => s.id));
+  const rewardTypes = new Map(
+    demoRewards(orgId).rewards.map((r) => [demoUuid(r.id), r.type as string]),
+  );
+  const revenue: { runId: string; amount: number; currency: string }[] = [];
   /** Managed segment members this flow added (segment id -> customer ids). */
   const added = new Map<string, Set<string>>();
 
@@ -263,8 +297,17 @@ export function simulateDemoJourneys(
       rewards: [],
     };
     let visits = 0;
+    const extras: DemoExtras = { purchases: 0, claims: [] };
+    /** Later demo events (visits, purchases, redemptions), played in time order. */
+    const queue: { at: number; event: () => FlowEvent | null }[] = [];
     const apply = (input: AdvanceInput, at: number) => {
-      const r = advanceRun(g, state, input, factsFor(c, visits, segments, managed), new Date(at));
+      const r = advanceRun(
+        g,
+        state,
+        input,
+        factsFor(c, visits, segments, managed, extras),
+        new Date(at),
+      );
       if (!r.changed) return false;
       state = r.state;
       const iso = new Date(at).toISOString();
@@ -302,12 +345,46 @@ export function simulateDemoJourneys(
             sentAt: ok ? iso : null,
           });
         } else if (e.kind === "unlock_reward") {
+          const kind = rewardTypes.get(e.rewardId);
+          const fits = !e.rewardTypes || (!!kind && e.rewardTypes.includes(kind));
           detail.rewards.push({
             nodeId: e.nodeId,
-            status: "unlocked",
-            reason: null,
+            status: fits ? "unlocked" : "unavailable",
+            reason: fits ? null : "wrong_type",
             reward: { id: e.rewardId, name: rewardNames.get(e.rewardId) ?? "Reward" },
+            claim: fits ? "claimed" : null,
           });
+          if (fits) {
+            const claim = { rewardId: e.rewardId, status: "claimed" };
+            extras.claims.push(claim);
+            const grant = detail.rewards.at(-1)!;
+            if (demoRedeems(index)) {
+              queue.push({
+                at: at + 48 * HOUR,
+                event: () => {
+                  claim.status = "redeemed";
+                  grant.claim = "redeemed";
+                  const ev: FlowEvent = event(
+                    "reward.redeemed",
+                    at + 48 * HOUR,
+                    campaignId,
+                    c,
+                    2000 + queue.length,
+                  );
+                  ev.metadata = { rewardId: e.rewardId, method: "demo" };
+                  return ev;
+                },
+              });
+            }
+          }
+        } else if (e.kind === "generate_code") {
+          (detail.codes ??= []).push({
+            nodeId: e.nodeId,
+            code: demoCode(`${campaignId}-${c.id}-${e.nodeId}`, e.prefix),
+            createdAt: iso,
+          });
+        } else if (e.kind === "track_revenue") {
+          revenue.push({ runId: detail.id, amount: e.amount, currency: e.currency });
         }
       }
       detail.updatedAt = iso;
@@ -331,22 +408,58 @@ export function simulateDemoJourneys(
     if (!begin) continue;
     t = begin.at;
     if (begin.usedVisit) visits = 1;
+    if (begin.event.type === "purchase.recorded") extras.purchases = 1;
     detail.startedAt = new Date(t).toISOString();
     if (!apply({ kind: "start", event: begin.event }, t)) continue;
     // Each recorded verified action becomes a verified visit, six hours apart (a check-in that
-    // started the journey was the first of them).
-    for (
-      let i = begin.usedVisit ? 2 : 1;
-      i <= c.counts.verifiedActions && state.status === "waiting";
-      i++
-    ) {
-      t += 6 * HOUR;
-      if (t > now) break;
-      visits = i;
-      const ev = event("visit.verified", t, campaignId, c, i);
-      const wanted = checkpointsWanted(g, state);
-      if (wanted.length) ev.metadata.checkpointId = wanted[(i - 1) % wanted.length]!;
-      apply({ kind: "event", event: ev }, t);
+    // started the journey was the first of them). Buyers report a purchase a day in; rewards
+    // are collected two days after they're given (queued as they are given).
+    for (let i = begin.usedVisit ? 2 : 1, at = t; i <= c.counts.verifiedActions; i++) {
+      at += 6 * HOUR;
+      const n = i;
+      queue.push({
+        at,
+        event: () => {
+          visits = n;
+          const ev = event("visit.verified", at, campaignId, c, n);
+          const wanted = checkpointsWanted(g, state);
+          if (wanted.length) ev.metadata.checkpointId = wanted[(n - 1) % wanted.length]!;
+          return ev;
+        },
+      });
+    }
+    if (demoBuys(index)) {
+      const at = t + 24 * HOUR;
+      queue.push({
+        at,
+        event: () => {
+          extras.purchases += 1;
+          const ev: FlowEvent = event("purchase.recorded", at, campaignId, c, 900);
+          ev.metadata = {
+            amount: 150 + (index % 5) * 75,
+            currency: "INR",
+            orderId: `demo-${c.id}-1`,
+          };
+          return ev;
+        },
+      });
+    }
+    for (let guard = 0; guard < 50 && queue.length; guard++) {
+      queue.sort((a, b) => a.at - b.at);
+      const next = queue.shift()!;
+      if (next.at > now) break;
+      if (state.status === "completed" || state.status === "failed") break;
+      // Due timers (delays, time-outs) fire first, as the worker's sweep would.
+      while (inputApplies(state, { kind: "timer" }, new Date(next.at))) {
+        const due =
+          state.wait?.kind === "time"
+            ? Date.parse(state.wait.until)
+            : Date.parse(state.wait!.timeoutAt!);
+        if (!apply({ kind: "timer" }, due)) break;
+      }
+      const ev = next.event();
+      t = next.at;
+      if (ev) apply({ kind: "event", event: ev }, next.at);
     }
     // Then let due timers (delays, time-outs) fire, as the worker's timer sweep would.
     for (let guard = 0; guard < 10; guard++) {
@@ -386,8 +499,22 @@ export function simulateDemoJourneys(
     rewards: {},
     variants: {},
     ai: {},
+    codes: {},
+    revenue: [],
   };
+  const byCurrency = new Map<string, { amount: number; runs: Set<string> }>();
+  for (const x of revenue) {
+    const k = byCurrency.get(x.currency) ?? { amount: 0, runs: new Set<string>() };
+    k.amount += x.amount;
+    k.runs.add(x.runId);
+    byCurrency.set(x.currency, k);
+  }
+  stats.revenue = [...byCurrency]
+    .map(([currency, k]) => ({ currency, amount: k.amount, journeys: k.runs.size }))
+    .sort((a, b) => b.amount - a.amount);
   for (const r of runs) {
+    for (const code of r.codes ?? [])
+      stats.codes![code.nodeId] = (stats.codes![code.nodeId] ?? 0) + 1;
     for (const s of r.steps) {
       if (!s.ai) continue;
       const v = ((stats.ai![s.nodeId] ??= {})[s.ai.option] ??= {
@@ -429,9 +556,10 @@ export function simulateDemoJourneys(
       } else if (m.status === "skipped") k.skipped++;
     }
     for (const w of r.rewards) {
-      const k = (stats.rewards[w.nodeId] ??= { unlocked: 0, unavailable: 0 });
+      const k = (stats.rewards[w.nodeId] ??= { unlocked: 0, unavailable: 0, redeemed: 0 });
       if (w.status === "unlocked") k.unlocked++;
       else k.unavailable++;
+      if (w.claim === "redeemed") k.redeemed = (k.redeemed ?? 0) + 1;
     }
   }
   return { runs, stats };

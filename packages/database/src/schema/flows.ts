@@ -136,6 +136,27 @@ export const flowRewardGrants = pgTable(
   (t) => [primaryKey({ columns: [t.runId, t.nodeId] })],
 );
 
+// Phase 9 (20261213090000_flows-phase9.sql): codes created by "Generate code" steps.
+export const flowCodes = pgTable(
+  "flow_codes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
+    organizationId: uuid("organization_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    runId: uuid("run_id").notNull(),
+    nodeId: text("node_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    code: text("code").notNull(),
+    createdAt,
+  },
+  (t) => [
+    unique("flow_codes_run_node_key").on(t.runId, t.nodeId),
+    unique("flow_codes_org_code_key").on(t.organizationId, t.code),
+    index("flow_codes_campaign_idx").on(t.organizationId, t.campaignId, t.nodeId),
+  ],
+);
+
 // Phase 4 (20261208120000_flows-phase4.sql): messages queued by message steps. No addresses.
 export const flowMessages = pgTable("flow_messages", {
   id: uuid("id").primaryKey().defaultRandom(),

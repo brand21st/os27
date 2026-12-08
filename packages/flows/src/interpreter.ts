@@ -123,6 +123,14 @@ export function advanceRun(
     effects.push(e);
     if (e.kind === "award_points") localFacts.pointsBalance += e.points;
     if (e.kind === "add_tag" && !localFacts.tags.includes(e.tag)) localFacts.tags.push(e.tag);
+    // The database decides whether the reward can be issued; until then later steps in this
+    // pass see it as pending (prize redemption waits for it).
+    if (e.kind === "unlock_reward") {
+      localFacts.rewardClaims = [
+        ...(localFacts.rewardClaims ?? []),
+        { rewardId: e.rewardId, status: "pending" },
+      ];
+    }
     if (e.kind === "change_segment") {
       const current = (localFacts.segments ?? []).filter((id) => id !== e.segmentId);
       localFacts.segments = e.action === "add" ? [...current, e.segmentId] : current;

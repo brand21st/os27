@@ -117,7 +117,7 @@ export function NodeSettings({
             />
           ))}
 
-        {d?.availability === "live" && d.category === "trigger" && (
+        {d?.availability === "live" && (
           <TriggerPanel campaignId={campaignId} nodeType={node.data.type} readOnly={readOnly} />
         )}
 
@@ -328,6 +328,7 @@ function Field({
           value={value}
           invalid={invalid}
           disabled={disabled}
+          rewardTypes={field.rewardTypes}
           onChange={onChange}
         />
       );

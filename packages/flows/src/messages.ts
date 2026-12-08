@@ -23,9 +23,13 @@ export type OutgoingMessage =
   /** `url`: a path in the web app ("/me") or an https link opened when the notification is tapped. */
   | { channel: "push"; title: string; body: string; url?: string };
 
-/** Placeholders organisers may use in message text. */
-export const MESSAGE_PLACEHOLDERS = ["name", "campaign"] as const;
-export type MessageVariables = Record<(typeof MESSAGE_PLACEHOLDERS)[number], string>;
+/**
+ * Placeholders organisers may use in message text. `{{code}}` is the latest code a "Generate
+ * code" step created in the journey; the database fills it in when the message is queued
+ * (phase 9), so providers never see it.
+ */
+export const MESSAGE_PLACEHOLDERS = ["name", "campaign", "code"] as const;
+export type MessageVariables = Record<"name" | "campaign", string> & { code?: string };
 
 const PLACEHOLDER = /\{\{\s*([a-z_]+)\s*\}\}/g;
 
@@ -38,7 +42,7 @@ export function unknownPlaceholders(text: string): string[] {
 /** Fills `{{name}}` and `{{campaign}}`. Unknown placeholders are left out. */
 export function fillPlaceholders(text: string, vars: MessageVariables): string {
   return text.replace(PLACEHOLDER, (_, key: string) =>
-    key in vars ? vars[key as keyof MessageVariables] : "",
+    key in vars ? (vars[key as keyof MessageVariables] ?? "") : "",
   );
 }
 

@@ -630,7 +630,10 @@ const thankYou = live({
 
 /* ------------------------------------------------------------------ messages */
 
-const PLACEHOLDER_HELP = `You can use ${MESSAGE_PLACEHOLDERS.map((p) => `{{${p}}}`).join(" and ")}.`;
+const PLACEHOLDER_LIST = `${MESSAGE_PLACEHOLDERS.slice(0, -1)
+  .map((p) => `{{${p}}}`)
+  .join(", ")} and {{${MESSAGE_PLACEHOLDERS.at(-1)}}}`;
+const PLACEHOLDER_HELP = `You can use ${PLACEHOLDER_LIST}.`;
 const CONSENT_NOTE =
   "Sent only to customers who agreed to this channel and haven't opted out; everyone else carries on without it.";
 
@@ -642,7 +645,7 @@ const messageText = (max: number) =>
     .min(1)
     .max(max)
     .refine((t) => unknownPlaceholders(t).length === 0, {
-      message: `Only ${MESSAGE_PLACEHOLDERS.map((p) => `{{${p}}}`).join(" and ")} can be used.`,
+      message: `Only ${PLACEHOLDER_LIST} can be used.`,
     });
 
 const EmailConfig = z.object({ subject: messageText(120), body: messageText(2000) });
@@ -1195,7 +1198,7 @@ type AiPersonalizationConfig = z.infer<typeof AiPersonalizationConfig>;
 function variantIssues(c: AiPersonalizationConfig): Issue[] {
   const issues: Issue[] = [];
   const max = { email: 2000, sms: 300, push: 200 }[c.channel];
-  const allowed = MESSAGE_PLACEHOLDERS.map((p) => `{{${p}}}`).join(" and ");
+  const allowed = PLACEHOLDER_LIST;
   c.variants.forEach((v, i) => {
     const name = v.label || `Version ${i + 1}`;
     if (v.body.length > max) {
@@ -1620,6 +1623,340 @@ const purchase = live({
   }),
 });
 
+/* ------------------------------------------------------------------ phase 9: rewards and codes */
+
+/**
+ * Reward steps for one kind of reward. They issue one of the organization's rewards like
+ * "Unlock reward" (stock, dates and per-customer limits still apply) but only of the listed
+ * types; a reward of another type is recorded as unavailable and the journey carries on.
+ */
+export const REWARD_STEP_TYPES = {
+  "reward.coupon": ["discount_coupon", "sponsor"],
+  "reward.discount": ["discount_coupon"],
+  "reward.gift": ["physical_gift"],
+  "reward.voucher": ["digital"],
+} as const satisfies Record<string, readonly string[]>;
+
+function typedReward(
+  type: keyof typeof REWARD_STEP_TYPES,
+  title: string,
+  description: string,
+  icon: string,
+  fieldLabel: string,
+) {
+  const rewardTypes = [...REWARD_STEP_TYPES[type]];
+  return live({
+    type,
+    category: "reward",
+    title,
+    description,
+    icon,
+    version: 1,
+    schema: UnlockConfig,
+    defaults: { rewardId: "" },
+    fields: [{ key: "rewardId", label: fieldLabel, kind: "reward", rewardTypes }],
+    ports: () => OUT,
+    execute: (ctx: ExecContext<z.infer<typeof UnlockConfig>>) => ({
+      kind: "next",
+      port: "out",
+      effects: [
+        { kind: "unlock_reward", nodeId: ctx.nodeId, rewardId: ctx.config.rewardId, rewardTypes },
+      ],
+    }),
+  });
+}
+
+const coupon = typedReward(
+  "reward.coupon",
+  "Coupon",
+  "Gives one of your discount or sponsor coupons. The customer shows its code in a shop, or your till reports it with a purchase.",
+  "TicketPercent",
+  "Coupon",
+);
+const discount = typedReward(
+  "reward.discount",
+  "Discount",
+  "Gives a percent or amount off the next purchase (one of your discount coupons). It is used when staff redeem it or your till reports its code with a purchase.",
+  "Percent",
+  "Discount coupon",
+);
+const gift = typedReward(
+  "reward.gift",
+  "Gift",
+  "Gives one of your physical gifts, collected in a shop with its code.",
+  "Gift",
+  "Gift",
+);
+const voucher = typedReward(
+  "reward.voucher",
+  "Digital voucher",
+  "Gives one of your digital rewards; the customer gets a unique code in their wallet.",
+  "Wallet",
+  "Digital reward",
+);
+
+const PrizeRedemptionConfig = z.object({
+  rewardId: z.uuid({ error: "Choose a reward." }).toLowerCase(),
+  timeoutHours: z.number().int().min(1).max(2160),
+});
+
+const prizeRedemption = live({
+  type: "reward.prize_redemption",
+  category: "reward",
+  title: "Prize redemption",
+  description:
+    "Waits until staff hand over a reward an earlier step in this journey gave out, then carries on.",
+  icon: "PackageCheck",
+  version: 1,
+  schema: PrizeRedemptionConfig,
+  defaults: { rewardId: "", timeoutHours: 168 },
+  fields: [
+    {
+      key: "rewardId",
+      label: "Reward",
+      kind: "reward",
+      help: "The reward a step before this one gives out.",
+    },
+    {
+      key: "timeoutHours",
+      label: "Give up after (hours)",
+      kind: "number",
+      min: 1,
+      max: 2160,
+      help: "Then the journey takes 'Not redeemed'.",
+    },
+  ],
+  ports: () => [
+    { id: "redeemed", label: "Redeemed" },
+    { id: "not_redeemed", label: "Not redeemed" },
+  ],
+  listensTo: ["reward.redeemed"],
+  execute: (ctx: ExecContext<z.infer<typeof PrizeRedemptionConfig>>): NodeResult => {
+    const c = ctx.config;
+    if (ctx.input.kind === "timer") {
+      return { kind: "next", port: "not_redeemed", detail: { reason: "timed_out" } };
+    }
+    if (ctx.input.kind === "event") {
+      if (ctx.input.event.metadata.rewardId === c.rewardId) {
+        return { kind: "next", port: "redeemed" };
+      }
+      return { kind: "wait", wait: ctx.wait!, detail: { ignored: ctx.input.event.id } };
+    }
+    const claims = (ctx.facts.rewardClaims ?? []).filter((r) => r.rewardId === c.rewardId);
+    if (claims.some((r) => r.status === "redeemed")) return { kind: "next", port: "redeemed" };
+    // "pending": given out earlier in this same pass; the database hasn't issued it yet. If it
+    // turns out unavailable, the wait times out to "Not redeemed".
+    if (!claims.some((r) => r.status === "claimed" || r.status === "pending")) {
+      return {
+        kind: "next",
+        port: "not_redeemed",
+        detail: { reason: claims.length ? "closed" : "not_given" },
+      };
+    }
+    return {
+      kind: "wait",
+      wait: {
+        kind: "event",
+        eventTypes: ["reward.redeemed"],
+        timeoutAt: new Date(ctx.now.getTime() + hours(c.timeoutHours)).toISOString(),
+      },
+    };
+  },
+});
+
+const CODE_PREFIX = /^[A-Z0-9]{0,8}$/;
+const UniqueCodeConfig = z.object({
+  prefix: z.string().trim().toUpperCase().regex(CODE_PREFIX, "Use up to 8 letters A-Z and digits."),
+});
+
+const uniqueCode = live({
+  type: "automation.unique_code",
+  category: "automation",
+  title: "Generate code",
+  description:
+    "Creates a code unique to this customer, e.g. FEST-7K2M9QXA. Later messages can include it with {{code}}.",
+  icon: "Hash",
+  version: 1,
+  schema: UniqueCodeConfig,
+  defaults: { prefix: "" },
+  fields: [
+    {
+      key: "prefix",
+      label: "Starts with (optional)",
+      kind: "text",
+      placeholder: "FEST",
+      help: "Up to 8 letters and digits. Created once per journey, even on retries.",
+    },
+  ],
+  ports: () => OUT,
+  execute: (ctx: ExecContext<z.infer<typeof UniqueCodeConfig>>) => ({
+    kind: "next",
+    port: "out",
+    effects: [{ kind: "generate_code", nodeId: ctx.nodeId, prefix: ctx.config.prefix }],
+  }),
+});
+
+const WaitUntilConfig = z.object({
+  until: z.union([z.literal(""), z.iso.datetime({ offset: true })]),
+});
+
+const waitUntil = live({
+  type: "automation.schedule",
+  category: "automation",
+  title: "Wait until",
+  description:
+    "Pauses the journey until a date and time. Customers who arrive later go straight on.",
+  icon: "CalendarClock",
+  version: 1,
+  schema: WaitUntilConfig,
+  defaults: { until: "" },
+  fields: [{ key: "until", label: "Wait until", kind: "datetime", help: "In your local time." }],
+  ports: () => OUT,
+  check: (c) => (c.until ? [] : [{ level: "error", message: "Choose when to carry on." }]),
+  execute: (ctx: ExecContext<z.infer<typeof WaitUntilConfig>>): NodeResult => {
+    if (ctx.input.kind === "timer") return { kind: "next", port: "out" };
+    const until = ctx.config.until ? new Date(ctx.config.until) : ctx.now;
+    if (until.getTime() <= ctx.now.getTime()) {
+      return { kind: "next", port: "out", detail: { late: true } };
+    }
+    return {
+      kind: "wait",
+      wait: { kind: "time", until: until.toISOString() },
+      detail: { until: until.toISOString() },
+    };
+  },
+});
+
+const PurchaseStatusConfig = z.object({
+  minPurchases: z.number().int().min(1).max(1000),
+  waitHours: z.number().int().min(0).max(2160),
+});
+
+const purchaseStatus = live({
+  type: "condition.purchase_status",
+  category: "condition",
+  title: "Purchase status",
+  description:
+    "Splits on whether the customer bought in this campaign, as reported by your shop system. Can wait a while for a purchase.",
+  icon: "Receipt",
+  version: 1,
+  schema: PurchaseStatusConfig,
+  defaults: { minPurchases: 1, waitHours: 0 },
+  fields: [
+    { key: "minPurchases", label: "At least (purchases)", kind: "number", min: 1, max: 1000 },
+    {
+      key: "waitHours",
+      label: "Wait for a purchase (hours)",
+      kind: "number",
+      min: 0,
+      max: 2160,
+      help: "0 decides right away. Otherwise the journey waits up to this long before 'Didn't buy'.",
+    },
+  ],
+  ports: () => [
+    { id: "yes", label: "Bought" },
+    { id: "no", label: "Didn't buy" },
+  ],
+  listensTo: ["purchase.recorded"],
+  execute: (ctx: ExecContext<z.infer<typeof PurchaseStatusConfig>>): NodeResult => {
+    const c = ctx.config;
+    const count = ctx.facts.purchases ?? 0;
+    if (ctx.input.kind === "timer") return branch(false, { purchases: count });
+    if (count >= c.minPurchases) return branch(true, { purchases: count });
+    if (ctx.input.kind === "event") {
+      return { kind: "wait", wait: ctx.wait!, detail: { purchases: count } };
+    }
+    if (c.waitHours === 0) return branch(false, { purchases: count });
+    return {
+      kind: "wait",
+      wait: {
+        kind: "event",
+        eventTypes: ["purchase.recorded"],
+        timeoutAt: new Date(ctx.now.getTime() + hours(c.waitHours)).toISOString(),
+      },
+      detail: { purchases: count },
+    };
+  },
+});
+
+const RevenueConfig = z
+  .object({
+    source: z.enum(["purchase", "fixed"]),
+    amount: z.number().min(0).max(100_000_000),
+    currency: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z]{3}$/, "Use a 3-letter currency code, e.g. INR."),
+  })
+  .refine((c) => c.source === "purchase" || c.amount > 0, {
+    message: "Enter the amount to record.",
+    path: ["amount"],
+  });
+
+const trackRevenue = live({
+  type: "analytics.revenue",
+  category: "analytics",
+  title: "Track revenue",
+  description:
+    "Records revenue for campaign analytics: the purchase that moved the journey here, or a fixed amount.",
+  icon: "IndianRupee",
+  version: 1,
+  schema: RevenueConfig,
+  defaults: { source: "purchase", amount: 0, currency: "INR" },
+  fields: [
+    {
+      key: "source",
+      label: "Amount",
+      kind: "select",
+      options: [
+        { value: "purchase", label: "The purchase just reported" },
+        { value: "fixed", label: "A fixed amount" },
+      ],
+      help: "'The purchase' works after a Purchase trigger or a Purchase status step that waited for one; otherwise nothing is recorded.",
+    },
+    { key: "amount", label: "Fixed amount", kind: "number", min: 0, max: 100_000_000 },
+    { key: "currency", label: "Currency (fixed amount)", kind: "text", placeholder: "INR" },
+  ],
+  ports: () => OUT,
+  execute: (ctx: ExecContext<z.infer<typeof RevenueConfig>>): NodeResult => {
+    const c = ctx.config;
+    if (c.source === "fixed") {
+      return {
+        kind: "next",
+        port: "out",
+        effects: [
+          { kind: "track_revenue", nodeId: ctx.nodeId, amount: c.amount, currency: c.currency },
+        ],
+        detail: { amount: c.amount, currency: c.currency },
+      };
+    }
+    const e = ctx.event;
+    const amount = e?.type === "purchase.recorded" ? Number(e.metadata.amount) : NaN;
+    const currency =
+      typeof e?.metadata.currency === "string" && /^[A-Z]{3}$/.test(e.metadata.currency)
+        ? e.metadata.currency
+        : c.currency;
+    if (!Number.isFinite(amount) || amount < 0 || amount > 100_000_000) {
+      return { kind: "next", port: "out", detail: { skipped: "no_purchase" } };
+    }
+    return {
+      kind: "next",
+      port: "out",
+      effects: [
+        {
+          kind: "track_revenue",
+          nodeId: ctx.nodeId,
+          amount,
+          currency,
+          ...(typeof e?.metadata.orderId === "string" ? { orderId: e.metadata.orderId } : {}),
+        },
+      ],
+      detail: { amount, currency },
+    };
+  },
+});
+
 /* ------------------------------------------------------------------ roadmap */
 
 type Planned = Omit<PlannedNodeDefinition, "availability">;
@@ -1631,7 +1968,7 @@ const planned: Planned[] = [
     title: "Link click",
     description: "Starts when a tracked link is opened.",
     icon: "Link",
-    phase: 9,
+    phase: 10,
   },
   {
     type: "trigger.form_submission",
@@ -1639,7 +1976,7 @@ const planned: Planned[] = [
     title: "Form submitted",
     description: "Starts when a campaign form is submitted.",
     icon: "FileInput",
-    phase: 9,
+    phase: 10,
   },
   // Customer data
   {
@@ -1648,7 +1985,7 @@ const planned: Planned[] = [
     title: "Registration form",
     description: "Collects name and contact details.",
     icon: "ClipboardList",
-    phase: 9,
+    phase: 10,
   },
   {
     type: "customer.phone",
@@ -1656,7 +1993,7 @@ const planned: Planned[] = [
     title: "Phone number",
     description: "Asks for a phone number.",
     icon: "Phone",
-    phase: 9,
+    phase: 10,
   },
   {
     type: "customer.whatsapp_otp",
@@ -1664,7 +2001,7 @@ const planned: Planned[] = [
     title: "WhatsApp OTP",
     description: "Verifies the phone number with a WhatsApp code.",
     icon: "MessageSquareLock",
-    phase: 9,
+    phase: 10,
   },
   {
     type: "customer.custom_form",
@@ -1672,7 +2009,7 @@ const planned: Planned[] = [
     title: "Custom form",
     description: "Your own questions.",
     icon: "FormInput",
-    phase: 9,
+    phase: 10,
   },
   {
     type: "customer.profile",
@@ -1680,7 +2017,7 @@ const planned: Planned[] = [
     title: "Customer profile",
     description: "Updates profile fields.",
     icon: "IdCard",
-    phase: 9,
+    phase: 10,
   },
   // Engagement
   {
@@ -1689,7 +2026,7 @@ const planned: Planned[] = [
     title: "Quiz",
     description: "A short quiz.",
     icon: "CircleHelp",
-    phase: 9,
+    phase: 10,
   },
   {
     type: "engagement.poll",
@@ -1697,7 +2034,7 @@ const planned: Planned[] = [
     title: "Poll",
     description: "A one-question poll.",
     icon: "Vote",
-    phase: 9,
+    phase: 10,
   },
   {
     type: "engagement.survey",
@@ -1705,7 +2042,7 @@ const planned: Planned[] = [
     title: "Survey",
     description: "A multi-question survey.",
     icon: "ListChecks",
-    phase: 9,
+    phase: 10,
   },
   {
     type: "engagement.contest",
@@ -1713,7 +2050,7 @@ const planned: Planned[] = [
     title: "Contest",
     description: "Entries judged for prizes.",
     icon: "Trophy",
-    phase: 9,
+    phase: 10,
   },
   {
     type: "engagement.treasure_hunt",
@@ -1721,7 +2058,7 @@ const planned: Planned[] = [
     title: "Treasure hunt",
     description: "Clues that lead to shops.",
     icon: "Map",
-    phase: 9,
+    phase: 10,
   },
   {
     type: "engagement.spin_win",
@@ -1729,7 +2066,7 @@ const planned: Planned[] = [
     title: "Spin & win",
     description: "A prize wheel with odds and stock limits.",
     icon: "Disc3",
-    phase: 9,
+    phase: 10,
   },
   {
     type: "engagement.scratch_card",
@@ -1737,7 +2074,7 @@ const planned: Planned[] = [
     title: "Scratch card",
     description: "A digital scratch card.",
     icon: "Ticket",
-    phase: 9,
+    phase: 10,
   },
   {
     type: "engagement.challenge",
@@ -1745,7 +2082,7 @@ const planned: Planned[] = [
     title: "Challenge",
     description: "A task to complete.",
     icon: "Medal",
-    phase: 9,
+    phase: 10,
   },
   {
     type: "engagement.referral",
@@ -1753,7 +2090,7 @@ const planned: Planned[] = [
     title: "Referral",
     description: "Invite friends to join.",
     icon: "Share2",
-    phase: 9,
+    phase: 10,
   },
   // Conditions
   {
@@ -1762,15 +2099,7 @@ const planned: Planned[] = [
     title: "Location check",
     description: "Checks the customer is near a place (with permission).",
     icon: "MapPin",
-    phase: 9,
-  },
-  {
-    type: "condition.purchase_status",
-    category: "condition",
-    title: "Purchase status",
-    description: "Splits on whether they bought.",
-    icon: "Receipt",
-    phase: 9,
+    phase: 10,
   },
   {
     type: "condition.campaign_completion",
@@ -1778,66 +2107,18 @@ const planned: Planned[] = [
     title: "Campaign completed",
     description: "Splits on another campaign's completion.",
     icon: "CheckCheck",
-    phase: 9,
+    phase: 10,
   },
   // Rewards
-  {
-    type: "reward.coupon",
-    category: "reward",
-    title: "Coupon",
-    description: "Issues a coupon code.",
-    icon: "TicketPercent",
-    phase: 9,
-  },
-  {
-    type: "reward.gift",
-    category: "reward",
-    title: "Gift",
-    description: "A gift to collect in store.",
-    icon: "Gift",
-    phase: 9,
-  },
-  {
-    type: "reward.discount",
-    category: "reward",
-    title: "Discount",
-    description: "A discount on the next purchase.",
-    icon: "Percent",
-    phase: 9,
-  },
-  {
-    type: "reward.voucher",
-    category: "reward",
-    title: "Digital voucher",
-    description: "A voucher with a unique code.",
-    icon: "Wallet",
-    phase: 9,
-  },
-  {
-    type: "reward.prize_redemption",
-    category: "reward",
-    title: "Prize redemption",
-    description: "Staff hand over a prize.",
-    icon: "PackageCheck",
-    phase: 9,
-  },
   // Messages
   // Automation
-  {
-    type: "automation.schedule",
-    category: "automation",
-    title: "Wait until",
-    description: "Waits until a date and time.",
-    icon: "CalendarClock",
-    phase: 9,
-  },
   {
     type: "automation.webhook_request",
     category: "automation",
     title: "Webhook request",
     description: "Calls your system with a signed request.",
     icon: "Send",
-    phase: 9,
+    phase: 10,
   },
   {
     type: "automation.update_customer",
@@ -1845,15 +2126,7 @@ const planned: Planned[] = [
     title: "Update customer",
     description: "Changes profile fields.",
     icon: "UserPen",
-    phase: 9,
-  },
-  {
-    type: "automation.unique_code",
-    category: "automation",
-    title: "Generate code",
-    description: "Creates a unique code for the customer.",
-    icon: "Hash",
-    phase: 9,
+    phase: 10,
   },
   // AI
   {
@@ -1862,7 +2135,7 @@ const planned: Planned[] = [
     title: "AI content",
     description: "Drafts copy for review.",
     icon: "PenLine",
-    phase: 9,
+    phase: 10,
   },
   // Analytics
   {
@@ -1871,15 +2144,7 @@ const planned: Planned[] = [
     title: "Track engagement",
     description: "Records an engagement event.",
     icon: "Activity",
-    phase: 9,
-  },
-  {
-    type: "analytics.revenue",
-    category: "analytics",
-    title: "Track revenue",
-    description: "Records attributed revenue.",
-    icon: "IndianRupee",
-    phase: 9,
+    phase: 10,
   },
   // Endings
   {
@@ -1888,7 +2153,7 @@ const planned: Planned[] = [
     title: "Redirect",
     description: "Sends the customer to a web page.",
     icon: "ExternalLink",
-    phase: 9,
+    phase: 10,
   },
 ];
 
@@ -1928,6 +2193,15 @@ export function createDefaultRegistry(): NodeRegistry {
     aiPersonalization,
     aiSegmentation,
     aiRecommendation,
+    coupon,
+    discount,
+    gift,
+    voucher,
+    prizeRedemption,
+    uniqueCode,
+    waitUntil,
+    purchaseStatus,
+    trackRevenue,
   ]) {
     registry.register(def);
   }

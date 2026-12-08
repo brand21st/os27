@@ -172,10 +172,15 @@ describe("campaign flows", () => {
     const res = await call("GET", "/flow-nodes", { as: "organizer" });
     expect(res.status).toBe(200);
     const live = res.json.nodes.filter((n: { availability: string }) => n.availability === "live");
-    expect(live.length).toBe(33);
+    expect(live.length).toBe(42);
     expect(res.json.nodes.find((n: { type: string }) => n.type === "ai.content")).toMatchObject({
       availability: "planned",
-      phase: 9,
+      phase: 10,
+    });
+    // Phase 9 reward steps tell the editor which rewards fit.
+    expect(res.json.nodes.find((n: { type: string }) => n.type === "reward.coupon")).toMatchObject({
+      availability: "live",
+      fields: [{ key: "rewardId", kind: "reward", rewardTypes: ["discount_coupon", "sponsor"] }],
     });
     expect(res.json.templates.map((t: { id: string }) => t.id)).toEqual(["blank", "treasure_hunt"]);
     expect((await call("GET", "/flow-nodes")).status).toBe(401);
@@ -629,5 +634,78 @@ describe("campaign flows", () => {
     expect(audit.rows.map((r) => r.type)).toEqual(
       expect.arrayContaining(["campaign_flow.manual_start", "campaign_flow.webhook_key_created"]),
     );
+  });
+
+  it("records purchases from the webhook whatever the trigger, with coupon codes (phase 9)", async () => {
+    const created = await call("POST", "/campaigns", {
+      as: "organizer",
+      org,
+      body: { config: config({ name: "Purchases recorded", locationIds: [location] }) },
+    });
+    const id = created.json.id as string;
+    const node = (nid: string, type: string, y: number) => ({
+      id: nid,
+      type,
+      typeVersion: 1,
+      position: { x: 0, y },
+      config: {},
+    });
+    const saved = await call("PUT", `/campaigns/${id}/flow`, {
+      as: "organizer",
+      org,
+      body: {
+        revision: 0,
+        graph: {
+          schemaVersion: 1,
+          nodes: [
+            node("start", "trigger.customer_registered", 0),
+            node("done", "end.completed", 120),
+          ],
+          edges: [{ id: "e1", source: "start", sourcePort: "out", target: "done" }],
+        },
+      },
+    });
+    expect(saved.status).toBe(200);
+    expect(
+      (
+        await call("POST", `/campaigns/${id}/flow/publish`, {
+          as: "organizer",
+          org,
+          body: { revision: saved.json.revision },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await call("POST", `/campaigns/${id}/publish`, { as: "organizer", org })).status,
+    ).toBeLessThan(300);
+    expect(
+      (await call("POST", `/campaigns/${id}/join`, { as: "priya", body: {} })).status,
+    ).toBeLessThan(300);
+    const key = (await call("POST", `/campaigns/${id}/flow/webhook/key`, { as: "organizer", org }))
+      .json.key as string;
+    const hook = (body: object) =>
+      call("POST", `/public/journeys/${id}/webhook`, {
+        body,
+        headers: { authorization: `Bearer ${key}` },
+      });
+    const priya = { email: users.priya!.email };
+    const buy = { type: "purchase", ...priya, amount: 120, currency: "INR" };
+
+    expect((await hook({ ...buy, orderId: "P-1" })).json).toEqual({ status: "recorded" });
+    expect((await hook({ ...buy, orderId: "P-1" })).json).toEqual({ status: "duplicate" });
+    const coupon = await hook({ ...buy, orderId: "P-2", couponCode: "abcdef" });
+    expect(coupon.status).toBe(202);
+    expect(coupon.json).toEqual({ status: "recorded", coupon: "not_found" });
+    expect((await hook({ ...buy, orderId: "P-3", couponCode: "no!" })).status).toBe(400);
+    expect((await hook({ ...priya, couponCode: "ABCDEF" })).status).toBe(400);
+    // Plain start calls still need the Webhook trigger.
+    const start = await hook(priya);
+    expect(start.status).toBe(409);
+    expect(start.json.error.code).toBe("FLOW_WEBHOOK_WRONG_TRIGGER");
+    const recorded = await admin.query(
+      "select 1 from public.domain_events where campaign_id = $1 and type = 'purchase.recorded'",
+      [id],
+    );
+    expect(recorded.rows).toHaveLength(2);
   });
 });

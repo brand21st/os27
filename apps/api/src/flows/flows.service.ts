@@ -11,7 +11,9 @@ import {
 import {
   customers,
   flowMessages,
+  flowCodes,
   flowRewardGrants,
+  rewardClaims,
   rewards,
   campaignFlows,
   campaignFlowVersions,
@@ -70,6 +72,9 @@ import { DATABASE } from "../database/database.tokens.js";
 import type { JourneyWebhookBody, ListFlowRunsQuery } from "./flows.schemas.js";
 
 /** What a journey webhook call did (see engage_flow_webhook). */
+/** What happened to a coupon code sent with a purchase (phase 9). */
+export type WebhookCouponResult = "redeemed" | "not_found" | "below_min_spend";
+
 export type JourneyWebhookStatus =
   | "started"
   | "recorded"
@@ -139,7 +144,12 @@ export interface FlowInsights {
       testOnly: number;
     }
   >;
-  rewards: Record<string, { unlocked: number; unavailable: number }>;
+  /** `redeemed`: of the unlocked rewards, how many were redeemed (phase 9). */
+  rewards: Record<string, { unlocked: number; unavailable: number; redeemed?: number }>;
+  /** "Generate code" steps: codes created (phase 9). */
+  codes?: Record<string, number>;
+  /** Revenue recorded by "Track revenue" steps, per currency (phase 9). Never converted. */
+  revenue?: { currency: string; amount: number; journeys: number }[];
   /** A/B test steps: journeys assigned to each variant path and how many of them completed. */
   variants: Record<string, Record<string, { entered: number; completed: number }>>;
   /**
@@ -173,6 +183,7 @@ interface JourneyRow {
   graph: FlowGraph;
   steps: JourneyInput["steps"];
   grants: JourneyInput["grants"];
+  codes?: JourneyInput["codes"];
 }
 
 @Injectable()
@@ -216,6 +227,7 @@ export class FlowsService {
         state: { ...row.state, status: row.status },
         steps: row.steps,
         grants: row.grants,
+        codes: row.codes ?? [],
       }),
     };
   }
@@ -572,6 +584,7 @@ export class FlowsService {
           reason: flowRewardGrants.reason,
           rewardId: flowRewardGrants.rewardId,
           rewardName: rewards.name,
+          claimStatus: rewardClaims.status,
         })
         .from(flowRewardGrants)
         .leftJoin(
@@ -581,12 +594,24 @@ export class FlowsService {
             eq(rewards.id, flowRewardGrants.rewardId),
           ),
         )
+        .leftJoin(
+          rewardClaims,
+          and(
+            eq(rewardClaims.organizationId, flowRewardGrants.organizationId),
+            eq(rewardClaims.id, flowRewardGrants.claimId),
+          ),
+        )
         .where(
           and(
             eq(flowRewardGrants.organizationId, tenant.organizationId),
             eq(flowRewardGrants.runId, runId),
           ),
         );
+      const codes = await tx
+        .select({ nodeId: flowCodes.nodeId, code: flowCodes.code, createdAt: flowCodes.createdAt })
+        .from(flowCodes)
+        .where(and(eq(flowCodes.organizationId, tenant.organizationId), eq(flowCodes.runId, runId)))
+        .orderBy(flowCodes.seq);
       return {
         id: run.id,
         status: run.status,
@@ -608,7 +633,10 @@ export class FlowsService {
           status: g.status,
           reason: g.reason,
           reward: { id: g.rewardId, name: g.rewardName ?? "Deleted reward" },
+          /** The claim's status (claimed, redeemed, expired, cancelled), when one was issued. */
+          claim: g.claimStatus,
         })),
+        codes: codes.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })),
       };
     });
   }
@@ -710,17 +738,17 @@ export class FlowsService {
     campaignId: string,
     authorization: string | undefined,
     body: JourneyWebhookBody,
-  ): Promise<{ status: JourneyWebhookStatus }> {
+  ): Promise<{ status: JourneyWebhookStatus; coupon?: WebhookCouponResult }> {
     const key = /^Bearer\s+(\S+)$/i.exec(authorization ?? "")?.[1];
     if (!key || key.length > 200) throw invalidWebhookKey();
     const r = await this.database.db.execute<{
-      r: { status: JourneyWebhookStatus; trigger?: string };
+      r: { status: JourneyWebhookStatus; trigger?: string; coupon?: WebhookCouponResult };
     }>(
       sql`select public.engage_flow_webhook(${campaignId}::uuid, ${hashKey(key)}, ${body.type},
         ${body.customerId ?? null}::uuid, ${body.email ?? null}, ${body.amount ?? null}::numeric,
-        ${body.currency ?? null}, ${body.orderId ?? null}) as r`,
+        ${body.currency ?? null}, ${body.orderId ?? null}, ${body.couponCode ?? null}::text) as r`,
     );
-    const status = r.rows[0]!.r.status;
+    const { status, coupon } = r.rows[0]!.r;
     switch (status) {
       case "invalid_key":
         throw invalidWebhookKey();
@@ -735,15 +763,14 @@ export class FlowsService {
           errorCode: "FLOW_WEBHOOK_NOT_LIVE",
         });
       case "wrong_trigger":
+        // Only plain start calls; purchases are recorded whatever the trigger (phase 9).
         throw new ConflictException({
           message:
-            body.type === "purchase"
-              ? 'This journey doesn\'t start on purchases. Send type "start" or change its trigger.'
-              : 'This journey doesn\'t start from webhook calls. Change its trigger to "Webhook".',
+            'This journey doesn\'t start from webhook calls. Change its trigger to "Webhook".',
           errorCode: "FLOW_WEBHOOK_WRONG_TRIGGER",
         });
       default:
-        return { status };
+        return coupon ? { status, coupon } : { status };
     }
   }
 

@@ -60,7 +60,7 @@ interface CampaignContext {
   type: string;
   startsAt: string | null;
   endsAt: string | null;
-  /** The organization's active rewards, for reward.unlock steps. Names and types only. */
+  /** The organization's active rewards, for reward steps. Names and types only. */
   rewards: { id: string; name: string; type: string }[];
   /**
    * Active customer segments, for segment steps. Names and rules only, no members. `managed`
@@ -103,6 +103,12 @@ Rules:
 - Leave checkpointIds empty: you don't know the campaign's checkpoint ids.
 - reward.unlock needs a rewardId from the campaign's "rewards" list. Never invent an id. If the
   list is empty or nothing fits, use reward.loyalty_points instead and say so in the summary.
+  reward.coupon (type discount_coupon or sponsor), reward.discount (discount_coupon),
+  reward.gift (physical_gift) and reward.voucher (digital) work the same but only with rewards
+  of those types. reward.prize_redemption waits until a reward an earlier step gave is
+  redeemed; use its rewardId.
+- condition.purchase_status and analytics.revenue use purchases the organiser's till reports
+  through the journey webhook; only use them when the organiser mentions purchases or sales.
 - condition.segment needs a segmentId from the campaign's "segments" list. Never invent an id. If
   no segment fits, say in the summary which segment the organiser should create.
 - customer.segment and automation.change_segment only use segments marked "managed": true. If
@@ -125,7 +131,7 @@ Rules:
 - Message steps (communication.email, communication.sms, communication.whatsapp) send only to
   customers who consented to that channel; the platform checks consent and adds an opt-out link.
   communication.push reaches only customers who turned on notifications; keep its title short.
-  Keep messages short and friendly. The only placeholders are {{name}} and {{campaign}}.
+  Keep messages short and friendly. The only placeholders are {{name}}, {{campaign}} and {{code}} ({{code}} only after a "Generate code" step).
   WhatsApp needs an approved template name: if the organiser didn't give one, keep the default
   and say in the summary that they must set their approved template.
 - Never invent capabilities: if the organiser asks for something no step can do (for example

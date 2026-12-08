@@ -36,6 +36,10 @@ export interface ParticipantFacts {
   segments?: string[];
   /** The customer the journey belongs to; A/B tests assign variants by it (phase 5). */
   customerId?: string;
+  /** Purchases reported for the customer in this campaign (phase 9). */
+  purchases?: number;
+  /** Rewards this journey gave out and their claims' status (phase 9). */
+  rewardClaims?: { rewardId: string; status: string }[];
 }
 
 export type WaitState =
@@ -74,8 +78,21 @@ export type FlowEffect =
   | { kind: "add_tag"; nodeId: string; tag: string }
   | { kind: "track_conversion"; nodeId: string; name: string; value: number | null }
   | { kind: "goal_reached"; nodeId: string; name: string }
-  /** Issues an existing reward at no points cost, if it is available (checked in the database). */
-  | { kind: "unlock_reward"; nodeId: string; rewardId: string }
+  /**
+   * Issues an existing reward at no points cost, if it is available (checked in the database).
+   * `rewardTypes`: the reward must be of one of these types (phase 9 reward steps).
+   */
+  | { kind: "unlock_reward"; nodeId: string; rewardId: string; rewardTypes?: string[] }
+  /** Creates a code unique in the organization, once per run and node (phase 9). */
+  | { kind: "generate_code"; nodeId: string; prefix: string }
+  /** Records campaign-attributed revenue, once per run and node (phase 9). */
+  | {
+      kind: "track_revenue";
+      nodeId: string;
+      amount: number;
+      currency: string;
+      orderId?: string;
+    }
   /** Queues a message; the database checks consent, opt-out and contact details first. */
   | { kind: "send_message"; nodeId: string; message: OutgoingMessage }
   /**

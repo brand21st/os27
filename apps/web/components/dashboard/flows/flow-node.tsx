@@ -9,6 +9,16 @@ import { cn } from "@/lib/utils";
 import { StepIcon } from "./flow-icons";
 import { CATEGORY_STYLE, def, isTrigger, portsOf, type StepNode } from "./flow-model";
 
+/** Steps whose summary is the chosen reward's name. */
+const REWARD_SUMMARY = new Set([
+  "reward.unlock",
+  "reward.coupon",
+  "reward.discount",
+  "reward.gift",
+  "reward.voucher",
+  "reward.prize_redemption",
+]);
+
 function StepNodeView({ data, selected }: NodeProps<StepNode>) {
   const d = def(data.type);
   const category = d?.category ?? "automation";
@@ -48,7 +58,7 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
           <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
             {data.label ? (
               d?.title
-            ) : data.type === "reward.unlock" ? (
+            ) : REWARD_SUMMARY.has(data.type) ? (
               <RewardSummary rewardId={data.config.rewardId} />
             ) : data.type === "condition.segment" || data.type === "customer.segment" ? (
               <SegmentSummary segmentId={data.config.segmentId} />
@@ -247,6 +257,20 @@ function summary(data: StepNode["data"]): string {
         ? `Starts ${at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}${c.segmentId ? " · one segment" : ""}`
         : "Choose a start time";
     }
+    case "automation.unique_code":
+      return c.prefix ? `Code like ${String(c.prefix)}-7K2M9QXA` : "Code like 7K2M9QXA";
+    case "automation.schedule": {
+      const at = typeof c.until === "string" && c.until ? new Date(c.until) : null;
+      return at && !Number.isNaN(at.getTime())
+        ? `Until ${at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`
+        : "Choose a time";
+    }
+    case "condition.purchase_status":
+      return `${Number(c.minPurchases) > 1 ? `${c.minPurchases} purchases` : "Bought"}${Number(c.waitHours) > 0 ? ` · waits ${c.waitHours} h` : ""}`;
+    case "analytics.revenue":
+      return c.source === "fixed"
+        ? `${c.amount} ${String(c.currency ?? "")}`
+        : "The reported purchase";
     case "trigger.purchase":
       return Number(c.minAmount) > 0 ? `Purchase of ${c.minAmount} or more` : "Any purchase";
     case "engagement.shop_checkin":

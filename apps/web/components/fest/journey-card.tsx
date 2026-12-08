@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { CircleCheck, Clock, PartyPopper, Sparkles } from "lucide-react";
+import { CircleCheck, Clock, Hash, PartyPopper, Sparkles } from "lucide-react";
 import { useMyJourney } from "@/lib/fest/queries";
 
 const timeFmt = new Intl.DateTimeFormat("en-IN", {
@@ -86,10 +86,22 @@ export function JourneyCard({ campaignId, joined }: { campaignId: string; joined
             <li key={m.nodeId} className="flex items-start gap-2 text-sm text-forest">
               {m.kind === "reward" ? (
                 <Sparkles className="mt-0.5 size-4 shrink-0 text-moss" aria-hidden />
+              ) : m.kind === "code" ? (
+                <Hash className="mt-0.5 size-4 shrink-0 text-moss" aria-hidden />
               ) : (
                 <CircleCheck className="mt-0.5 size-4 shrink-0 text-moss" aria-hidden />
               )}
-              <span>{m.title}</span>
+              <span>
+                {m.title}
+                {m.code ? (
+                  <>
+                    :{" "}
+                    <span className="rounded bg-white px-1.5 py-0.5 font-mono font-semibold tracking-wide select-all">
+                      {m.code}
+                    </span>
+                  </>
+                ) : null}
+              </span>
             </li>
           ))}
         </ol>

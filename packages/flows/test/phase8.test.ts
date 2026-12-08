@@ -58,7 +58,7 @@ const start = (graph: FlowGraph, event: FlowEvent) =>
   advanceRun(graph, initialRunState(), { kind: "start", event }, facts, NOW);
 
 describe("phase 8 triggers", () => {
-  it("are live, and the rest of the roadmap moved to phase 9", () => {
+  it("are live, and the rest of the roadmap moved to a later phase", () => {
     for (const type of [
       "trigger.qr_scan",
       "trigger.manual",
@@ -69,7 +69,7 @@ describe("phase 8 triggers", () => {
       expect(defaultRegistry.live(type)?.category).toBe("trigger");
     }
     const planned = defaultRegistry.all().filter((d) => d.availability === "planned");
-    expect(planned.every((d) => d.availability === "planned" && d.phase === 9)).toBe(true);
+    expect(planned.every((d) => d.availability === "planned" && d.phase === 10)).toBe(true);
     expect(planned.map((d) => d.type)).toContain("trigger.link_click");
     expect(planned.map((d) => d.type)).toContain("trigger.form_submission");
     const types = defaultRegistry.eventTypes();

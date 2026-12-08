@@ -9,23 +9,46 @@ import { cn } from "@/lib/utils";
 const selectClass =
   "h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 aria-invalid:border-destructive";
 
-/** One of the organization's rewards, for the reward-unlock step. */
+const REWARD_KIND_LABELS: Record<string, string> = {
+  discount_coupon: "discount coupon",
+  sponsor: "sponsor coupon",
+  physical_gift: "gift",
+  digital: "digital reward",
+  points: "points reward",
+  loyalty_benefit: "loyalty benefit",
+};
+const kindLabel = (k: string) => REWARD_KIND_LABELS[k] ?? k.replaceAll("_", " ");
+const orList = (kinds: string[]) =>
+  kinds.length <= 1
+    ? kindLabel(kinds[0] ?? "")
+    : `${kinds.slice(0, -1).map(kindLabel).join(", ")} or ${kindLabel(kinds.at(-1)!)}`;
+
+/**
+ * One of the organization's rewards, for reward steps. `rewardTypes`: only rewards of these
+ * types are offered (coupon, discount, gift and voucher steps).
+ */
 export function RewardPicker({
   id,
   value,
   invalid,
   disabled,
+  rewardTypes,
   onChange,
 }: {
   id: string;
   value: unknown;
   invalid: boolean;
   disabled: boolean;
+  rewardTypes?: string[];
   onChange: (v: string) => void;
 }) {
-  const { options, isPending, isError } = useRewardOptions();
+  const all = useRewardOptions();
+  const { isPending, isError } = all;
+  const fits = (kind?: string) => !rewardTypes?.length || (!!kind && rewardTypes.includes(kind));
+  const options = all.options?.filter((o) => fits(o.kind));
   const current = typeof value === "string" ? value : "";
   const known = options?.find((o) => o.id === current);
+  const wrongKind = all.options?.find((o) => o.id === current && !fits(o.kind));
 
   if (isError) {
     return <p className="text-xs text-destructive">Rewards couldn’t be loaded. Try again.</p>;
@@ -33,7 +56,7 @@ export function RewardPicker({
   if (!isPending && options?.length === 0) {
     return (
       <p className="rounded-lg bg-muted p-2.5 text-xs text-muted-foreground">
-        No rewards yet.{" "}
+        {rewardTypes?.length ? `No ${orList(rewardTypes)} rewards yet.` : "No rewards yet."}{" "}
         <Link href="/dashboard/rewards" className="font-medium text-foreground underline">
           Create a reward
         </Link>{" "}
@@ -53,7 +76,11 @@ export function RewardPicker({
       >
         <option value="">{isPending ? "Loading rewards…" : "Choose a reward"}</option>
         {current && !known && !isPending ? (
-          <option value={current}>Reward no longer available</option>
+          <option value={current}>
+            {wrongKind
+              ? `${wrongKind.name} (not a ${orList(rewardTypes ?? [])})`
+              : "Reward no longer available"}
+          </option>
         ) : null}
         {options?.map((o) => (
           <option key={o.id} value={o.id}>
@@ -61,6 +88,12 @@ export function RewardPicker({
           </option>
         ))}
       </select>
+      {wrongKind ? (
+        <p className="text-[11px] text-amber-700">
+          This step only gives a {orList(rewardTypes ?? [])}. Participants won’t get “
+          {wrongKind.name}” from it; choose another reward.
+        </p>
+      ) : null}
       {known && !known.usable ? (
         <p className="text-[11px] text-amber-700">
           This reward is {known.detail}. Participants who reach this step won’t get it until it’s

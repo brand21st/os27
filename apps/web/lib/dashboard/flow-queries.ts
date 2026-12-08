@@ -37,7 +37,7 @@ export type MessageCounts = {
   /** Sent with the log-only test sender: nobody received them. */
   testOnly: number;
 };
-export type RewardCounts = { unlocked: number; unavailable: number };
+export type RewardCounts = { unlocked: number; unavailable: number; redeemed?: number };
 
 /** Matches `FlowInsights` in apps/api/src/flows/flows.service.ts. Counts only. */
 export interface FlowStats {
@@ -50,6 +50,10 @@ export interface FlowStats {
   variants?: Record<string, Record<string, VariantCounts>>;
   /** AI steps: per option, journeys that took it, completions, and how many the AI chose. */
   ai?: Record<string, Record<string, AiOptionCounts>>;
+  /** "Generate code" steps: codes created (phase 9). */
+  codes?: Record<string, number>;
+  /** Revenue recorded by "Track revenue" steps, per currency (phase 9). */
+  revenue?: { currency: string; amount: number; journeys: number }[];
 }
 
 export type AiOptionCounts = { entered: number; completed: number; byAi: number };
@@ -290,6 +294,8 @@ export interface StepOption {
   detail: string;
   /** False when the step would be recorded as "unavailable" (paused, draft, …). */
   usable: boolean;
+  /** Rewards: the reward's type (`discount_coupon`, `physical_gift`, …). */
+  kind?: string;
 }
 
 /**
@@ -320,6 +326,7 @@ export function useRewardOptions() {
           name: r.name,
           detail: r.status === "active" ? r.type.replaceAll("_", " ") : r.status,
           usable: r.status === "active",
+          kind: r.type,
         })),
     [rewards.data, demo],
   );

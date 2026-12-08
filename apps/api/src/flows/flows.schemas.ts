@@ -46,6 +46,16 @@ export const JourneyWebhookBody = z
       .regex(/^[A-Za-z]{3}$/, "Use a three-letter currency code.")
       .optional(),
     orderId: z.string().trim().min(1).max(100).optional(),
+    /**
+     * Purchases (phase 9): the code of a discount or sponsor coupon the customer holds. It is
+     * redeemed when the purchase meets the coupon's minimum spend.
+     */
+    couponCode: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-HJ-NP-Z2-9]{6}$/, "Coupon codes are 6 letters and digits.")
+      .optional(),
   })
   .strict()
   .refine((b) => !!b.customerId !== !!b.email, {
@@ -55,6 +65,10 @@ export const JourneyWebhookBody = z
   .refine((b) => b.type !== "purchase" || (b.amount !== undefined && !!b.orderId), {
     message: "A purchase needs amount and orderId.",
     path: ["amount"],
+  })
+  .refine((b) => b.type === "purchase" || b.couponCode === undefined, {
+    message: "A coupon code only comes with a purchase.",
+    path: ["couponCode"],
   });
 export type JourneyWebhookBody = z.infer<typeof JourneyWebhookBody>;
 

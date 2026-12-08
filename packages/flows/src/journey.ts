@@ -21,6 +21,8 @@ export interface JourneyInput {
   /** Step log in order, as stored in `flow_run_steps`. */
   steps: { nodeId: string; outcome: string }[];
   grants: JourneyRewardGrant[];
+  /** Codes "Generate code" steps created for the participant (phase 9). */
+  codes?: { nodeId: string; code: string }[];
 }
 
 export interface JourneyView {
@@ -36,14 +38,30 @@ export interface JourneyView {
     opensAt?: string;
   } | null;
   /** Visible milestones so far, oldest first. */
-  milestones: { nodeId: string; kind: "visits" | "points" | "reward" | "goal"; title: string }[];
+  milestones: {
+    nodeId: string;
+    kind: "visits" | "points" | "reward" | "goal" | "code";
+    title: string;
+    /** `code` milestones: the participant's code. */
+    code?: string;
+  }[];
   thankYou: { title: string; message: string } | null;
 }
+
+/** Steps that give out one of the organization's rewards. */
+const REWARD_STEPS = new Set([
+  "reward.unlock",
+  "reward.coupon",
+  "reward.discount",
+  "reward.gift",
+  "reward.voucher",
+]);
 
 const VISIBLE = new Set([
   "engagement.shop_checkin",
   "reward.loyalty_points",
-  "reward.unlock",
+  ...REWARD_STEPS,
+  "automation.unique_code",
   "analytics.goal",
 ]);
 
@@ -53,6 +71,7 @@ export function journeyView(
 ): JourneyView {
   const nodes = new Map(input.graph.nodes.map((n) => [n.id, n]));
   const grants = new Map(input.grants.map((g) => [g.nodeId, g]));
+  const codes = new Map((input.codes ?? []).map((c) => [c.nodeId, c.code]));
   const title = (id: string) => {
     const n = nodes.get(id);
     return n?.label || (n ? (registry.get(n.type)?.title ?? n.type) : id);
@@ -72,7 +91,7 @@ export function journeyView(
         kind: "points",
         title: `You earned ${Number(c.points)} points`,
       });
-    } else if (n.type === "reward.unlock") {
+    } else if (REWARD_STEPS.has(n.type)) {
       const g = grants.get(n.id);
       if (g?.status === "unlocked") {
         milestones.push({
@@ -81,6 +100,10 @@ export function journeyView(
           title: `Reward unlocked: ${g.rewardName}`,
         });
       }
+    } else if (n.type === "automation.unique_code") {
+      const code = codes.get(n.id);
+      if (code)
+        milestones.push({ nodeId: n.id, kind: "code", title: n.label || "Your code", code });
     } else if (n.type === "engagement.shop_checkin") {
       const count = Number(c.count) || 1;
       milestones.push({
@@ -130,7 +153,18 @@ export function journeyView(
         progress: { done, needed },
         ...(deadline ? { deadline } : {}),
       };
-    } else if (at.type === "automation.delay" && state.wait?.kind === "time") {
+    } else if (at.type === "reward.prize_redemption") {
+      next = {
+        title: at.label || "Collect your reward",
+        detail: "Show your reward code at a participating shop.",
+        ...(state.wait?.kind === "event" && state.wait.timeoutAt
+          ? { deadline: state.wait.timeoutAt }
+          : {}),
+      };
+    } else if (
+      (at.type === "automation.delay" || at.type === "automation.schedule") &&
+      state.wait?.kind === "time"
+    ) {
       next = { title: "Your next step unlocks soon", opensAt: state.wait.until };
     } else {
       next = { title: title(at.id) };

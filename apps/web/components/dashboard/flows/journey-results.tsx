@@ -88,6 +88,7 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
         waiting: c?.waiting ?? 0,
         messages: s.messages[n.id],
         rewards: s.rewards[n.id],
+        codes: s.codes?.[n.id],
       };
     });
   const testOnly = Object.values(s.messages).reduce((a, m) => a + m.testOnly, 0);
@@ -152,6 +153,8 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
                   {st.waiting > 0 && ` · ${st.waiting} waiting`}
                   {st.messages && ` · ${st.messages.sent} sent`}
                   {st.rewards && ` · ${st.rewards.unlocked} unlocked`}
+                  {st.rewards?.redeemed ? ` · ${st.rewards.redeemed} redeemed` : ""}
+                  {st.codes ? ` · ${st.codes} codes` : ""}
                 </span>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -163,6 +166,27 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
             </li>
           ))}
         </ul>
+      )}
+      {(s.revenue?.length ?? 0) > 0 && (
+        <div className="mt-4 rounded-lg border p-3">
+          <p className="text-xs text-muted-foreground">
+            Revenue recorded by the journey (measured)
+          </p>
+          <ul className="mt-1 space-y-0.5">
+            {s.revenue!.map((r) => (
+              <li key={r.currency} className="text-sm">
+                <span className="font-semibold tabular">{formatMoney(r.amount, r.currency)}</span>
+                <span className="text-muted-foreground">
+                  {` from ${formatNumber(r.journeys)} ${r.journeys === 1 ? "journey" : "journeys"}`}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Amounts your till reported, or fixed amounts set on Track revenue steps. Currencies
+            aren’t converted.
+          </p>
+        </div>
       )}
       {total > 0 && <AbTests graph={graph} variants={s.variants ?? {}} />}
       {total > 0 && <AiSteps graph={graph} ai={s.ai ?? {}} />}
@@ -176,6 +200,14 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
       </p>
     </Panel>
   );
+}
+
+function formatMoney(amount: number, currency: string) {
+  try {
+    return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(amount);
+  } catch {
+    return `${amount.toFixed(2)} ${currency}`;
+  }
 }
 
 const CONFIDENCE_LABEL = {

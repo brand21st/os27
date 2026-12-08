@@ -1760,9 +1760,10 @@ describe("phase 8: triggers", () => {
     expect(await webhook(hooked.campaignId, { email: "nobody@example.com" })).toBe(
       "not_participant",
     );
+    // Purchases are recorded whatever the trigger (phase 9); they don't start this journey.
     expect(
       await webhook(hooked.campaignId, { kind: "purchase", email, amount: 5, order: "X1" }),
-    ).toBe("wrong_trigger");
+    ).toBe("recorded");
     expect(await webhook(hooked.campaignId, { email: email.toUpperCase() })).toBe("started");
     expect(await webhook(hooked.campaignId, { customer: e.customer_id })).toBe("already_started");
     await engine().handleEvent(await lastEvent("flow.webhook", e.customer_id));
@@ -1784,7 +1785,8 @@ describe("phase 8: triggers", () => {
     expect(await buy(25, "A-2")).toBe("recorded");
     await engine().handleEvent(await lastEvent("purchase.recorded", f.customer_id));
     expect(await runOf(f.participation_id)).toMatchObject({ status: "completed" });
-    expect(await buy(40, "A-3")).toBe("already_started");
+    // Later purchases are still recorded (phase 9), without starting it again.
+    expect(await buy(40, "A-3")).toBe("recorded");
     expect(await pgMessage(buy(Number.NaN, ""))).toMatch(/FLOW_WEBHOOK_INVALID/);
 
     // The worker alone opens runs and fires schedules.
@@ -1793,6 +1795,317 @@ describe("phase 8: triggers", () => {
         inOrg(owner, (tx) => tx.execute(sql`select public.engage_flow_fire_schedules(10)`)),
       ),
     ).toMatch(/permission denied/);
+  });
+});
+
+describe("phase 9: rewards and codes", () => {
+  const step = (id: string, type: string, config: Record<string, unknown> = {}) => ({
+    id,
+    type,
+    typeVersion: 1,
+    position: { x: 0, y: 0 },
+    config,
+  });
+  const link = (source: string, target: string, sourcePort = "out") => ({
+    id: `${source}-${sourcePort}-${target}`,
+    source,
+    sourcePort,
+    target,
+  });
+  async function createReward(name: string, extra: Record<string, unknown> = {}) {
+    const cols = { type: "physical_gift", status: "active", per_customer_limit: 1, ...extra };
+    const keys = Object.keys(cols);
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into public.rewards (organization_id, name, ${keys.join(", ")})
+       values ($1, $2, ${keys.map((_, i) => `$${i + 3}`).join(", ")}) returning id`,
+      [org, name, ...Object.values(cols)],
+    );
+    return rows[0]!.id;
+  }
+  async function joinFlow(name: string, campaignId: string, consents: string[] = []) {
+    const visitor = await createUser(name);
+    const joined = await asUser(visitor, async (tx) => {
+      const r = await tx.execute<{ participation_id: string; customer_id: string }>(
+        sql`select * from public.engage_join_campaign(${campaignId}::uuid, ${`{${consents.join(",")}}`}::text[])`,
+      );
+      return r.rows[0]!;
+    });
+    await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
+    return { visitor, ...joined };
+  }
+  const KEY = "whk_phase9_key_0123456789";
+  async function setKey(campaignId: string) {
+    await admin.query(
+      "update public.campaign_flows set webhook_key_hash = $2 where campaign_id = $1",
+      [campaignId, createHash("sha256").update(KEY, "utf8").digest("hex")],
+    );
+  }
+  const purchase = (
+    campaignId: string,
+    customer: string,
+    amount: number,
+    order: string,
+    coupon?: string,
+  ) =>
+    inOrg(owner, async (tx) => {
+      const hash = createHash("sha256").update(KEY, "utf8").digest("hex");
+      const r = await tx.execute<{ r: { status: string; coupon?: string } }>(
+        sql`select public.engage_flow_webhook(${campaignId}::uuid, ${hash}, 'purchase',
+          ${customer}::uuid, null, ${amount}::numeric, 'inr', ${order}, ${coupon ?? null}) as r`,
+      );
+      return r.rows[0]!.r;
+    });
+  /** Timers are picked by the database clock: move the deadline into the past. */
+  const pastDue = (participationId: string) =>
+    admin.query(
+      "update public.flow_runs set wait_until = now() - interval '1 second' where participation_id = $1",
+      [participationId],
+    );
+  const grantOf = async (participationId: string, nodeId: string) =>
+    (
+      await admin.query<{
+        status: string;
+        reason: string | null;
+        code: string | null;
+        claim: string | null;
+      }>(
+        `select g.status, g.reason, rc.staff_code as code, rc.status as claim
+         from public.flow_reward_grants g
+         join public.flow_runs r on r.id = g.run_id
+         left join public.reward_claims rc on rc.id = g.claim_id
+         where r.participation_id = $1 and g.node_id = $2`,
+        [participationId, nodeId],
+      )
+    ).rows[0];
+
+  it("typed reward steps give only rewards of their kind", async () => {
+    const coupon = await createReward("10% off", {
+      type: "discount_coupon",
+      discount_kind: "percent",
+      discount_value: 10,
+      fulfilment: "digital",
+    });
+    const gift = await createReward("Tote bag");
+    const hunt = await createHunt("Typed rewards", {
+      schemaVersion: 1,
+      nodes: [
+        step("join", "trigger.customer_registered"),
+        step("coupon", "reward.coupon", { rewardId: coupon }),
+        // A gift step pointing at a coupon: recorded as the wrong type, the journey carries on.
+        step("gift", "reward.gift", { rewardId: coupon }),
+        step("tote", "reward.gift", { rewardId: gift }),
+        step("done", "end.completed"),
+      ],
+      edges: [
+        link("join", "coupon"),
+        link("coupon", "gift"),
+        link("gift", "tote"),
+        link("tote", "done"),
+      ],
+    });
+    const p = await joinFlow("Tara Typed", hunt.campaignId);
+    expect(await runOf(p.participation_id)).toMatchObject({ status: "completed" });
+    expect(await grantOf(p.participation_id, "coupon")).toMatchObject({
+      status: "unlocked",
+      claim: "claimed",
+    });
+    expect(await grantOf(p.participation_id, "gift")).toMatchObject({
+      status: "unavailable",
+      reason: "wrong_type",
+    });
+    expect(await grantOf(p.participation_id, "tote")).toMatchObject({ status: "unlocked" });
+  });
+
+  it("prize redemption carries on when the journey's reward is redeemed, by staff or a reported purchase", async () => {
+    const prize = await createReward("Festival mug", { fulfilment: "digital" });
+    const coupon = await createReward("Rs 50 off", {
+      type: "discount_coupon",
+      discount_kind: "amount",
+      discount_value: 50,
+      min_spend: 200,
+      fulfilment: "digital",
+    });
+    const flow = (rewardType: string, rewardId: string): FlowGraph => ({
+      schemaVersion: 1,
+      nodes: [
+        step("join", "trigger.customer_registered"),
+        step("give", rewardType, { rewardId }),
+        step("collect", "reward.prize_redemption", { rewardId, timeoutHours: 24 }),
+        step("thanks", "end.completed"),
+        step("missed", "end.failed", { reason: "not collected" }),
+      ],
+      edges: [
+        link("join", "give"),
+        link("give", "collect"),
+        link("collect", "thanks", "redeemed"),
+        link("collect", "missed", "not_redeemed"),
+      ],
+    });
+
+    // Staff redeem the mug at the counter; the event has no campaign but finds the journey.
+    const mugs = await createHunt("Collect your mug", flow("reward.gift", prize));
+    const m = await joinFlow("Mira Mug", mugs.campaignId);
+    expect(await runOf(m.participation_id)).toMatchObject({
+      status: "waiting",
+      node: "collect",
+      waiting_for: ["reward.redeemed"],
+    });
+    const code = (await grantOf(m.participation_id, "give"))!.code!;
+    await inOrg(owner, (tx) =>
+      tx.execute(sql`select * from public.engage_redeem_reward(null, ${code}, null)`),
+    );
+    await engine().handleEvent(await lastEvent("reward.redeemed", m.customer_id));
+    expect(await runOf(m.participation_id)).toMatchObject({ status: "completed", node: "thanks" });
+
+    // A coupon redeemed by the till with a reported purchase, once it meets the minimum spend.
+    const deals = await createHunt("Use your coupon", flow("reward.discount", coupon));
+    await setKey(deals.campaignId);
+    const d = await joinFlow("Dev Deal", deals.campaignId);
+    const dealCode = (await grantOf(d.participation_id, "give"))!.code!;
+    expect(
+      await purchase(deals.campaignId, d.customer_id, 150, "T-1", dealCode.toLowerCase()),
+    ).toEqual({
+      status: "recorded",
+      coupon: "below_min_spend",
+    });
+    expect(await purchase(deals.campaignId, d.customer_id, 250, "T-2", "ZZZZZZ")).toEqual({
+      status: "recorded",
+      coupon: "not_found",
+    });
+    expect(await purchase(deals.campaignId, d.customer_id, 250, "T-3", dealCode)).toEqual({
+      status: "recorded",
+      coupon: "redeemed",
+    });
+    expect(await grantOf(d.participation_id, "give")).toMatchObject({ claim: "redeemed" });
+    await engine().handleEvent(await lastEvent("reward.redeemed", d.customer_id));
+    expect(await runOf(d.participation_id)).toMatchObject({ status: "completed", node: "thanks" });
+    // Used once only.
+    expect(await purchase(deals.campaignId, d.customer_id, 250, "T-4", dealCode)).toEqual({
+      status: "recorded",
+      coupon: "not_found",
+    });
+    expect(await pgMessage(purchase(deals.campaignId, d.customer_id, 250, "T-5", "bad!"))).toMatch(
+      /FLOW_WEBHOOK_INVALID/,
+    );
+
+    // Nobody redeems it: "Not redeemed" when the time runs out.
+    const n = await joinFlow("Nell Never", mugs.campaignId);
+    await pastDue(n.participation_id);
+    await engine(() => new Date(Date.now() + 25 * 3_600_000)).processDue();
+    expect(await runOf(n.participation_id)).toMatchObject({ status: "failed", node: "missed" });
+  });
+
+  it("generates a code once per journey and fills {{code}} in messages", async () => {
+    const hunt = await createHunt("Codes", {
+      schemaVersion: 1,
+      nodes: [
+        step("join", "trigger.customer_registered"),
+        step("code", "automation.unique_code", { prefix: "FEST" }),
+        step("mail", "communication.email", {
+          subject: "Your code {{code}}",
+          body: "Hi {{name}}, show {{ code }} at the stall.",
+        }),
+        step("done", "end.completed"),
+      ],
+      edges: [link("join", "code"), link("code", "mail"), link("mail", "done")],
+    });
+    const a = await joinFlow("Cody Code", hunt.campaignId, ["marketing_email"]);
+    const b = await joinFlow("Cara Code", hunt.campaignId, ["marketing_email"]);
+    const codes = await admin.query<{ customer_id: string; code: string }>(
+      "select customer_id, code from public.flow_codes where campaign_id = $1",
+      [hunt.campaignId],
+    );
+    expect(codes.rows).toHaveLength(2);
+    for (const r of codes.rows) expect(r.code).toMatch(/^FEST-[A-HJ-NP-Z2-9]{8}$/);
+    const mine = codes.rows.find((r) => r.customer_id === a.customer_id)!.code;
+    expect(mine).not.toBe(codes.rows.find((r) => r.customer_id === b.customer_id)!.code);
+
+    const msg = await admin.query<{ content: { subject: string; body: string } }>(
+      `select m.content from public.flow_messages m join public.flow_runs r on r.id = m.run_id
+       where r.participation_id = $1`,
+      [a.participation_id],
+    );
+    expect(msg.rows[0]!.content.subject).toBe(`Your code ${mine}`);
+    expect(msg.rows[0]!.content.body).toBe(`Hi {{name}}, show ${mine} at the stall.`);
+
+    // The participant sees their code; the step never creates a second one.
+    const journey = await asUser(a.visitor, (tx) =>
+      tx.execute<{ j: { codes: unknown[] } }>(
+        sql`select public.engage_my_flow_journey(${hunt.campaignId}::uuid) as j`,
+      ),
+    );
+    expect(journey.rows[0]!.j.codes).toEqual([{ nodeId: "code", code: mine }]);
+    const run = (await runOf(a.participation_id))!;
+    await admin.query("select public.engage_flow_generate_code($1, $2, $3, $4, 'code', 'X')", [
+      run.id,
+      org,
+      a.customer_id,
+      hunt.campaignId,
+    ]);
+    const again = await admin.query("select 1 from public.flow_codes where run_id = $1", [run.id]);
+    expect(again.rows).toHaveLength(1);
+    expect(
+      await pgMessage(
+        inOrg(owner, (tx) =>
+          tx.execute(sql`select public.engage_flow_generate_code(${run.id}::uuid, ${org}::uuid,
+            ${a.customer_id}::uuid, ${hunt.campaignId}::uuid, 'other', '')`),
+        ),
+      ),
+    ).toMatch(/permission denied/);
+  });
+
+  it("waits for a purchase, records its revenue and reports it in insights", async () => {
+    const hunt = await createHunt("Buy something", {
+      schemaVersion: 1,
+      nodes: [
+        step("join", "trigger.customer_registered"),
+        step("buy", "condition.purchase_status", { minPurchases: 1, waitHours: 48 }),
+        step("rev", "analytics.revenue", { source: "purchase", amount: 0, currency: "INR" }),
+        step("bonus", "analytics.revenue", { source: "fixed", amount: 100, currency: "INR" }),
+        step("done", "end.completed"),
+        step("none", "end.failed", { reason: "no purchase" }),
+      ],
+      edges: [
+        link("join", "buy"),
+        link("buy", "rev", "yes"),
+        link("buy", "none", "no"),
+        link("rev", "bonus"),
+        link("bonus", "done"),
+      ],
+    });
+    await setKey(hunt.campaignId);
+    const p = await joinFlow("Pooja Purchase", hunt.campaignId);
+    expect(await runOf(p.participation_id)).toMatchObject({
+      status: "waiting",
+      node: "buy",
+      waiting_for: ["purchase.recorded"],
+    });
+    expect(await purchase(hunt.campaignId, p.customer_id, 349.5, "R-1")).toEqual({
+      status: "recorded",
+    });
+    await engine().handleEvent(await lastEvent("purchase.recorded", p.customer_id));
+    expect(await runOf(p.participation_id)).toMatchObject({ status: "completed", node: "done" });
+
+    const q = await joinFlow("Quinn Quiet", hunt.campaignId);
+    await pastDue(q.participation_id);
+    await engine(() => new Date(Date.now() + 49 * 3_600_000)).processDue();
+    expect(await runOf(q.participation_id)).toMatchObject({ status: "failed", node: "none" });
+
+    const insights = await inOrg(owner, (tx) =>
+      tx.execute<{ i: { revenue: unknown[]; nodes: Record<string, unknown> } }>(
+        sql`select public.engage_flow_insights(${hunt.campaignId}::uuid) as i`,
+      ),
+    );
+    expect(insights.rows[0]!.i.revenue).toEqual([{ currency: "INR", amount: 449.5, journeys: 1 }]);
+    // A replayed step never records the revenue twice.
+    const revenue = await admin.query(
+      "select metadata from public.domain_events where type = 'flow.revenue' and customer_id = $1",
+      [p.customer_id],
+    );
+    expect(revenue.rows).toHaveLength(2);
+    expect(
+      revenue.rows.map((r) => (r.metadata as { orderId?: string }).orderId ?? null).sort(),
+    ).toEqual(["R-1", null]);
   });
 });
 

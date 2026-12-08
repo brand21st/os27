@@ -39,6 +39,13 @@ import {
   Workflow,
   Zap,
   Gift,
+  Hash,
+  IndianRupee,
+  PackageCheck,
+  Percent,
+  Receipt,
+  TicketPercent,
+  Wallet,
   Flag as EndFlag,
 } from "lucide-react";
 
@@ -76,6 +83,14 @@ const BY_NAME: Record<string, LucideIcon> = {
   Hand,
   Webhook,
   ShoppingBag,
+  TicketPercent,
+  Percent,
+  Gift,
+  Wallet,
+  PackageCheck,
+  Hash,
+  Receipt,
+  IndianRupee,
 };
 
 const BY_CATEGORY: Record<NodeCategory, LucideIcon> = {

@@ -34,11 +34,12 @@ There are two consumers:
 - `flows` (the campaign journey engine, [CAMPAIGN_FLOWS.md](CAMPAIGN_FLOWS.md)), for the event
   types the live flow nodes listen to or start on (`defaultRegistry.eventTypes()`:
   `participation.created`, `visit.verified`, `flow.ai_decided`, and since phase 8
-  `flow.manual_start`, `flow.scheduled_start`, `flow.webhook` and `purchase.recorded`). A
+  `flow.manual_start`, `flow.scheduled_start`, `flow.webhook` and `purchase.recorded`, and
+  since phase 9 `reward.redeemed`, routed to the journey that issued the claim). A
   journey starts only when the live trigger accepts the event, and only for a participant
   without one. The TypeScript interpreter decides each step;
   `engage_flow_apply` writes it atomically, deduplicated per run by `flow_run_events` and per
-  consumer by `processed_events`. Flows emit `flow.conversion`, `flow.goal_reached`,
+  consumer by `processed_events`. Flows emit `flow.conversion`, `flow.goal_reached`, `flow.revenue`,
   `flow_run.completed` and `flow_run.failed` through the outbox.
 
 Journey timers (delays, check-in deadlines) don't need an event: the maintenance queue runs a
