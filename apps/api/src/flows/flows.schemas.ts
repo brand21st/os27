@@ -23,3 +23,28 @@ export const PublishFlowBody = z.object({
 export type PublishFlowBody = z.infer<typeof PublishFlowBody>;
 
 export const VersionParam = z.coerce.number().int().min(1).max(1_000_000);
+
+const AiText = z
+  .string()
+  .trim()
+  .min(3, "Say a little more.")
+  .max(2000, "Keep it under 2,000 characters.");
+
+export const GenerateFlowBody = z.object({
+  brief: AiText,
+  /** Answers to the questions from a previous call. */
+  answers: z
+    .array(
+      z.object({ question: z.string().trim().min(1).max(200), answer: z.string().trim().max(500) }),
+    )
+    .max(3)
+    .optional(),
+});
+export type GenerateFlowBody = z.infer<typeof GenerateFlowBody>;
+
+export const EditFlowBody = z.object({
+  instruction: AiText,
+  /** The graph on the canvas, which may have unsaved changes. */
+  graph: z.unknown(),
+});
+export type EditFlowBody = z.infer<typeof EditFlowBody>;

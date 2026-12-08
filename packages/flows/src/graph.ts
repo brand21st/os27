@@ -25,7 +25,10 @@ export const FlowEdge = z.object({
   id: FlowId,
   source: FlowId,
   /** Output port on the source node (`out`, `yes`, `no`, `timeout`, …). */
-  sourcePort: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/).default("out"),
+  sourcePort: z
+    .string()
+    .regex(/^[a-z][a-z0-9_]{0,31}$/)
+    .default("out"),
   target: FlowId,
 });
 export type FlowEdge = z.infer<typeof FlowEdge>;

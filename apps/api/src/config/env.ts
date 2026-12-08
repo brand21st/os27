@@ -49,6 +49,20 @@ export const envSchema = z
      * restart when the API restarts.
      */
     QR_VISITOR_SECRET: z.string().min(32).optional(),
+    /**
+     * OpenRouter key for AI flow design (server-side only). Without it the AI routes answer
+     * 503 AI_NOT_CONFIGURED and the editor hides the AI entry points.
+     */
+    OPENROUTER_API_KEY: z.string().min(20).optional(),
+    /** OpenRouter model id (`provider/model`). It must support tool calling. */
+    OPENROUTER_MODEL: z
+      .string()
+      .regex(/^[a-z0-9-]+\/[A-Za-z0-9._:-]+$/)
+      .default("anthropic/claude-sonnet-5.5"),
+    /** AI requests per organization per hour, per API instance. */
+    AI_REQUESTS_PER_HOUR: z.coerce.number().int().min(1).max(10_000).default(30),
+    /** Abort a model call after this long. */
+    AI_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(90_000),
   })
   .transform((env) => ({
     ...env,

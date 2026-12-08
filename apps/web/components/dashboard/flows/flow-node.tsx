@@ -27,22 +27,36 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
       )}
     >
       {!isTrigger(data.type) && (
-        <Handle type="target" position={Position.Top} className="!size-2.5 !border-2 !border-background !bg-graphite" />
+        <Handle
+          type="target"
+          position={Position.Top}
+          className="!size-2.5 !border-2 !border-background !bg-graphite"
+        />
       )}
       <div className="flex items-start gap-2.5 p-3">
-        <span className={cn("mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg", style.chip)}>
+        <span
+          className={cn("mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg", style.chip)}
+        >
           <StepIcon name={d?.icon ?? ""} category={category} className="size-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[13px] leading-tight font-semibold">{data.label || d?.title || data.type}</p>
+          <p className="truncate text-[13px] leading-tight font-semibold">
+            {data.label || d?.title || data.type}
+          </p>
           <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
             {data.label ? d?.title : summary(data)}
           </p>
         </div>
         {errors > 0 ? (
-          <AlertCircle className="size-4 shrink-0 text-destructive" aria-label={`${errors} problem(s)`} />
+          <AlertCircle
+            className="size-4 shrink-0 text-destructive"
+            aria-label={`${errors} problem(s)`}
+          />
         ) : warnings > 0 ? (
-          <AlertTriangle className="size-4 shrink-0 text-amber-500" aria-label={`${warnings} warning(s)`} />
+          <AlertTriangle
+            className="size-4 shrink-0 text-amber-500"
+            aria-label={`${warnings} warning(s)`}
+          />
         ) : null}
       </div>
       {(planned || data.stats) && (
@@ -54,9 +68,14 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
           )}
           {data.stats && (
             <>
-              <span title="Journeys that went through this step">{data.stats.passed + data.stats.completed} passed</span>
+              <span title="Journeys that went through this step">
+                {data.stats.passed + data.stats.completed} passed
+              </span>
               {data.stats.waiting > 0 && (
-                <span className="inline-flex items-center gap-0.5 text-violet-deep" title="Journeys waiting here now">
+                <span
+                  className="inline-flex items-center gap-0.5 text-violet-deep"
+                  title="Journeys waiting here now"
+                >
                   <Clock className="size-3" /> {data.stats.waiting} waiting
                 </span>
               )}

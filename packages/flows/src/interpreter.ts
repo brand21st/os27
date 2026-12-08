@@ -11,9 +11,7 @@ import type {
 } from "./runtime.js";
 
 export type AdvanceInput =
-  | { kind: "start"; event: FlowEvent }
-  | { kind: "event"; event: FlowEvent }
-  | { kind: "timer" };
+  { kind: "start"; event: FlowEvent } | { kind: "event"; event: FlowEvent } | { kind: "timer" };
 
 export interface AdvanceResult {
   /** False when the input didn't apply to this run (nothing to store). */
@@ -133,7 +131,9 @@ export function advanceRun(
         wait: nodeInput.kind === "enter" ? null : state.wait,
       });
     } catch (error) {
-      fail(node.id, node.type, "node_error", { message: String((error as Error)?.message ?? error) });
+      fail(node.id, node.type, "node_error", {
+        message: String((error as Error)?.message ?? error),
+      });
       break;
     }
     state.stepCount += 1;
@@ -143,7 +143,12 @@ export function advanceRun(
       state.nodeId = node.id;
       state.wait = result.wait;
       if (result.memory) state.memory[node.id] = result.memory;
-      steps.push({ nodeId: node.id, nodeType: node.type, outcome: "waiting", detail: result.detail });
+      steps.push({
+        nodeId: node.id,
+        nodeType: node.type,
+        outcome: "waiting",
+        detail: result.detail,
+      });
       break;
     }
 
@@ -152,7 +157,12 @@ export function advanceRun(
       state.status = result.status;
       state.nodeId = node.id;
       state.wait = null;
-      steps.push({ nodeId: node.id, nodeType: node.type, outcome: result.status, detail: result.detail });
+      steps.push({
+        nodeId: node.id,
+        nodeType: node.type,
+        outcome: result.status,
+        detail: result.detail,
+      });
       break;
     }
 
@@ -175,7 +185,12 @@ export function advanceRun(
       state.status = "completed";
       state.nodeId = node.id;
       state.wait = null;
-      steps.push({ nodeId: node.id, nodeType: node.type, outcome: "completed", detail: { reason: "path_ends" } });
+      steps.push({
+        nodeId: node.id,
+        nodeType: node.type,
+        outcome: "completed",
+        detail: { reason: "path_ends" },
+      });
       break;
     }
     nodeId = edge.target;

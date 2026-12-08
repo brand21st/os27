@@ -80,13 +80,23 @@ export function validateFlow(input: unknown, options: ValidateOptions = {}): Val
 
   for (const node of graph.nodes) {
     if (nodes.has(node.id)) {
-      issues.push({ level: "error", code: "DUPLICATE_ID", message: "Two steps share an id.", nodeId: node.id });
+      issues.push({
+        level: "error",
+        code: "DUPLICATE_ID",
+        message: "Two steps share an id.",
+        nodeId: node.id,
+      });
       continue;
     }
     nodes.set(node.id, node);
     const def = registry.get(node.type);
     if (!def) {
-      issues.push({ level: "error", code: "UNKNOWN_NODE", message: `Unknown step type "${node.type}".`, nodeId: node.id });
+      issues.push({
+        level: "error",
+        code: "UNKNOWN_NODE",
+        message: `Unknown step type "${node.type}".`,
+        nodeId: node.id,
+      });
       continue;
     }
     if (def.category === "trigger") triggers.push(node.id);
@@ -130,7 +140,11 @@ export function validateFlow(input: unknown, options: ValidateOptions = {}): Val
   }
 
   if (triggers.length === 0) {
-    issues.push({ level: "error", code: "NO_TRIGGER", message: "Add a trigger to say how customers start." });
+    issues.push({
+      level: "error",
+      code: "NO_TRIGGER",
+      message: "Add a trigger to say how customers start.",
+    });
   } else if (triggers.length > 1) {
     for (const id of triggers.slice(1)) {
       issues.push({
@@ -147,21 +161,34 @@ export function validateFlow(input: unknown, options: ValidateOptions = {}): Val
   const outgoing = new Map<string, string[]>();
   for (const edge of graph.edges) {
     if (edgeIds.has(edge.id)) {
-      issues.push({ level: "error", code: "DUPLICATE_ID", message: "Two connections share an id.", edgeId: edge.id });
+      issues.push({
+        level: "error",
+        code: "DUPLICATE_ID",
+        message: "Two connections share an id.",
+        edgeId: edge.id,
+      });
       continue;
     }
     edgeIds.add(edge.id);
     const source = nodes.get(edge.source);
     const target = nodes.get(edge.target);
     if (!source || !target) {
-      issues.push({ level: "error", code: "EDGE_UNKNOWN_NODE", message: "A connection points at a missing step.", edgeId: edge.id });
+      issues.push({
+        level: "error",
+        code: "EDGE_UNKNOWN_NODE",
+        message: "A connection points at a missing step.",
+        edgeId: edge.id,
+      });
       continue;
     }
     if (triggers.includes(target.id) || edge.source === edge.target) {
       issues.push({
         level: "error",
         code: "EDGE_INTO_TRIGGER",
-        message: edge.source === edge.target ? "A step can't connect to itself." : "Nothing can lead into the trigger.",
+        message:
+          edge.source === edge.target
+            ? "A step can't connect to itself."
+            : "Nothing can lead into the trigger.",
         edgeId: edge.id,
         nodeId: target.id,
       });
@@ -169,7 +196,13 @@ export function validateFlow(input: unknown, options: ValidateOptions = {}): Val
     }
     const sourceDef = liveDefs.get(source.id);
     if (sourceDef?.terminal) {
-      issues.push({ level: "error", code: "EDGE_FROM_END", message: "An ending can't lead anywhere.", edgeId: edge.id, nodeId: source.id });
+      issues.push({
+        level: "error",
+        code: "EDGE_FROM_END",
+        message: "An ending can't lead anywhere.",
+        edgeId: edge.id,
+        nodeId: source.id,
+      });
       continue;
     }
     const sourcePorts = ports.get(source.id);

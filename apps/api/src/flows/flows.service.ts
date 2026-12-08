@@ -173,7 +173,10 @@ export class FlowsService {
       if (!result.ok || !result.graph) throw invalidGraph(result.issues);
 
       const [latest] = await tx
-        .select({ version: campaignFlowVersions.version, draftRevision: campaignFlowVersions.draftRevision })
+        .select({
+          version: campaignFlowVersions.version,
+          draftRevision: campaignFlowVersions.draftRevision,
+        })
         .from(campaignFlowVersions)
         .where(eq(campaignFlowVersions.campaignId, campaignId))
         .orderBy(desc(campaignFlowVersions.version))
@@ -208,7 +211,11 @@ export class FlowsService {
     });
   }
 
-  async versions(user: AuthUser, tenant: TenantAccess, campaignId: string): Promise<FlowVersionSummary[]> {
+  async versions(
+    user: AuthUser,
+    tenant: TenantAccess,
+    campaignId: string,
+  ): Promise<FlowVersionSummary[]> {
     return this.tx(user, tenant, async (tx) => {
       await this.campaign(tx, tenant, campaignId);
       const rows = await tx
@@ -231,7 +238,12 @@ export class FlowsService {
       const [row] = await tx
         .select()
         .from(campaignFlowVersions)
-        .where(and(eq(campaignFlowVersions.campaignId, campaignId), eq(campaignFlowVersions.version, version)));
+        .where(
+          and(
+            eq(campaignFlowVersions.campaignId, campaignId),
+            eq(campaignFlowVersions.version, version),
+          ),
+        );
       if (!row) throw new NotFoundException("Flow version not found.");
       return {
         version: row.version,
@@ -253,7 +265,12 @@ export class FlowsService {
       const byStatus = await tx
         .select({ status: flowRuns.status, n: count() })
         .from(flowRuns)
-        .where(and(eq(flowRuns.organizationId, tenant.organizationId), eq(flowRuns.campaignId, campaignId)))
+        .where(
+          and(
+            eq(flowRuns.organizationId, tenant.organizationId),
+            eq(flowRuns.campaignId, campaignId),
+          ),
+        )
         .groupBy(flowRuns.status);
       const waiting = await tx
         .select({ nodeId: sql<string>`${flowRuns.state} ->> 'nodeId'`, n: count() })
@@ -275,13 +292,25 @@ export class FlowsService {
         .from(flowRunSteps)
         .innerJoin(
           flowRuns,
-          and(eq(flowRuns.organizationId, flowRunSteps.organizationId), eq(flowRuns.id, flowRunSteps.runId)),
+          and(
+            eq(flowRuns.organizationId, flowRunSteps.organizationId),
+            eq(flowRuns.id, flowRunSteps.runId),
+          ),
         )
-        .where(and(eq(flowRuns.organizationId, tenant.organizationId), eq(flowRuns.campaignId, campaignId)))
+        .where(
+          and(
+            eq(flowRuns.organizationId, tenant.organizationId),
+            eq(flowRuns.campaignId, campaignId),
+          ),
+        )
         .groupBy(flowRunSteps.nodeId, flowRunSteps.outcome);
 
-      const nodes: Record<string, { waiting: number; passed: number; completed: number; failed: number }> = {};
-      const node = (id: string) => (nodes[id] ??= { waiting: 0, passed: 0, completed: 0, failed: 0 });
+      const nodes: Record<
+        string,
+        { waiting: number; passed: number; completed: number; failed: number }
+      > = {};
+      const node = (id: string) =>
+        (nodes[id] ??= { waiting: 0, passed: 0, completed: 0, failed: 0 });
       for (const w of waiting) if (w.nodeId) node(w.nodeId).waiting = w.n;
       for (const s of steps) {
         if (s.outcome === "passed" || s.outcome === "completed" || s.outcome === "failed") {
@@ -305,7 +334,10 @@ export class FlowsService {
   /* ---------- helpers ---------- */
 
   private async view(tx: Transaction, campaignId: string): Promise<FlowView> {
-    const [flow] = await tx.select().from(campaignFlows).where(eq(campaignFlows.campaignId, campaignId));
+    const [flow] = await tx
+      .select()
+      .from(campaignFlows)
+      .where(eq(campaignFlows.campaignId, campaignId));
     const graph = (flow?.graph as FlowGraph | undefined) ?? starterFlow();
     const draft = validateFlow(graph);
     const publish = validateFlow(graph, { forPublish: true });
@@ -346,6 +378,10 @@ export class FlowsService {
   }
 
   private tx<T>(user: AuthUser, tenant: TenantAccess, fn: (tx: Transaction) => Promise<T>) {
-    return withTenant(this.database.db, { userId: user.id, organizationId: tenant.organizationId }, fn);
+    return withTenant(
+      this.database.db,
+      { userId: user.id, organizationId: tenant.organizationId },
+      fn,
+    );
   }
 }

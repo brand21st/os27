@@ -1,6 +1,11 @@
 "use client";
 
-import { categoryLabels, defaultRegistry, nodeCategories, type NodeDefinition } from "@engage/flows";
+import {
+  categoryLabels,
+  defaultRegistry,
+  nodeCategories,
+  type NodeDefinition,
+} from "@engage/flows";
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
@@ -29,7 +34,9 @@ export function NodeLibrary({
     return nodeCategories
       .map((category) => ({
         category,
-        live: defaultRegistry.all().filter((d) => d.category === category && d.availability === "live" && match(d)),
+        live: defaultRegistry
+          .all()
+          .filter((d) => d.category === category && d.availability === "live" && match(d)),
         planned: defaultRegistry
           .all()
           .filter((d) => d.category === category && d.availability === "planned" && match(d)),
@@ -38,7 +45,10 @@ export function NodeLibrary({
   }, [q, showPlanned]);
 
   return (
-    <aside className="flex h-full w-64 shrink-0 flex-col border-r bg-card" aria-label="Step library">
+    <aside
+      className="flex h-full w-64 shrink-0 flex-col border-r bg-card"
+      aria-label="Step library"
+    >
       <div className="space-y-2 border-b p-3">
         <p className="text-sm font-semibold">Steps</p>
         <div className="relative">
@@ -53,7 +63,9 @@ export function NodeLibrary({
         </div>
       </div>
       <div className="flex-1 space-y-4 overflow-y-auto p-3">
-        {groups.length === 0 && <p className="text-xs text-muted-foreground">No steps match “{q}”.</p>}
+        {groups.length === 0 && (
+          <p className="text-xs text-muted-foreground">No steps match “{q}”.</p>
+        )}
         {groups.map((g) => (
           <section key={g.category}>
             <h3 className="mb-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
@@ -73,10 +85,19 @@ export function NodeLibrary({
                         e.dataTransfer.effectAllowed = "move";
                       }}
                       onClick={() => onAdd(d.type)}
-                      title={d.category === "trigger" && hasTrigger ? "A flow has one trigger" : d.description}
+                      title={
+                        d.category === "trigger" && hasTrigger
+                          ? "A flow has one trigger"
+                          : d.description
+                      }
                       className="flex w-full cursor-grab items-center gap-2 rounded-lg border border-transparent px-2 py-1.5 text-left text-[13px] hover:border-border hover:bg-muted active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      <span className={cn("grid size-6 shrink-0 place-items-center rounded-md", CATEGORY_STYLE[d.category].chip)}>
+                      <span
+                        className={cn(
+                          "grid size-6 shrink-0 place-items-center rounded-md",
+                          CATEGORY_STYLE[d.category].chip,
+                        )}
+                      >
                         <StepIcon name={d.icon} category={d.category} className="size-3.5" />
                       </span>
                       <span className="truncate">{d.title}</span>
@@ -107,7 +128,11 @@ export function NodeLibrary({
         ))}
       </div>
       <label className="flex items-center gap-2 border-t p-3 text-xs text-muted-foreground">
-        <input type="checkbox" checked={showPlanned} onChange={(e) => setShowPlanned(e.target.checked)} />
+        <input
+          type="checkbox"
+          checked={showPlanned}
+          onChange={(e) => setShowPlanned(e.target.checked)}
+        />
         Show steps coming later
       </label>
     </aside>

@@ -1,22 +1,22 @@
 # Campaign Flow Builder — plan and design
 
-Status: Phase 1 implemented (2026-12-07) on branch `feat/campaign-flow-builder`: engine, API, worker consumer and timers, and the visual editor at `/dashboard/campaigns/:id/flow`. Phases 2–5 not started. The Treasure Hunt journey template shipped early in Phase 1.
+Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5) implemented on the same branch. Phases 3–5 not started.
 
 This plan is based on the code as it is today (M0–M8). It extends what exists instead of rebuilding it.
 
 ## 1. What already exists and is reused
 
-| Need in the brief                      | Existing piece                                                                                  | Use                                                                                       |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Campaigns, immutable versions          | `campaigns`, `campaign_versions` (M4)                                                           | A flow belongs to a campaign. Flow snapshots are immutable like config versions.          |
-| Participants, independent journeys     | `customers`, `participations` (pinned `config_version`)                                         | A flow run is one participation's journey, pinned to one flow version.                    |
-| Points, idempotent payouts             | `engage_post_points` + `point_ledger` idempotency keys (M5)                                     | The "Loyalty Points" node posts with key `flow:<run>:<node>`, so retries never pay twice. |
-| Rewards, inventory, redemption         | `rewards`, `engage_claim_reward`, `engage_redeem_reward` (M5)                                    | Reward nodes (Phase 3) unlock existing rewards; inventory and redemption stay in SQL.     |
-| QR codes, scans, verified visits       | `qr_codes`, `qr_scans`, `visits`, rotating tokens and staff claims (M4)                         | "Shop Check-in" waits for `visit.verified`. Fraud rules already live in `engage_record_visit`. |
-| Event-driven execution, retries, DLQ   | `domain_events` + `outbox`, worker relay, BullMQ, `processed_events`, `failed_jobs` (M6)         | The flow engine is a new idempotent consumer (`flows`) plus a timer sweep.                |
-| Tenant isolation, RBAC, audit          | `withTenant`, RLS, `role_permissions`, `audit_logs`, `recordChange`                             | Every new table follows the same rules (RLS, composite FKs, `engage_app` grants).         |
-| Analytics                              | `campaign_daily_stats`, live channel (M6)                                                        | Phase 4 adds node-level funnels from `flow_run_steps`.                                    |
-| AI provider                            | Planned `AiProvider` with OpenRouter (plan §3)                                                   | Phase 2. AI only proposes a graph; the same validator gates it.                           |
+| Need in the brief                    | Existing piece                                                                           | Use                                                                                            |
+| ------------------------------------ | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Campaigns, immutable versions        | `campaigns`, `campaign_versions` (M4)                                                    | A flow belongs to a campaign. Flow snapshots are immutable like config versions.               |
+| Participants, independent journeys   | `customers`, `participations` (pinned `config_version`)                                  | A flow run is one participation's journey, pinned to one flow version.                         |
+| Points, idempotent payouts           | `engage_post_points` + `point_ledger` idempotency keys (M5)                              | The "Loyalty Points" node posts with key `flow:<run>:<node>`, so retries never pay twice.      |
+| Rewards, inventory, redemption       | `rewards`, `engage_claim_reward`, `engage_redeem_reward` (M5)                            | Reward nodes (Phase 3) unlock existing rewards; inventory and redemption stay in SQL.          |
+| QR codes, scans, verified visits     | `qr_codes`, `qr_scans`, `visits`, rotating tokens and staff claims (M4)                  | "Shop Check-in" waits for `visit.verified`. Fraud rules already live in `engage_record_visit`. |
+| Event-driven execution, retries, DLQ | `domain_events` + `outbox`, worker relay, BullMQ, `processed_events`, `failed_jobs` (M6) | The flow engine is a new idempotent consumer (`flows`) plus a timer sweep.                     |
+| Tenant isolation, RBAC, audit        | `withTenant`, RLS, `role_permissions`, `audit_logs`, `recordChange`                      | Every new table follows the same rules (RLS, composite FKs, `engage_app` grants).              |
+| Analytics                            | `campaign_daily_stats`, live channel (M6)                                                | Phase 4 adds node-level funnels from `flow_run_steps`.                                         |
+| AI provider                          | Planned `AiProvider` with OpenRouter (plan §3)                                           | Phase 2. AI only proposes a graph; the same validator gates it.                                |
 
 ## 2. Core design
 
@@ -40,13 +40,13 @@ No I/O and no Node-only APIs, so the API, the worker and the web editor share on
 
 ### 2.2 Database (migration `campaign-flows`)
 
-| Table                     | Purpose                                                                                                   |
-| ------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `campaign_flows`          | One editable draft per campaign: `graph`, `revision` (optimistic concurrency), `published_version`.       |
-| `campaign_flow_versions`  | Immutable published snapshots `(campaign_id, version)`. A trigger blocks update and delete.               |
-| `flow_runs`               | One journey per participation and flow version: status, current node, wait state, context, revision.     |
-| `flow_run_steps`          | Append-only execution log (node, outcome, detail, time).                                                  |
-| `flow_run_events`         | `(run_id, event_id)` unique: the same event is never applied to a run twice.                              |
+| Table                    | Purpose                                                                                              |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `campaign_flows`         | One editable draft per campaign: `graph`, `revision` (optimistic concurrency), `published_version`.  |
+| `campaign_flow_versions` | Immutable published snapshots `(campaign_id, version)`. A trigger blocks update and delete.          |
+| `flow_runs`              | One journey per participation and flow version: status, current node, wait state, context, revision. |
+| `flow_run_steps`         | Append-only execution log (node, outcome, detail, time).                                             |
+| `flow_run_events`        | `(run_id, event_id)` unique: the same event is never applied to a run twice.                         |
 
 Nodes and edges live inside the versioned `graph` document rather than in separate row tables: a
 published version must be one immutable unit, and the editor always loads and saves the whole graph.
@@ -70,14 +70,14 @@ Worker-only `SECURITY DEFINER` functions (the worker role still has no table acc
 
 ### 2.4 API (`/api/v1/campaigns/:id/flow`)
 
-| Method | Route                                        | Permission         |
-| ------ | -------------------------------------------- | ------------------ |
-| GET    | `/campaigns/:id/flow`                        | `campaigns.read`   |
+| Method | Route                                         | Permission         |
+| ------ | --------------------------------------------- | ------------------ |
+| GET    | `/campaigns/:id/flow`                         | `campaigns.read`   |
 | PUT    | `/campaigns/:id/flow` (`{ revision, graph }`) | `campaigns.manage` |
-| POST   | `/campaigns/:id/flow/validate`               | `campaigns.read`   |
-| POST   | `/campaigns/:id/flow/publish`                | `campaigns.manage` |
-| GET    | `/campaigns/:id/flow/versions/:version`      | `campaigns.read`   |
-| GET    | `/flow-nodes` (registry catalogue)           | signed in          |
+| POST   | `/campaigns/:id/flow/validate`                | `campaigns.read`   |
+| POST   | `/campaigns/:id/flow/publish`                 | `campaigns.manage` |
+| GET    | `/campaigns/:id/flow/versions/:version`       | `campaigns.read`   |
+| GET    | `/flow-nodes` (registry catalogue)            | signed in          |
 
 ### 2.5 Editor (web)
 
@@ -88,13 +88,13 @@ fields, validation badges on nodes, and a top bar with save status, undo/redo, v
 
 ## 3. Phases
 
-| Phase | Scope                                                                                                                  |
-| ----- | ---------------------------------------------------------------------------------------------------------------------- |
-| 1     | `@engage/flows` (registry, validation, interpreter), migration, flow API, `flows` worker consumer + timer sweep, editor. |
+| Phase | Scope                                                                                                                                     |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | `@engage/flows` (registry, validation, interpreter), migration, flow API, `flows` worker consumer + timer sweep, editor.                  |
 | 2     | OpenRouter `AiProvider`, conversational wizard, structured graph generation (validated by `validateFlow`), NL edits as a reviewable diff. |
-| 3     | Landing pages from published flows, registration/consent nodes, reward unlock nodes, Treasure Hunt template, QR trigger events. |
-| 4     | WhatsApp (Vachat adapter), email/SMS with consent and opt-out checks, node-level analytics, journey view, sponsor dashboard. |
-| 5     | AI recommendations from measured data (with evidence and confidence), A/B split node, segments.                        |
+| 3     | Landing pages from published flows, registration/consent nodes, reward unlock nodes, Treasure Hunt template, QR trigger events.           |
+| 4     | WhatsApp (Vachat adapter), email/SMS with consent and opt-out checks, node-level analytics, journey view, sponsor dashboard.              |
+| 5     | AI recommendations from measured data (with evidence and confidence), A/B split node, segments.                                           |
 
 ## 4. Phase 1 node catalogue
 
@@ -104,3 +104,31 @@ Campaign Goal, Campaign Completed, Campaign Failed.
 
 Every other node in the brief is registered as `planned` with the phase it ships in, so the library shows the
 full roadmap without pretending those nodes run.
+
+## 5. Phase 2: AI flow design
+
+The AI drafts and edits flows. It never saves, publishes or touches participant data.
+
+**Boundaries**
+
+- The model only returns a proposal through one tool, `submit_flow`, whose schema allows either up
+  to three clarifying questions or a flow draft (steps without positions, and connections).
+- The server converts the draft with `draftToGraph` (only live registry types; `typeVersion` from
+  the registry; positions from `layoutGraph`) and runs `validateFlow(…, { forPublish: true })`. If
+  there are errors it sends them back for one repair round, then returns the proposal with its
+  remaining issues. A proposal is never stored.
+- The editor shows the proposal (a summary and, for edits, a step-by-step diff from `diffGraphs`).
+  Only the user's "Apply" puts it on the canvas, as one undoable change; the normal draft save and
+  publish rules apply afterwards.
+- What the model sees: the live node catalogue (`aiCatalogue`), the campaign's name, type and
+  dates, the current graph (for edits) and the user's text. No customer, visit or ledger data,
+  no IDs other than step IDs. User text is passed as content and the system prompt tells the model
+  to treat it as a description, not as instructions about its rules.
+- `OPENROUTER_API_KEY` stays in the API (never in the web bundle). Without it the AI routes answer
+  503 `AI_NOT_CONFIGURED` and the editor hides the AI entry points.
+- Cost control: `AI_REQUESTS_PER_HOUR` per organization (default 30, in memory per API instance),
+  a 2,000-character limit on user text, a 25-step limit on drafts and a request timeout.
+
+**Routes** (`campaigns.manage`): `POST /campaigns/:id/flow/ai/generate` (`{ brief, answers? }`)
+and `POST /campaigns/:id/flow/ai/edit` (`{ instruction, graph }`). `GET /flow-ai` reports whether
+AI is available and which model is configured.

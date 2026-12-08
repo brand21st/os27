@@ -30,14 +30,24 @@ export function NodeSettings({
 }) {
   const d = def(node.data.type);
   const issues = node.data.issues;
-  const fieldIssue = (key: string) => issues.find((i) => i.path === key || i.path?.startsWith(`${key}.`));
-  const set = (key: string, value: unknown) => onChange({ config: { ...node.data.config, [key]: value } });
+  const fieldIssue = (key: string) =>
+    issues.find((i) => i.path === key || i.path?.startsWith(`${key}.`));
+  const set = (key: string, value: unknown) =>
+    onChange({ config: { ...node.data.config, [key]: value } });
 
   return (
-    <aside className="flex h-full w-80 shrink-0 flex-col border-l bg-card" aria-label="Step settings">
+    <aside
+      className="flex h-full w-80 shrink-0 flex-col border-l bg-card"
+      aria-label="Step settings"
+    >
       <div className="flex items-start gap-2.5 border-b p-4">
         {d && (
-          <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg", CATEGORY_STYLE[d.category].chip)}>
+          <span
+            className={cn(
+              "grid size-8 shrink-0 place-items-center rounded-lg",
+              CATEGORY_STYLE[d.category].chip,
+            )}
+          >
             <StepIcon name={d.icon} category={d.category} className="size-4" />
           </span>
         )}
@@ -73,8 +83,8 @@ export function NodeSettings({
 
         {d?.availability === "planned" && (
           <p className="rounded-lg bg-amber-500/10 p-3 text-xs text-amber-800">
-            This step is planned for phase {d.phase}. You can sketch with it, but a flow that uses it can’t be
-            published until it ships.
+            This step is planned for phase {d.phase}. You can sketch with it, but a flow that uses
+            it can’t be published until it ships.
           </p>
         )}
 
@@ -106,7 +116,12 @@ export function NodeSettings({
 
       {!readOnly && (
         <div className="flex gap-2 border-t p-3">
-          <Button size="sm" variant="outline" onClick={onDuplicate} disabled={d?.category === "trigger"}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={onDuplicate}
+            disabled={d?.category === "trigger"}
+          >
             <Copy /> Duplicate
           </Button>
           <Button size="sm" variant="destructive" onClick={onDelete}>
@@ -128,7 +143,9 @@ export function IssueLine({ issue, onSelect }: { issue: FlowIssue; onSelect?: ()
         onClick={onSelect}
         className={cn(
           "flex w-full items-start gap-2 rounded-lg p-2 text-left text-xs",
-          issue.level === "error" ? "bg-destructive/10 text-destructive" : "bg-amber-500/10 text-amber-800",
+          issue.level === "error"
+            ? "bg-destructive/10 text-destructive"
+            : "bg-amber-500/10 text-amber-800",
           onSelect && "hover:underline",
         )}
       >
@@ -227,17 +244,29 @@ function Field({
               .map((s) => s.trim())
               .filter(Boolean);
             // Numeric lists (days of week) stay numbers.
-            onChange(parts.every((p) => /^\d+$/.test(p)) && field.key === "daysOfWeek" ? parts.map(Number) : parts);
+            onChange(
+              parts.every((p) => /^\d+$/.test(p)) && field.key === "daysOfWeek"
+                ? parts.map(Number)
+                : parts,
+            );
           }}
         />
       );
       break;
     case "rules":
-      control = <RulesEditor value={Array.isArray(value) ? (value as Rule[]) : []} disabled={disabled} onChange={onChange} />;
+      control = (
+        <RulesEditor
+          value={Array.isArray(value) ? (value as Rule[]) : []}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      );
       break;
   }
   return (
-    <div className={cn("space-y-1.5", field.kind === "boolean" && "flex items-center gap-2 space-y-0")}>
+    <div
+      className={cn("space-y-1.5", field.kind === "boolean" && "flex items-center gap-2 space-y-0")}
+    >
       {field.kind === "boolean" ? (
         <>
           {control}
@@ -249,8 +278,14 @@ function Field({
           {control}
         </>
       )}
-      {field.help && field.kind !== "boolean" && <p className="text-[11px] text-muted-foreground">{field.help}</p>}
-      {issue && <p className={cn("text-[11px]", invalid ? "text-destructive" : "text-amber-700")}>{issue.message}</p>}
+      {field.help && field.kind !== "boolean" && (
+        <p className="text-[11px] text-muted-foreground">{field.help}</p>
+      )}
+      {issue && (
+        <p className={cn("text-[11px]", invalid ? "text-destructive" : "text-amber-700")}>
+          {issue.message}
+        </p>
+      )}
     </div>
   );
 }
@@ -287,7 +322,9 @@ function RulesEditor({
                 const fact = e.target.value as Rule["fact"];
                 update(
                   i,
-                  fact === "has_tag" ? { fact, op: "is", value: "vip" } : { fact, op: "gte", value: 1 },
+                  fact === "has_tag"
+                    ? { fact, op: "is", value: "vip" }
+                    : { fact, op: "gte", value: 1 },
                 );
               }}
             >

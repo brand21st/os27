@@ -1,6 +1,12 @@
 "use client";
 
-import { type FlowGraph, type FlowIssue, starterFlow, validateFlow } from "@engage/flows";
+import {
+  type FlowDiff,
+  type FlowGraph,
+  type FlowIssue,
+  starterFlow,
+  validateFlow,
+} from "@engage/flows";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspace } from "@/components/dashboard/workspace-context";
@@ -106,7 +112,12 @@ export function useSaveFlow(id: string) {
       }
       const current = readDemo(orgId, id);
       if ((current?.revision ?? 0) !== v.revision) {
-        throw new ApiError("validation", "This flow was saved in another tab. Reload to see it.", 409, "FLOW_REVISION_CONFLICT");
+        throw new ApiError(
+          "validation",
+          "This flow was saved in another tab. Reload to see it.",
+          409,
+          "FLOW_REVISION_CONFLICT",
+        );
       }
       const next: DemoFlow = {
         revision: v.revision + 1,
@@ -136,15 +147,31 @@ export function usePublishFlow(id: string) {
       }
       const current = readDemo(orgId, id);
       if (!current || current.revision !== revision) {
-        throw new ApiError("validation", "Save the flow before publishing it.", 409, "FLOW_REVISION_CONFLICT");
+        throw new ApiError(
+          "validation",
+          "Save the flow before publishing it.",
+          409,
+          "FLOW_REVISION_CONFLICT",
+        );
       }
       const check = validateFlow(current.graph, { forPublish: true });
       if (!check.ok) {
-        throw new ApiError("validation", "The flow has problems to fix first.", 422, "FLOW_INVALID", undefined, {
-          issues: check.issues,
-        });
+        throw new ApiError(
+          "validation",
+          "The flow has problems to fix first.",
+          422,
+          "FLOW_INVALID",
+          undefined,
+          {
+            issues: check.issues,
+          },
+        );
       }
-      const next = { ...current, publishedVersion: (current.publishedVersion ?? 0) + 1, publishedRevision: revision };
+      const next = {
+        ...current,
+        publishedVersion: (current.publishedVersion ?? 0) + 1,
+        publishedRevision: revision,
+      };
       window.localStorage.setItem(demoKey(orgId, id), JSON.stringify(next));
       return { ...demoView(id, next), version: next.publishedVersion };
     },
@@ -157,10 +184,69 @@ export function usePublishFlow(id: string) {
       });
     },
     onError: (e) => {
-      const issues = e instanceof ApiError ? (e.details as { issues?: FlowIssue[] } | undefined)?.issues : undefined;
+      const issues =
+        e instanceof ApiError
+          ? (e.details as { issues?: FlowIssue[] } | undefined)?.issues
+          : undefined;
       toast.error("Couldn’t publish the flow", {
-        description: issues?.length ? `${issues.filter((i) => i.level === "error").length} problem(s) to fix.` : e.message,
+        description: issues?.length
+          ? `${issues.filter((i) => i.level === "error").length} problem(s) to fix.`
+          : e.message,
       });
     },
+  });
+}
+
+/* ---------- AI flow design (live workspaces only; the API holds the key) ---------- */
+
+export type AiFlowResult =
+  | { kind: "questions"; questions: { id: string; question: string }[] }
+  | {
+      kind: "proposal";
+      summary: string;
+      graph: FlowGraph;
+      issues: FlowIssue[];
+      ok: boolean;
+      diff?: FlowDiff;
+    };
+
+export function useFlowAiStatus() {
+  const { demo, orgKey } = useMode();
+  const query = useQuery({
+    queryKey: ["flow-ai", orgKey],
+    enabled: !demo,
+    staleTime: 5 * 60_000,
+    queryFn: () => apiFetch<{ available: boolean; model: string | null }>("/flow-ai"),
+  });
+  const available = !demo && query.data?.available === true;
+  const reason = demo
+    ? "AI design needs a signed-in workspace. It isn’t part of demo mode."
+    : query.isPending
+      ? "Checking whether AI is available…"
+      : query.isError
+        ? "Couldn’t reach the AI service."
+        : !available
+          ? "AI isn’t set up for this workspace yet."
+          : undefined;
+  return { available, reason, model: query.data?.model ?? null };
+}
+
+export function useGenerateFlow(id: string) {
+  return useMutation({
+    mutationFn: (v: { brief: string; answers?: { question: string; answer: string }[] }) =>
+      apiFetch<AiFlowResult>(`/campaigns/${id}/flow/ai/generate`, {
+        method: "POST",
+        body: JSON.stringify(v),
+      }),
+  });
+}
+
+export function useEditFlowWithAi(id: string) {
+  return useMutation({
+    mutationFn: (v: { instruction: string; graph: FlowGraph }) =>
+      apiFetch<AiFlowResult>(`/campaigns/${id}/flow/ai/edit`, {
+        method: "POST",
+        body: JSON.stringify(v),
+      }),
   });
 }

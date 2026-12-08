@@ -2,7 +2,13 @@
 
 import "@xyflow/react/dist/style.css";
 
-import { defaultRegistry, type FlowGraph, type FlowIssue, flowTemplates, validateFlow } from "@engage/flows";
+import {
+  defaultRegistry,
+  type FlowGraph,
+  type FlowIssue,
+  flowTemplates,
+  validateFlow,
+} from "@engage/flows";
 import {
   addEdge,
   applyEdgeChanges,
@@ -28,6 +34,7 @@ import {
   Redo2,
   Rocket,
   ShieldCheck,
+  Sparkles,
   Undo2,
 } from "lucide-react";
 import Link from "next/link";
@@ -50,6 +57,7 @@ import { useCanWrite } from "@/lib/dashboard/capabilities";
 import {
   type CampaignFlow,
   useCampaignFlow,
+  useFlowAiStatus,
   useFlowStats,
   usePublishFlow,
   useSaveFlow,
@@ -69,6 +77,8 @@ import {
   toGraph,
 } from "./flow-model";
 import { DRAG_TYPE, NodeLibrary } from "./node-library";
+import { AiAssistant } from "./ai-assistant";
+import { AiWizard } from "./ai-wizard";
 import { IssueLine, NodeSettings } from "./node-settings";
 
 const nodeTypes = { step: FlowStepNode };
@@ -158,6 +168,9 @@ function Editor({
   const [confirmPublish, setConfirmPublish] = useState(false);
   const [showStats, setShowStats] = useState(true);
   const [chooseTemplate, setChooseTemplate] = useState(initial.revision === 0 && !readOnly);
+  const [aiWizard, setAiWizard] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const ai = useFlowAiStatus();
   const history = useRef<{ past: Snapshot[]; future: Snapshot[] }>({ past: [], future: [] });
   const [historySize, setHistorySize] = useState({ past: 0, future: 0 });
   const lastConfigEdit = useRef<{ id: string; at: number } | null>(null);
@@ -167,7 +180,8 @@ function Editor({
   const validation = useMemo(() => validateFlow(graph, { forPublish: true }), [graph]);
   const issuesByNode = useMemo(() => {
     const map = new Map<string, FlowIssue[]>();
-    for (const i of validation.issues) if (i.nodeId) map.set(i.nodeId, [...(map.get(i.nodeId) ?? []), i]);
+    for (const i of validation.issues)
+      if (i.nodeId) map.set(i.nodeId, [...(map.get(i.nodeId) ?? []), i]);
     return map;
   }, [validation]);
   const errors = validation.issues.filter((i) => i.level === "error");
@@ -231,7 +245,10 @@ function Editor({
     (changes: NodeChange<StepNode>[]) => {
       if (readOnly) changes = changes.filter((c) => c.type === "select" || c.type === "dimensions");
       setNodes((ns) => applyNodeChanges(changes, ns));
-      if (changes.some((c) => c.type === "position" && !c.dragging) || changes.some((c) => c.type === "remove")) {
+      if (
+        changes.some((c) => c.type === "position" && !c.dragging) ||
+        changes.some((c) => c.type === "remove")
+      ) {
         markDirty();
       }
       for (const c of changes) {
@@ -313,12 +330,23 @@ function Editor({
       const sel = nodes.find((n) => n.id === selectedId);
       if (sel && !position && d.category !== "trigger") {
         const sd = def(sel.data.type);
-        const ports = sd?.availability === "live" ? sd.ports(sd.schema.safeParse(sel.data.config).data ?? sd.schema.parse(sd.defaults)) : [];
-        const free = ports.find((p) => !edges.some((e) => e.source === sel.id && (e.sourceHandle ?? "out") === p.id));
+        const ports =
+          sd?.availability === "live"
+            ? sd.ports(sd.schema.safeParse(sel.data.config).data ?? sd.schema.parse(sd.defaults))
+            : [];
+        const free = ports.find(
+          (p) => !edges.some((e) => e.source === sel.id && (e.sourceHandle ?? "out") === p.id),
+        );
         if (free) {
           setEdges((es) => [
             ...es,
-            { id: newId(`e_${sel.id}_${free.id}`, new Set(es.map((e) => e.id))), source: sel.id, sourceHandle: free.id, target: id, ...edgeStyle },
+            {
+              id: newId(`e_${sel.id}_${free.id}`, new Set(es.map((e) => e.id))),
+              source: sel.id,
+              sourceHandle: free.id,
+              target: id,
+              ...edgeStyle,
+            },
           ]);
         }
       }
@@ -365,7 +393,9 @@ function Editor({
   }, [nodes, selectedId, readOnly, remember, markDirty]);
 
   const duplicateSelected = useCallback(() => {
-    const chosen = nodes.filter((n) => (n.selected || n.id === selectedId) && !isTrigger(n.data.type));
+    const chosen = nodes.filter(
+      (n) => (n.selected || n.id === selectedId) && !isTrigger(n.data.type),
+    );
     if (chosen.length === 0 || readOnly) return;
     remember();
     const taken = new Set(nodes.map((n) => n.id));
@@ -384,7 +414,12 @@ function Editor({
     // Keep connections between copied steps.
     const copiedEdges = edges
       .filter((e) => map.has(e.source) && map.has(e.target))
-      .map((e) => ({ ...e, id: `${e.id}_copy_${Date.now().toString(36)}`, source: map.get(e.source)!, target: map.get(e.target)! }));
+      .map((e) => ({
+        ...e,
+        id: `${e.id}_copy_${Date.now().toString(36)}`,
+        source: map.get(e.source)!,
+        target: map.get(e.target)!,
+      }));
     setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), ...copies]);
     setEdges((es) => [...es, ...copiedEdges]);
     setSelectedId(copies[0]!.id);
@@ -405,8 +440,21 @@ function Editor({
     setNodes(c.nodes);
     setEdges(c.edges);
     setChooseTemplate(false);
+    setAiWizard(false);
+    setSelectedId(null);
     markDirty();
     requestAnimationFrame(() => void rf.fitView({ padding: 0.2 }));
+  };
+
+  const applyAiEdit = (g: FlowGraph) => {
+    if (readOnly) return;
+    remember();
+    const c = toCanvas(g, []);
+    setNodes(c.nodes);
+    setEdges(c.edges);
+    setSelectedId(null);
+    markDirty();
+    requestAnimationFrame(() => void rf.fitView({ padding: 0.2, duration: 300 }));
   };
 
   /* ---------- drag from the library ---------- */
@@ -433,7 +481,9 @@ function Editor({
       // Changes made while the request was in flight stay dirty.
       setSaveState((s) => (s === "saving" ? "saved" : s));
     } catch (e) {
-      setSaveState(e instanceof ApiError && e.code === "FLOW_REVISION_CONFLICT" ? "conflict" : "error");
+      setSaveState(
+        e instanceof ApiError && e.code === "FLOW_REVISION_CONFLICT" ? "conflict" : "error",
+      );
     }
   }, [readOnly, save, revision, graph]);
 
@@ -487,33 +537,78 @@ function Editor({
   };
 
   const live = server.publishedVersion !== null;
-  const canPublish = !readOnly && saveState === "saved" && validation.ok && (server.hasUnpublishedChanges || !live);
+  const canPublish =
+    !readOnly && saveState === "saved" && validation.ok && (server.hasUnpublishedChanges || !live);
 
   return (
     <div className="flex h-[calc(100dvh-8rem)] min-h-[560px] flex-col overflow-hidden rounded-xl border bg-background">
       {/* Top bar */}
       <header className="flex flex-wrap items-center gap-2 border-b bg-card px-3 py-2">
-        <Button size="icon-sm" variant="ghost" nativeButton={false} render={<Link href={`/dashboard/campaigns/${campaignId}`} />} aria-label="Back to campaign">
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          nativeButton={false}
+          render={<Link href={`/dashboard/campaigns/${campaignId}`} />}
+          aria-label="Back to campaign"
+        >
           <ArrowLeft />
         </Button>
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold">{campaignName}</p>
           <p className="text-[11px] text-muted-foreground">
-            Journey flow ·{" "}
-            {live ? `Live: version ${server.publishedVersion}` : "Not published yet"}
+            Journey flow · {live ? `Live: version ${server.publishedVersion}` : "Not published yet"}
             {live && server.hasUnpublishedChanges && " · draft has changes"}
           </p>
         </div>
         {demo && <DemoBadge label="Demo — saved in this browser" />}
-        <SaveStatus state={saveState} readOnly={readOnly} onRetry={() => void saveNow()} onReload={() => void onReload()} />
+        <SaveStatus
+          state={saveState}
+          readOnly={readOnly}
+          onRetry={() => void saveNow()}
+          onReload={() => void onReload()}
+        />
         <div className="ml-auto flex items-center gap-1">
-          <Button size="icon-sm" variant="ghost" onClick={undo} disabled={readOnly || historySize.past === 0} aria-label="Undo" title="Undo (Ctrl+Z)">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={undo}
+            disabled={readOnly || historySize.past === 0}
+            aria-label="Undo"
+            title="Undo (Ctrl+Z)"
+          >
             <Undo2 />
           </Button>
-          <Button size="icon-sm" variant="ghost" onClick={redo} disabled={readOnly || historySize.future === 0} aria-label="Redo" title="Redo (Ctrl+Shift+Z)">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={redo}
+            disabled={readOnly || historySize.future === 0}
+            aria-label="Redo"
+            title="Redo (Ctrl+Shift+Z)"
+          >
             <Redo2 />
           </Button>
-          <Button size="sm" variant="ghost" onClick={layout} disabled={readOnly || nodes.length === 0} title="Tidy up the layout">
+          <Button
+            size="sm"
+            variant={assistantOpen ? "secondary" : "ghost"}
+            onClick={() => setAssistantOpen((v) => !v)}
+            disabled={!ai.available || readOnly}
+            aria-pressed={assistantOpen}
+            title={
+              readOnly
+                ? (can.reason ?? "This campaign can’t be edited")
+                : (ai.reason ?? "Change the flow by describing it")
+            }
+          >
+            <Sparkles /> AI assistant
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={layout}
+            disabled={readOnly || nodes.length === 0}
+            title="Tidy up the layout"
+          >
             <LayoutGrid /> Auto layout
           </Button>
           <Button
@@ -527,7 +622,12 @@ function Editor({
             {errors.length > 0 ? `${errors.length} to fix` : "Ready to publish"}
           </Button>
           {live && !demo && (
-            <Button size="sm" variant="ghost" onClick={() => setShowStats((v) => !v)} aria-pressed={showStats}>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setShowStats((v) => !v)}
+              aria-pressed={showStats}
+            >
               {showStats ? "Hide" : "Show"} live counts
             </Button>
           )}
@@ -556,7 +656,11 @@ function Editor({
       <div className="relative flex min-h-0 flex-1">
         <NodeLibrary onAdd={(t) => addStep(t)} disabled={readOnly} hasTrigger={hasTrigger} />
 
-        <div className="relative min-w-0 flex-1" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+        <div
+          className="relative min-w-0 flex-1"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={onDrop}
+        >
           <ReactFlow<StepNode>
             nodes={displayNodes}
             edges={edges}
@@ -611,7 +715,11 @@ function Editor({
               ) : (
                 <ul className="max-h-72 space-y-1.5 overflow-y-auto">
                   {validation.issues.map((i, n) => (
-                    <IssueLine key={n} issue={i} onSelect={i.nodeId ? () => focusNode(i.nodeId!) : undefined} />
+                    <IssueLine
+                      key={n}
+                      issue={i}
+                      onSelect={i.nodeId ? () => focusNode(i.nodeId!) : undefined}
+                    />
                   ))}
                 </ul>
               )}
@@ -620,50 +728,96 @@ function Editor({
 
           {chooseTemplate && (
             <div className="absolute inset-0 z-20 grid place-items-center bg-background/70 backdrop-blur-sm">
-              <div className="w-full max-w-lg rounded-2xl border bg-card p-6 shadow-xl">
-                <h2 className="text-lg font-semibold">How should this journey start?</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Pick a starting point. You can change every step afterwards.
-                </p>
-                <div className="mt-4 grid gap-3">
-                  {flowTemplates.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => applyTemplate(t.graph)}
-                      className="rounded-xl border p-4 text-left transition-colors hover:border-violet hover:bg-violet-soft/40"
+              <div className="max-h-full w-full max-w-lg overflow-y-auto rounded-2xl border bg-card p-6 shadow-xl">
+                {aiWizard ? (
+                  <AiWizard
+                    campaignId={campaignId}
+                    onUse={applyTemplate}
+                    onBack={() => setAiWizard(false)}
+                  />
+                ) : (
+                  <>
+                    <h2 className="text-lg font-semibold">How should this journey start?</h2>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      Pick a starting point. You can change every step afterwards.
+                    </p>
+                    <div className="mt-4 grid gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setAiWizard(true)}
+                        disabled={!ai.available}
+                        className="rounded-xl border border-violet/40 bg-violet-soft/30 p-4 text-left transition-colors enabled:hover:border-violet enabled:hover:bg-violet-soft/60 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <p className="flex items-center gap-1.5 text-sm font-semibold">
+                          <Sparkles className="size-4 text-violet" /> Describe it and let AI draft
+                          it
+                        </p>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          {ai.reason ??
+                            "Say what should happen in your own words. You review the draft before using it."}
+                        </p>
+                      </button>
+                      {flowTemplates.map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => applyTemplate(t.graph)}
+                          className="rounded-xl border p-4 text-left transition-colors hover:border-violet hover:bg-violet-soft/40"
+                        >
+                          <p className="text-sm font-semibold">{t.name}</p>
+                          <p className="mt-0.5 text-xs text-muted-foreground">{t.description}</p>
+                          <p className="mt-2 text-[11px] text-muted-foreground">
+                            {t.graph.nodes.length} steps
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="mt-3"
+                      onClick={() => setChooseTemplate(false)}
                     >
-                      <p className="text-sm font-semibold">{t.name}</p>
-                      <p className="mt-0.5 text-xs text-muted-foreground">{t.description}</p>
-                      <p className="mt-2 text-[11px] text-muted-foreground">{t.graph.nodes.length} steps</p>
-                    </button>
-                  ))}
-                </div>
-                <Button variant="ghost" size="sm" className="mt-3" onClick={() => setChooseTemplate(false)}>
-                  Keep the current flow
-                </Button>
+                      Keep the current flow
+                    </Button>
+                  </>
+                )}
               </div>
             </div>
           )}
         </div>
 
-        {selected && (
-          <NodeSettings
-            key={selected.id}
-            node={selected}
+        {assistantOpen ? (
+          <AiAssistant
+            campaignId={campaignId}
+            graph={graph}
             readOnly={readOnly}
-            onChange={updateSelected}
-            onDelete={deleteSelected}
-            onDuplicate={duplicateSelected}
-            onClose={() => setSelectedId(null)}
+            onApply={applyAiEdit}
+            onClose={() => setAssistantOpen(false)}
           />
+        ) : (
+          selected && (
+            <NodeSettings
+              key={selected.id}
+              node={selected}
+              readOnly={readOnly}
+              onChange={updateSelected}
+              onDelete={deleteSelected}
+              onDuplicate={duplicateSelected}
+              onClose={() => setSelectedId(null)}
+            />
+          )
         )}
       </div>
 
       <Dialog open={confirmPublish} onOpenChange={setConfirmPublish}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{live ? `Publish version ${(server.publishedVersion ?? 0) + 1}?` : "Publish this journey?"}</DialogTitle>
+            <DialogTitle>
+              {live
+                ? `Publish version ${(server.publishedVersion ?? 0) + 1}?`
+                : "Publish this journey?"}
+            </DialogTitle>
             <DialogDescription>
               {live
                 ? "New participants start on the new version. People already in a journey finish on the version they started."
@@ -724,7 +878,11 @@ function SaveStatus({
         </span>
       );
     case "dirty":
-      return <span className={cn(base, "text-muted-foreground")} role="status">Unsaved changes</span>;
+      return (
+        <span className={cn(base, "text-muted-foreground")} role="status">
+          Unsaved changes
+        </span>
+      );
     case "saving":
       return (
         <span className={cn(base, "text-muted-foreground")} role="status">

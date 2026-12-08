@@ -273,3 +273,15 @@ Organization header required. Graph format, node catalogue and runtime: [CAMPAIG
 | `GET /campaigns/:id/flow/versions`          | `campaigns.read`   | Published versions, newest first.                                                                                                                                                              |
 | `GET /campaigns/:id/flow/versions/:version` | `campaigns.read`   | One version with its graph.                                                                                                                                                                    |
 | `GET /campaigns/:id/flow/stats`             | `campaigns.read`   | Journeys by status and, per node, how many are waiting there or passed through.                                                                                                                |
+
+### AI flow design
+
+Proposals only: these routes never save. See [CAMPAIGN_FLOWS.md §5](CAMPAIGN_FLOWS.md).
+
+| Method and path                        | Who                | Notes                                                                                                                     |
+| -------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `GET /flow-ai`                         | Signed in          | `{ available, model }`.                                                                                                   |
+| `POST /campaigns/:id/flow/ai/generate` | `campaigns.manage` | `{ brief, answers? }` → `{ kind: "questions", questions }` or `{ kind: "proposal", summary, graph, issues, ok }`.         |
+| `POST /campaigns/:id/flow/ai/edit`     | `campaigns.manage` | `{ instruction, graph }` → the same, plus `diff` (added, removed and changed steps). Existing steps keep their positions. |
+
+Errors: 503 `AI_NOT_CONFIGURED` (no `OPENROUTER_API_KEY`), 503 `AI_UNAVAILABLE` (provider error or no usable answer after one repair round), 429 `AI_RATE_LIMITED` (`AI_REQUESTS_PER_HOUR` per organization).

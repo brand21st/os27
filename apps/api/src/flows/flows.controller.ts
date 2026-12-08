@@ -1,11 +1,29 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Put, UseInterceptors } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Put,
+  UseInterceptors,
+} from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { AuthUser, RequestMeta, TenantAccess } from "../auth/auth.types.js";
 import { CurrentUser, Meta, OrgScoped, RequirePermissions, Tenant } from "../auth/decorators.js";
 import { IdempotencyInterceptor } from "../common/idempotency.interceptor.js";
 import { UuidParam } from "../common/uuid-param.js";
 import { OrgHeader } from "../organizations/organizations.controller.js";
-import { PublishFlowBody, SaveFlowBody, ValidateFlowBody, VersionParam } from "./flows.schemas.js";
+import { FlowAiService } from "./flow-ai.service.js";
+import {
+  EditFlowBody,
+  GenerateFlowBody,
+  PublishFlowBody,
+  SaveFlowBody,
+  ValidateFlowBody,
+  VersionParam,
+} from "./flows.schemas.js";
 import { FlowsService } from "./flows.service.js";
 
 @ApiTags("flows")
@@ -23,12 +41,28 @@ export class FlowNodesController {
 
 @ApiTags("flows")
 @ApiBearerAuth()
+@Controller("flow-ai")
+export class FlowAiStatusController {
+  constructor(private readonly ai: FlowAiService) {}
+
+  @Get()
+  @ApiOperation({ summary: "Whether AI flow design is available, and the configured model." })
+  status() {
+    return this.ai.status();
+  }
+}
+
+@ApiTags("flows")
+@ApiBearerAuth()
 @OrgHeader()
 @OrgScoped()
 @Controller("campaigns/:id/flow")
 @UseInterceptors(IdempotencyInterceptor)
 export class CampaignFlowController {
-  constructor(private readonly flows: FlowsService) {}
+  constructor(
+    private readonly flows: FlowsService,
+    private readonly ai: FlowAiService,
+  ) {}
 
   @Get()
   @RequirePermissions("campaigns.read")
@@ -76,7 +110,11 @@ export class CampaignFlowController {
 
   @Get("versions")
   @RequirePermissions("campaigns.read")
-  versions(@CurrentUser() user: AuthUser, @Tenant() tenant: TenantAccess, @UuidParam("id") id: string) {
+  versions(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+  ) {
     return this.flows.versions(user, tenant, id);
   }
 
@@ -94,7 +132,41 @@ export class CampaignFlowController {
   @Get("stats")
   @RequirePermissions("campaigns.read")
   @ApiOperation({ summary: "Measured journey counts per status and per step." })
-  stats(@CurrentUser() user: AuthUser, @Tenant() tenant: TenantAccess, @UuidParam("id") id: string) {
+  stats(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+  ) {
     return this.flows.stats(user, tenant, id);
+  }
+
+  @Post("ai/generate")
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions("campaigns.manage")
+  @ApiOperation({
+    summary: "Ask AI for a flow (or clarifying questions). Returns a proposal; nothing is saved.",
+  })
+  generate(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+    @Body({ schema: GenerateFlowBody }) body: GenerateFlowBody,
+  ) {
+    return this.ai.generate(user, tenant, id, body);
+  }
+
+  @Post("ai/edit")
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions("campaigns.manage")
+  @ApiOperation({
+    summary: "Ask AI to change the given flow. Returns the proposal and a diff; nothing is saved.",
+  })
+  edit(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+    @Body({ schema: EditFlowBody }) body: EditFlowBody,
+  ) {
+    return this.ai.edit(user, tenant, id, body);
   }
 }

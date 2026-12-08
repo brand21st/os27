@@ -47,7 +47,10 @@ describe("registry", () => {
   });
 
   it("knows which events the engine has to route", () => {
-    expect([...defaultRegistry.eventTypes()].sort()).toEqual(["participation.created", "visit.verified"]);
+    expect([...defaultRegistry.eventTypes()].sort()).toEqual([
+      "participation.created",
+      "visit.verified",
+    ]);
   });
 
   it("rejects duplicate registrations", () => {
@@ -72,16 +75,34 @@ describe("validateFlow", () => {
   });
 
   it("requires exactly one trigger", () => {
-    const none: FlowGraph = { schemaVersion: 1, nodes: [{ id: "a", type: "end.completed", typeVersion: 1, position: { x: 0, y: 0 }, config: {} }], edges: [] };
+    const none: FlowGraph = {
+      schemaVersion: 1,
+      nodes: [
+        { id: "a", type: "end.completed", typeVersion: 1, position: { x: 0, y: 0 }, config: {} },
+      ],
+      edges: [],
+    };
     expect(validateFlow(none).issues.map((i) => i.code)).toContain("NO_TRIGGER");
     const two = starterFlow();
-    two.nodes.push({ id: "t2", type: "trigger.customer_registered", typeVersion: 1, position: { x: 0, y: 0 }, config: {} });
+    two.nodes.push({
+      id: "t2",
+      type: "trigger.customer_registered",
+      typeVersion: 1,
+      position: { x: 0, y: 0 },
+      config: {},
+    });
     expect(validateFlow(two).issues.map((i) => i.code)).toContain("MULTIPLE_TRIGGERS");
   });
 
   it("reports config errors on the node and field", () => {
     const g = starterFlow();
-    g.nodes.push({ id: "pts", type: "reward.loyalty_points", typeVersion: 1, position: { x: 0, y: 0 }, config: { points: -5 } });
+    g.nodes.push({
+      id: "pts",
+      type: "reward.loyalty_points",
+      typeVersion: 1,
+      position: { x: 0, y: 0 },
+      config: { points: -5 },
+    });
     const issue = validateFlow(g).issues.find((i) => i.code === "CONFIG_INVALID")!;
     expect(issue).toMatchObject({ nodeId: "pts", path: "points", level: "error" });
   });
@@ -90,9 +111,27 @@ describe("validateFlow", () => {
     const g: FlowGraph = {
       schemaVersion: 1,
       nodes: [
-        { id: "t", type: "trigger.customer_registered", typeVersion: 1, position: { x: 0, y: 0 }, config: {} },
-        { id: "a", type: "reward.loyalty_points", typeVersion: 1, position: { x: 0, y: 0 }, config: { points: 1 } },
-        { id: "b", type: "automation.add_tag", typeVersion: 1, position: { x: 0, y: 0 }, config: { tag: "x" } },
+        {
+          id: "t",
+          type: "trigger.customer_registered",
+          typeVersion: 1,
+          position: { x: 0, y: 0 },
+          config: {},
+        },
+        {
+          id: "a",
+          type: "reward.loyalty_points",
+          typeVersion: 1,
+          position: { x: 0, y: 0 },
+          config: { points: 1 },
+        },
+        {
+          id: "b",
+          type: "automation.add_tag",
+          typeVersion: 1,
+          position: { x: 0, y: 0 },
+          config: { tag: "x" },
+        },
         { id: "end", type: "end.completed", typeVersion: 1, position: { x: 0, y: 0 }, config: {} },
       ],
       edges: [
@@ -105,15 +144,21 @@ describe("validateFlow", () => {
       ],
     };
     const codes = validateFlow(g).issues.map((i) => i.code);
-    expect(codes).toEqual(expect.arrayContaining(["CYCLE", "EDGE_UNKNOWN_PORT", "EDGE_FROM_END", "EDGE_INTO_TRIGGER"]));
+    expect(codes).toEqual(
+      expect.arrayContaining(["CYCLE", "EDGE_UNKNOWN_PORT", "EDGE_FROM_END", "EDGE_INTO_TRIGGER"]),
+    );
   });
 
   it("allows planned nodes in drafts but not when publishing", () => {
     const g = starterFlow();
-    g.nodes.push({ id: "wa", type: "communication.whatsapp", typeVersion: 1, position: { x: 0, y: 0 }, config: {} });
-    g.edges = [
-      { id: "1", source: "start", sourcePort: "out", target: "wa" },
-    ];
+    g.nodes.push({
+      id: "wa",
+      type: "communication.whatsapp",
+      typeVersion: 1,
+      position: { x: 0, y: 0 },
+      config: {},
+    });
+    g.edges = [{ id: "1", source: "start", sourcePort: "out", target: "wa" }];
     expect(validateFlow(g).ok).toBe(true);
     const pub = validateFlow(g, { forPublish: true });
     expect(pub.ok).toBe(false);
@@ -122,10 +167,18 @@ describe("validateFlow", () => {
 
   it("warns about unreachable steps and open paths", () => {
     const g = starterFlow();
-    g.nodes.push({ id: "lonely", type: "automation.add_tag", typeVersion: 1, position: { x: 0, y: 0 }, config: { tag: "x" } });
+    g.nodes.push({
+      id: "lonely",
+      type: "automation.add_tag",
+      typeVersion: 1,
+      position: { x: 0, y: 0 },
+      config: { tag: "x" },
+    });
     const r = validateFlow(g);
     expect(r.ok).toBe(true);
-    expect(r.issues.map((i) => i.code)).toEqual(expect.arrayContaining(["UNREACHABLE", "PORT_UNCONNECTED"]));
+    expect(r.issues.map((i) => i.code)).toEqual(
+      expect.arrayContaining(["UNREACHABLE", "PORT_UNCONNECTED"]),
+    );
   });
 
   it("refuses node versions newer than the server knows", () => {
@@ -145,16 +198,23 @@ describe("advanceRun — treasure hunt journey", () => {
   it("starts on join, pays the welcome bonus and waits for check-ins", () => {
     const r = run(initialRunState(), { kind: "start", event: event("participation.created") });
     expect(r.changed).toBe(true);
-    expect(r.effects).toEqual([{ kind: "award_points", nodeId: "welcome", points: 10, label: "Campaign reward" }]);
+    expect(r.effects).toEqual([
+      { kind: "award_points", nodeId: "welcome", points: 10, label: "Campaign reward" },
+    ]);
     expect(r.state).toMatchObject({ status: "waiting", nodeId: "hunt" });
     expect(r.state.wait).toMatchObject({ kind: "event", eventTypes: ["visit.verified"] });
     expect(r.steps.map((s) => s.outcome)).toEqual(["passed", "passed", "waiting"]);
   });
 
   it("ignores events the run isn't waiting for, and a second start", () => {
-    const started = run(initialRunState(), { kind: "start", event: event("participation.created") }).state;
+    const started = run(initialRunState(), {
+      kind: "start",
+      event: event("participation.created"),
+    }).state;
     expect(run(started, { kind: "event", event: event("reward.claimed") }).changed).toBe(false);
-    expect(run(started, { kind: "start", event: event("participation.created") }).changed).toBe(false);
+    expect(run(started, { kind: "start", event: event("participation.created") }).changed).toBe(
+      false,
+    );
   });
 
   it("counts each shop once and finishes on the third, with the explorer bonus when earned", () => {
@@ -164,9 +224,18 @@ describe("advanceRun — treasure hunt journey", () => {
     expect(s.memory.hunt).toEqual({ seen: [CP(1)] });
     s = run(s, { kind: "event", event: visit(CP(2)) }).state;
     expect(s.status).toBe("waiting");
-    const done = run(s, { kind: "event", event: visit(CP(3)) }, facts({ uniqueBusinesses: 5, pointsBalance: 10 }));
+    const done = run(
+      s,
+      { kind: "event", event: visit(CP(3)) },
+      facts({ uniqueBusinesses: 5, pointsBalance: 10 }),
+    );
     expect(done.state.status).toBe("completed");
-    expect(done.effects.map((e) => e.kind)).toEqual(["award_points", "add_tag", "goal_reached", "award_points"]);
+    expect(done.effects.map((e) => e.kind)).toEqual([
+      "award_points",
+      "add_tag",
+      "goal_reached",
+      "award_points",
+    ]);
     expect(done.state.memory.hunt).toBeUndefined();
   });
 
@@ -179,8 +248,13 @@ describe("advanceRun — treasure hunt journey", () => {
   });
 
   it("takes the timeout path only once the deadline has passed", () => {
-    const s = run(initialRunState(), { kind: "start", event: event("participation.created") }).state;
-    expect(run(s, { kind: "timer" }, facts(), new Date(NOW.getTime() + 3_600_000)).changed).toBe(false);
+    const s = run(initialRunState(), {
+      kind: "start",
+      event: event("participation.created"),
+    }).state;
+    expect(run(s, { kind: "timer" }, facts(), new Date(NOW.getTime() + 3_600_000)).changed).toBe(
+      false,
+    );
     const late = run(s, { kind: "timer" }, facts(), new Date(NOW.getTime() + 73 * 3_600_000));
     expect(late.state).toMatchObject({ status: "failed", nodeId: "late" });
     expect(late.steps.at(-1)?.detail).toEqual({ reason: "Hunt not finished in time" });
@@ -197,10 +271,22 @@ describe("advanceRun — other nodes", () => {
     validateFlow({
       schemaVersion: 1,
       nodes: [
-        { id: "t", type: "trigger.customer_registered", typeVersion: 1, position: { x: 0, y: 0 }, config: {} },
+        {
+          id: "t",
+          type: "trigger.customer_registered",
+          typeVersion: 1,
+          position: { x: 0, y: 0 },
+          config: {},
+        },
         ...middle,
         { id: "yes", type: "end.completed", typeVersion: 1, position: { x: 0, y: 0 }, config: {} },
-        { id: "no", type: "end.failed", typeVersion: 1, position: { x: 0, y: 0 }, config: { reason: "" } },
+        {
+          id: "no",
+          type: "end.failed",
+          typeVersion: 1,
+          position: { x: 0, y: 0 },
+          config: { reason: "" },
+        },
       ],
       edges,
     }).graph!;
@@ -209,13 +295,25 @@ describe("advanceRun — other nodes", () => {
   it("branches on If / Else rules including tags added earlier in the same pass", () => {
     const g = base(
       [
-        { id: "tag", type: "automation.add_tag", typeVersion: 1, position: pos, config: { tag: "vip" } },
+        {
+          id: "tag",
+          type: "automation.add_tag",
+          typeVersion: 1,
+          position: pos,
+          config: { tag: "vip" },
+        },
         {
           id: "c",
           type: "condition.if_else",
           typeVersion: 1,
           position: pos,
-          config: { match: "all", rules: [{ fact: "has_tag", op: "is", value: "vip" }, { fact: "points_balance", op: "gte", value: 5 }] },
+          config: {
+            match: "all",
+            rules: [
+              { fact: "has_tag", op: "is", value: "vip" },
+              { fact: "points_balance", op: "gte", value: 5 },
+            ],
+          },
         },
       ],
       [
@@ -226,15 +324,31 @@ describe("advanceRun — other nodes", () => {
       ],
     );
     const start = { kind: "start" as const, event: event("participation.created") };
-    expect(advanceRun(g, initialRunState(), start, facts({ pointsBalance: 5 }), NOW).state.nodeId).toBe("yes");
-    expect(advanceRun(g, initialRunState(), start, facts({ pointsBalance: 4 }), NOW).state.nodeId).toBe("no");
+    expect(
+      advanceRun(g, initialRunState(), start, facts({ pointsBalance: 5 }), NOW).state.nodeId,
+    ).toBe("yes");
+    expect(
+      advanceRun(g, initialRunState(), start, facts({ pointsBalance: 4 }), NOW).state.nodeId,
+    ).toBe("no");
   });
 
   it("points awarded in a pass count toward a later threshold", () => {
     const g = base(
       [
-        { id: "p", type: "reward.loyalty_points", typeVersion: 1, position: pos, config: { points: 60 } },
-        { id: "c", type: "condition.points_threshold", typeVersion: 1, position: pos, config: { min: 100 } },
+        {
+          id: "p",
+          type: "reward.loyalty_points",
+          typeVersion: 1,
+          position: pos,
+          config: { points: 60 },
+        },
+        {
+          id: "c",
+          type: "condition.points_threshold",
+          typeVersion: 1,
+          position: pos,
+          config: { min: 100 },
+        },
       ],
       [
         { id: "1", source: "t", sourcePort: "out", target: "p" },
@@ -243,28 +357,63 @@ describe("advanceRun — other nodes", () => {
         { id: "4", source: "c", sourcePort: "no", target: "no" },
       ],
     );
-    const r = advanceRun(g, initialRunState(), { kind: "start", event: event("participation.created") }, facts({ pointsBalance: 40 }), NOW);
+    const r = advanceRun(
+      g,
+      initialRunState(),
+      { kind: "start", event: event("participation.created") },
+      facts({ pointsBalance: 40 }),
+      NOW,
+    );
     expect(r.state.nodeId).toBe("yes");
   });
 
   it("waits for a delay and resumes on the timer", () => {
     const g = base(
-      [{ id: "d", type: "automation.delay", typeVersion: 1, position: pos, config: { amount: 2, unit: "hours" } }],
+      [
+        {
+          id: "d",
+          type: "automation.delay",
+          typeVersion: 1,
+          position: pos,
+          config: { amount: 2, unit: "hours" },
+        },
+      ],
       [
         { id: "1", source: "t", sourcePort: "out", target: "d" },
         { id: "2", source: "d", sourcePort: "out", target: "yes" },
       ],
     );
-    const s = advanceRun(g, initialRunState(), { kind: "start", event: event("participation.created") }, facts(), NOW).state;
+    const s = advanceRun(
+      g,
+      initialRunState(),
+      { kind: "start", event: event("participation.created") },
+      facts(),
+      NOW,
+    ).state;
     expect(s.wait).toEqual({ kind: "time", until: "2027-01-15T12:00:00.000Z" });
-    expect(advanceRun(g, s, { kind: "timer" }, facts(), new Date("2027-01-15T11:59:00Z")).changed).toBe(false);
-    expect(advanceRun(g, s, { kind: "timer" }, facts(), new Date("2027-01-15T12:00:00Z")).state.status).toBe("completed");
+    expect(
+      advanceRun(g, s, { kind: "timer" }, facts(), new Date("2027-01-15T11:59:00Z")).changed,
+    ).toBe(false);
+    expect(
+      advanceRun(g, s, { kind: "timer" }, facts(), new Date("2027-01-15T12:00:00Z")).state.status,
+    ).toBe("completed");
   });
 
   it("checks the day and hour in the configured time zone", () => {
-    expect(localDayHour(new Date("2027-01-15T10:00:00Z"), "Asia/Kolkata")).toEqual({ day: 5, hour: 15 });
+    expect(localDayHour(new Date("2027-01-15T10:00:00Z"), "Asia/Kolkata")).toEqual({
+      day: 5,
+      hour: 15,
+    });
     const g = base(
-      [{ id: "c", type: "condition.date_time", typeVersion: 1, position: pos, config: { timezone: "Asia/Kolkata", daysOfWeek: [5], startHour: 15, endHour: 16 } }],
+      [
+        {
+          id: "c",
+          type: "condition.date_time",
+          typeVersion: 1,
+          position: pos,
+          config: { timezone: "Asia/Kolkata", daysOfWeek: [5], startHour: 15, endHour: 16 },
+        },
+      ],
       [
         { id: "1", source: "t", sourcePort: "out", target: "c" },
         { id: "2", source: "c", sourcePort: "yes", target: "yes" },
@@ -273,7 +422,10 @@ describe("advanceRun — other nodes", () => {
     );
     const start = { kind: "start" as const, event: event("participation.created") };
     expect(advanceRun(g, initialRunState(), start, facts(), NOW).state.nodeId).toBe("yes");
-    expect(advanceRun(g, initialRunState(), start, facts(), new Date("2027-01-15T11:00:00Z")).state.nodeId).toBe("no");
+    expect(
+      advanceRun(g, initialRunState(), start, facts(), new Date("2027-01-15T11:00:00Z")).state
+        .nodeId,
+    ).toBe("no");
   });
 
   it("fails the run instead of executing a node that isn't available", () => {
@@ -285,7 +437,13 @@ describe("advanceRun — other nodes", () => {
       ],
       edges: [{ id: "1", source: "t", sourcePort: "out", target: "wa" }],
     };
-    const r = advanceRun(g, initialRunState(), { kind: "start", event: event("participation.created") }, facts(), NOW);
+    const r = advanceRun(
+      g,
+      initialRunState(),
+      { kind: "start", event: event("participation.created") },
+      facts(),
+      NOW,
+    );
     expect(r.state.status).toBe("failed");
     expect(r.steps.at(-1)?.detail).toMatchObject({ reason: "node_not_available" });
     expect(r.effects).toEqual([]);
@@ -296,11 +454,23 @@ describe("advanceRun — other nodes", () => {
       schemaVersion: 1,
       nodes: [
         { id: "t", type: "trigger.customer_registered", typeVersion: 1, position: pos, config: {} },
-        { id: "p", type: "reward.loyalty_points", typeVersion: 1, position: pos, config: { points: 5 } },
+        {
+          id: "p",
+          type: "reward.loyalty_points",
+          typeVersion: 1,
+          position: pos,
+          config: { points: 5 },
+        },
       ],
       edges: [{ id: "1", source: "t", sourcePort: "out", target: "p" }],
     };
-    const r = advanceRun(g, initialRunState(), { kind: "start", event: event("participation.created") }, facts(), NOW);
+    const r = advanceRun(
+      g,
+      initialRunState(),
+      { kind: "start", event: event("participation.created") },
+      facts(),
+      NOW,
+    );
     expect(r.state.status).toBe("completed");
     expect(r.effects).toHaveLength(1);
   });

@@ -13,7 +13,13 @@ const at = (col: number, row: number) => ({ x: col * 280, y: row * 140 });
 export const starterFlow = (): FlowGraph => ({
   schemaVersion: 1,
   nodes: [
-    { id: "start", type: "trigger.customer_registered", typeVersion: 1, position: at(0, 0), config: {} },
+    {
+      id: "start",
+      type: "trigger.customer_registered",
+      typeVersion: 1,
+      position: at(0, 0),
+      config: {},
+    },
     { id: "done", type: "end.completed", typeVersion: 1, position: at(0, 1), config: {} },
   ],
   edges: [{ id: "e-start", source: "start", sourcePort: "out", target: "done" }],
@@ -27,8 +33,22 @@ export const starterFlow = (): FlowGraph => ({
 export const treasureHuntFlow = (): FlowGraph => ({
   schemaVersion: 1,
   nodes: [
-    { id: "join", type: "trigger.customer_registered", typeVersion: 1, label: "Visitor joins the hunt", position: at(1, 0), config: {} },
-    { id: "welcome", type: "reward.loyalty_points", typeVersion: 1, label: "Welcome bonus", position: at(1, 1), config: { points: 10 } },
+    {
+      id: "join",
+      type: "trigger.customer_registered",
+      typeVersion: 1,
+      label: "Visitor joins the hunt",
+      position: at(1, 0),
+      config: {},
+    },
+    {
+      id: "welcome",
+      type: "reward.loyalty_points",
+      typeVersion: 1,
+      label: "Welcome bonus",
+      position: at(1, 1),
+      config: { points: 10 },
+    },
     {
       id: "hunt",
       type: "engagement.shop_checkin",
@@ -37,13 +57,53 @@ export const treasureHuntFlow = (): FlowGraph => ({
       position: at(1, 2),
       config: { count: 3, distinct: true, checkpointIds: [], timeoutHours: 72 },
     },
-    { id: "prize", type: "reward.loyalty_points", typeVersion: 1, label: "Finisher reward", position: at(0, 3), config: { points: 100 } },
-    { id: "tag", type: "automation.add_tag", typeVersion: 1, position: at(0, 4), config: { tag: "festival-finisher" } },
-    { id: "goal", type: "analytics.goal", typeVersion: 1, position: at(0, 5), config: { name: "Completed hunt" } },
-    { id: "explorer", type: "condition.visit_count", typeVersion: 1, label: "Explored 5+ shops?", position: at(0, 6), config: { min: 5, measure: "businesses" } },
-    { id: "bonus", type: "reward.loyalty_points", typeVersion: 1, label: "Explorer bonus", position: at(-1, 7), config: { points: 50 } },
+    {
+      id: "prize",
+      type: "reward.loyalty_points",
+      typeVersion: 1,
+      label: "Finisher reward",
+      position: at(0, 3),
+      config: { points: 100 },
+    },
+    {
+      id: "tag",
+      type: "automation.add_tag",
+      typeVersion: 1,
+      position: at(0, 4),
+      config: { tag: "festival-finisher" },
+    },
+    {
+      id: "goal",
+      type: "analytics.goal",
+      typeVersion: 1,
+      position: at(0, 5),
+      config: { name: "Completed hunt" },
+    },
+    {
+      id: "explorer",
+      type: "condition.visit_count",
+      typeVersion: 1,
+      label: "Explored 5+ shops?",
+      position: at(0, 6),
+      config: { min: 5, measure: "businesses" },
+    },
+    {
+      id: "bonus",
+      type: "reward.loyalty_points",
+      typeVersion: 1,
+      label: "Explorer bonus",
+      position: at(-1, 7),
+      config: { points: 50 },
+    },
     { id: "complete", type: "end.completed", typeVersion: 1, position: at(0, 8), config: {} },
-    { id: "late", type: "end.failed", typeVersion: 1, label: "Ran out of time", position: at(2, 3), config: { reason: "Hunt not finished in time" } },
+    {
+      id: "late",
+      type: "end.failed",
+      typeVersion: 1,
+      label: "Ran out of time",
+      position: at(2, 3),
+      config: { reason: "Hunt not finished in time" },
+    },
   ],
   edges: [
     { id: "e1", source: "join", sourcePort: "out", target: "welcome" },
@@ -60,11 +120,17 @@ export const treasureHuntFlow = (): FlowGraph => ({
 });
 
 export const flowTemplates: FlowTemplate[] = [
-  { id: "blank", name: "Start from scratch", description: "A trigger and an ending.", graph: starterFlow() },
+  {
+    id: "blank",
+    name: "Start from scratch",
+    description: "A trigger and an ending.",
+    graph: starterFlow(),
+  },
   {
     id: "treasure_hunt",
     name: "Festival treasure hunt",
-    description: "Welcome points, three verified shop check-ins, a finisher reward and an explorer bonus.",
+    description:
+      "Welcome points, three verified shop check-ins, a finisher reward and an explorer bonus.",
     graph: treasureHuntFlow(),
   },
 ];
