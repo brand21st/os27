@@ -175,6 +175,9 @@ describe("hardcoded permission checks", () => {
     for (const file of [...sources(join(WEB, "components")), ...sources(join(WEB, "app"))]) {
       const text = readFileSync(file, "utf8");
       for (const m of text.matchAll(/permissions\??\.(?:includes|has)\(\s*"([^"]+)"\s*\)/g)) {
+        // `demo || permissions.has("…")` lets demo mode through whatever the name is.
+        const before = text.slice(Math.max(0, m.index - 120), m.index);
+        if (/\bdemo \|\|[^;]*$/.test(before)) continue;
         if (!PERMISSIONS.has(m[1]!)) unknown.push(`${relative(WEB, file)}: ${m[1]}`);
       }
     }

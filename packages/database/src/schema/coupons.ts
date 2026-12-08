@@ -1,4 +1,4 @@
-// Drizzle definitions for coupons (insforge/migrations/20261208140000_coupons.sql).
+// Drizzle definitions for coupons (insforge/migrations/20261221140000_coupons.sql).
 // The SQL is the source of truth; the schema-drift test compares both.
 import {
   boolean,

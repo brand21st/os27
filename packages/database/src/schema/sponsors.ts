@@ -1,4 +1,4 @@
-// Drizzle definitions for sponsors (insforge/migrations/20261208160000_sponsors.sql).
+// Drizzle definitions for sponsors (insforge/migrations/20261221160000_sponsors.sql).
 // The SQL is the source of truth; the schema-drift test compares both.
 import {
   date,

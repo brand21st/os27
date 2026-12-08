@@ -431,7 +431,7 @@ end
 $$;
 
 -- ---------------------------------------------------------------------------
--- Counter activity: also lists coupon uses (replaces the version in 20261208100000_counter)
+-- Counter activity: also lists coupon uses (replaces the version in 20261221100000_counter)
 -- ---------------------------------------------------------------------------
 
 create or replace function public.engage_counter_activity(p_location uuid)

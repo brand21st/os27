@@ -100,6 +100,19 @@ export const DOMAIN_ERROR_STATUS: Record<string, number> = {
   INVALID_XP_RULES: 422,
   INVALID_LEVELS: 422,
   UNKNOWN_REWARD: 422,
+  // Campaign flows, phase 6
+  PUSH_NOT_A_CUSTOMER: 403,
+  // Campaign flows, phase 8
+  FLOW_NOT_FOUND: 404,
+  FLOW_SEGMENT_NOT_FOUND: 404,
+  FLOW_NOT_MANUAL: 409,
+  FLOW_WEBHOOK_INVALID: 422,
+  // Campaign flows, phase 13
+  OTP_INVALID: 422,
+  CONTEST_INVALID: 422,
+  CONTEST_NOT_FOUND: 404,
+  CONTEST_OPEN: 409,
+  CONTEST_ANNOUNCED: 409,
 };
 
 /** Splits `CODE: message`. Returns null for other messages. */

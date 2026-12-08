@@ -53,6 +53,7 @@ const ENGAGE_TABLES = [
   "campaign_daily_stats",
   "org_daily_stats",
   "analytics_channels",
+  "user_sessions",
 ];
 
 let admin: pg.Pool;

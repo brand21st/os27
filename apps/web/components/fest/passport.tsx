@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Check, Gift, Lock, MapPin, ScanLine } from "lucide-react";
@@ -12,10 +12,12 @@ import {
   useClaimReward,
   useFestCampaign,
   useFestRewards,
+  referralKey,
   useJoinCampaign,
 } from "@/lib/fest/queries";
 import { cn } from "@/lib/utils";
 import { festError } from "./errors";
+import { JourneyCard } from "./journey-card";
 import { FestButton, FestLoading, FestNotice, FestShell } from "./shell";
 import { Stamp } from "./stamp";
 
@@ -59,6 +61,18 @@ function PassportBody({ campaign }: { campaign: FestCampaign }) {
   const router = useRouter();
   const join = useJoinCampaign(campaign.id);
   const [consent, setConsent] = useState(false);
+
+  // A friend's invite link (`?ref=`, phase 13): keep the code until this visitor joins.
+  useEffect(() => {
+    const ref = new URLSearchParams(window.location.search).get("ref");
+    if (ref && /^[0-9a-f]{12}$/.test(ref)) {
+      try {
+        window.sessionStorage.setItem(referralKey(campaign.id), ref);
+      } catch {
+        // Storage blocked: the invite just isn't counted.
+      }
+    }
+  }, [campaign.id]);
 
   const visits = campaign.me?.visits ?? [];
   const stampedAt = new Map(visits.map((v) => [v.checkpointId, v.verifiedAt]));
@@ -133,6 +147,8 @@ function PassportBody({ campaign }: { campaign: FestCampaign }) {
           </div>
         )}
       </section>
+
+      <JourneyCard campaignId={campaign.id} joined={joined} />
 
       <section aria-labelledby="stamps-title" className="mt-8">
         <h2 id="stamps-title" className="font-display text-lg font-bold text-forest">

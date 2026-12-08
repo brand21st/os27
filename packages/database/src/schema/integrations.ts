@@ -1,4 +1,4 @@
-// Drizzle definitions for API keys and webhooks (insforge/migrations/20261208200000_integrations.sql).
+// Drizzle definitions for API keys and webhooks (insforge/migrations/20261221200000_integrations.sql).
 // The SQL is the source of truth; the schema-drift test compares both.
 //
 // The API role can't read api_keys.key_hash or webhook_endpoints.secret: always select and

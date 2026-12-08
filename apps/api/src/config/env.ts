@@ -52,12 +52,45 @@ export const envSchema = z
     /** Requests per minute each API key may make (per API instance). */
     API_KEY_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(100_000).default(600),
 
-    /** OpenRouter key provisioned by InsForge. Unset = AI features answer 503. */
+    /**
+     * OpenRouter key for AI flow design (server-side only). Without it the AI routes answer
+     * 503 AI_NOT_CONFIGURED and the editor hides the AI entry points.
+     */
     OPENROUTER_API_KEY: z
       .string()
       .optional()
       .transform((value) => value?.trim() || undefined),
-    OPENROUTER_MODEL: z.string().min(1).default("anthropic/claude-opus-5.5"),
+    /**
+     * OpenRouter model id (`provider/model`), shared by the treasure-hunt planner and AI flow
+     * design. It must support tool calling.
+     */
+    OPENROUTER_MODEL: z
+      .string()
+      .regex(/^[a-z0-9-]+\/[A-Za-z0-9._:-]+$/)
+      .default("anthropic/claude-opus-5.5"),
+    /** AI requests per organization per hour, per API instance. */
+    AI_REQUESTS_PER_HOUR: z.coerce.number().int().min(1).max(10_000).default(30),
+    /** Abort a model call after this long. */
+    AI_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(90_000),
+    /**
+     * Web push public key (VAPID), the same as the worker's. Served to browsers so customers
+     * can turn notifications on; without it the web app hides the option.
+     */
+    VAPID_PUBLIC_KEY: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{80,100}$/)
+      .optional(),
+    /**
+     * Who delivers WhatsApp messages in the worker (phase 13). Flows with a "WhatsApp OTP" step
+     * can't be published while this is "none": their codes would never arrive. "log" is for
+     * tests only (codes count as sent but reach nobody) and is refused in production. Real
+     * providers are added here when the worker gets one.
+     */
+    WHATSAPP_SENDER: z.enum(["none", "log"]).default("none"),
+  })
+  .refine((env) => !(env.NODE_ENV === "production" && env.WHATSAPP_SENDER === "log"), {
+    message: "WHATSAPP_SENDER=log only delivers to the log; don't use it in production.",
+    path: ["WHATSAPP_SENDER"],
   })
   .transform((env) => ({
     ...env,
