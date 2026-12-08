@@ -1419,6 +1419,7 @@ export const AuditCategory = z.enum([
   "gamification",
   "sponsors",
   "intelligence",
+  "automations",
 ]);
 export type AuditCategory = z.infer<typeof AuditCategory>;
 
@@ -2738,3 +2739,129 @@ export interface GrowthPlanGoal {
   target: string;
   recommendationIds: string[];
 }
+
+/* ---------- Automations (Later, proposed) ---------- */
+/*
+ * A workflow is a trigger followed by a tree of steps. Branch steps split into a "yes" and a
+ * "no" path; every path ends on its own (or at an explicit End step). The API executes runs
+ * server-side, checks consent before every message, and records each step's outcome.
+ */
+
+export const TRIGGER_KINDS = [
+  "joined_campaign",
+  "visit_verified",
+  "reward_claimed",
+  "purchase_completed",
+  "became_inactive",
+] as const;
+export type TriggerKind = (typeof TRIGGER_KINDS)[number];
+
+export type WorkflowTrigger =
+  | { kind: "joined_campaign"; campaignId: string | null }
+  | { kind: "visit_verified"; locationId: string | null }
+  | { kind: "reward_claimed"; rewardId: string | null }
+  | { kind: "purchase_completed"; minAmount: number | null }
+  | { kind: "became_inactive"; days: number };
+
+export const CONDITION_FIELDS = [
+  "points_balance",
+  "verified_visits",
+  "loyalty_tier",
+  "has_tag",
+  "whatsapp_consent",
+  "days_since_last_visit",
+] as const;
+export type ConditionField = (typeof CONDITION_FIELDS)[number];
+
+export interface ConditionRule {
+  field: ConditionField;
+  /** gte/lte for numbers; is/is_not for tier, tag and consent. */
+  op: "gte" | "lte" | "is" | "is_not";
+  value: string;
+}
+
+export const ACTION_KINDS = [
+  "award_points",
+  "assign_tag",
+  "generate_coupon",
+  "send_whatsapp",
+  "add_to_segment",
+  "trigger_campaign",
+] as const;
+export type ActionKind = (typeof ACTION_KINDS)[number];
+
+export type WorkflowAction =
+  | { kind: "award_points"; points: number; reason: string }
+  | { kind: "assign_tag"; tag: string }
+  | { kind: "generate_coupon"; couponId: string | null }
+  | { kind: "send_whatsapp"; templateId: string | null }
+  | { kind: "add_to_segment"; segment: string }
+  | { kind: "trigger_campaign"; campaignId: string | null };
+
+export type WorkflowStep =
+  | { id: string; type: "condition"; rule: ConditionRule }
+  | { id: string; type: "wait"; amount: number; unit: "minutes" | "hours" | "days" }
+  | { id: string; type: "action"; action: WorkflowAction }
+  | { id: string; type: "branch"; rule: ConditionRule; yes: WorkflowStep[]; no: WorkflowStep[] }
+  | { id: string; type: "end" };
+export type StepType = WorkflowStep["type"];
+
+export type WorkflowStatus = "draft" | "active" | "paused";
+
+export interface WorkflowSummary {
+  id: string;
+  name: string;
+  description: string;
+  status: WorkflowStatus;
+  trigger: WorkflowTrigger;
+  steps: WorkflowStep[];
+  version: number;
+  updatedAt: string;
+  updatedBy: string;
+  stats: { runs30d: number; completed30d: number; failed30d: number; waiting: number };
+  lastRunAt: string | null;
+}
+
+export interface WhatsAppTemplate {
+  id: string;
+  name: string;
+  /** Only approved templates can be sent. */
+  status: "approved" | "pending" | "rejected";
+  preview: string;
+}
+
+export type StepOutcome = "done" | "skipped" | "failed" | "waiting" | "stopped";
+
+export interface WorkflowRun {
+  id: string;
+  /** Masked label only (first name + initial). */
+  customer: string;
+  startedAt: string;
+  finishedAt: string | null;
+  status: "completed" | "waiting" | "stopped" | "failed";
+  trigger: string;
+  steps: { stepId: string; label: string; outcome: StepOutcome; detail: string; at: string }[];
+}
+
+/** One step's result in a test run. Nothing is sent and nothing is saved. */
+export interface TestStepResult {
+  stepId: string;
+  label: string;
+  outcome: StepOutcome;
+  detail: string;
+}
+
+export interface TestProfile {
+  pointsBalance: number;
+  verifiedVisits: number;
+  tier: string;
+  tags: string;
+  whatsappConsent: boolean;
+  daysSinceLastVisit: number;
+}
+
+export const WorkflowMeta = z.object({
+  name: z.string().trim().min(1, "Give the workflow a name").max(80, "Keep it under 80 characters"),
+  description: z.string().trim().max(240, "Keep it under 240 characters"),
+});
+export type WorkflowMeta = z.infer<typeof WorkflowMeta>;
