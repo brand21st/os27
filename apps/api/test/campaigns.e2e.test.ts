@@ -498,6 +498,23 @@ describe("smart QR codes and short links", () => {
     expect(after.json.stats.scans30d).toBe(3); // disabled scans aren't counted
   });
 
+  it("refuses coupon codes until coupons are live", async () => {
+    const res = await call("POST", "/qr-codes", {
+      as: "organizer",
+      org,
+      body: {
+        type: "coupon",
+        label: "Coupon",
+        campaignId,
+        couponCode: "SAVE10",
+        destination: { kind: "default" },
+        style: { color: "#000000", ecc: "M" },
+      },
+    });
+    expect(res.status).toBe(422);
+    expect(res.json.error.code).toBe("FEATURE_NOT_AVAILABLE");
+  });
+
   it("rejects http destinations, unknown colours and other orgs' campaigns", async () => {
     const base = {
       type: "campaign",
@@ -605,5 +622,103 @@ describe("smart QR codes and short links", () => {
     expect(res.status).toBe(201);
     expect(res.json.items).toHaveLength(2);
     expect(new Set(res.json.items.map((i: { code: string }) => i.code)).size).toBe(2);
+  });
+});
+
+describe("business and location stats", () => {
+  it("counts real checkpoints, campaigns, visits and scans", async () => {
+    const count = async (q: string) => Number((await admin.query(q, [location])).rows[0].n);
+    const visits = await count(
+      `select count(*) as n from public.visits where location_id = $1
+         and verified_at > now() - interval '30 days'`,
+    );
+    const scans = await count(
+      `select count(*) as n from public.qr_scans s
+         join public.qr_codes q on q.id = s.qr_code_id
+         left join public.checkpoints cp on cp.id = q.checkpoint_id
+        where (q.location_id = $1 or cp.location_id = $1)
+          and s.scanned_at > now() - interval '30 days'`,
+    );
+    const checkpoints = await count(
+      `select count(*) as n from public.checkpoints where location_id = $1 and status = 'active'`,
+    );
+    // The earlier tests verified visits and scanned codes here; make sure that happened.
+    expect(visits).toBeGreaterThan(0);
+    expect(checkpoints).toBeGreaterThan(0);
+
+    const loc = await call("GET", `/locations/${location}`, { as: "organizer", org });
+    expect(loc.json.stats).toMatchObject({
+      checkpoints,
+      verifiedVisits30d: visits,
+      qrScans30d: scans,
+    });
+    expect(loc.json.campaigns.length).toBeGreaterThan(0);
+    const perCampaign = loc.json.campaigns.reduce(
+      (n: number, c: { verifiedVisits: number }) => n + c.verifiedVisits,
+      0,
+    );
+    expect(perCampaign).toBe(visits);
+
+    const biz = await call("GET", `/businesses/${loc.json.businessId}`, { as: "organizer", org });
+    expect(biz.json.stats.verifiedVisits30d).toBe(visits);
+    expect(biz.json.stats.locations).toBe(1); // was always 0 before the subquery fix
+    const published = await count(
+      `select count(distinct c.id) as n from public.campaign_locations cl
+         join public.campaigns c on c.id = cl.campaign_id
+        where cl.location_id = $1 and c.lifecycle = 'published'
+          and (c.ends_at is null or c.ends_at > now())`,
+    );
+    expect(biz.json.stats.activeCampaigns).toBe(published);
+    const listed = await call("GET", "/businesses", { as: "organizer", org });
+    expect(listed.json.items[0].stats).toEqual(biz.json.stats);
+  });
+});
+
+describe("campaign links", () => {
+  it("lists the campaign's QR codes and the rewards that depend on it", async () => {
+    const { rows } = await admin.query(
+      `select q.campaign_id as id, count(*)::int as n from public.qr_codes q
+        where q.organization_id = $1 and q.campaign_id is not null
+        group by 1 order by 2 desc limit 1`,
+      [org],
+    );
+    const campaignId = rows[0].id as string;
+    const reward = await admin.query(
+      `insert into public.rewards (organization_id, name, type, points_cost, status, eligibility)
+       values ($1, 'Joiner gift', 'physical_gift', 0, 'active',
+               jsonb_build_object('match', 'all', 'rules',
+                 jsonb_build_array(jsonb_build_object('type', 'campaign_joined', 'refId', $2::text))))
+       returning id`,
+      [org, campaignId],
+    );
+
+    const res = await call("GET", `/campaigns/${campaignId}/links`, { as: "organizer", org });
+    expect(res.status).toBe(200);
+    expect(res.json.qrCodes).toHaveLength(rows[0].n);
+    expect(res.json.qrCodes[0]).toEqual({
+      id: expect.any(String),
+      name: expect.any(String),
+      type: expect.any(String),
+      status: expect.any(String),
+      scans: expect.any(Number),
+    });
+    expect(res.json.rewards).toContainEqual({
+      id: reward.rows[0].id,
+      name: "Joiner gift",
+      status: "active",
+      via: "eligibility",
+    });
+    expect(res.json).toMatchObject({ hunts: [], coupons: [] });
+
+    // Without analytics or QR permissions, scan counts are hidden rather than shown as 0.
+    const sponsor = await call("GET", `/campaigns/${campaignId}/links`, { as: "sponsor", org });
+    if (sponsor.status === 200) {
+      for (const q of sponsor.json.qrCodes) expect(q.scans).toBeNull();
+    } else {
+      expect(sponsor.status).toBe(403);
+    }
+    // Outsiders can't tell the organisation exists.
+    const rival = await call("GET", `/campaigns/${campaignId}/links`, { as: "rival", org });
+    expect(rival.status).toBe(404);
   });
 });

@@ -231,7 +231,7 @@ describe("businesses", () => {
       slug: "malabar-bakery",
       status: "active",
       contact: { phone: "+91 98470 12345", email: "hello@malabar.test", website: null },
-      stats: { locations: 0, activeCampaigns: 0, verifiedVisits30d: null },
+      stats: { locations: 0, activeCampaigns: 0, verifiedVisits30d: 0 },
     });
     bakery = res.json.id;
   });

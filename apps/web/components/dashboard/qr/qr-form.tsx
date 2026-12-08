@@ -224,6 +224,7 @@ export function GenerateQrSheet({
 }) {
   const create = useCreateQr();
   const can = useCanWrite("qr");
+  const coupons = useCanWrite("coupons");
   const opts = useQrOptions();
   const { register, control, handleSubmit, reset, setValue, formState } = useForm<QrInput>({
     resolver: zodResolver(QrInput),
@@ -284,16 +285,29 @@ export function GenerateQrSheet({
               >
                 {QR_TYPE_ORDER.map((t) => {
                   const { label, icon: Icon, description } = QR_TYPES[t];
+                  // Coupon codes open the coupon page, which ships with the coupons module.
+                  const off = t === "coupon" && !coupons.allowed;
                   return (
                     <label
                       key={t}
-                      className="flex cursor-pointer items-start gap-2.5 rounded-md border p-2.5 text-sm has-data-checked:border-primary has-data-checked:bg-primary/5"
+                      className={cn(
+                        "flex items-start gap-2.5 rounded-md border p-2.5 text-sm has-data-checked:border-primary has-data-checked:bg-primary/5",
+                        off ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+                      )}
+                      title={off ? coupons.reason : undefined}
                     >
-                      <RadioGroupItem value={t} className="mt-0.5" aria-label={label} />
+                      <RadioGroupItem
+                        value={t}
+                        disabled={off}
+                        className="mt-0.5"
+                        aria-label={label}
+                      />
                       <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                       <span>
                         <span className="block font-medium">{label}</span>
-                        <span className="block text-xs text-muted-foreground">{description}</span>
+                        <span className="block text-xs text-muted-foreground">
+                          {off ? "Available once coupons are live." : description}
+                        </span>
                       </span>
                     </label>
                   );

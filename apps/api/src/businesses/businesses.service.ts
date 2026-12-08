@@ -80,10 +80,38 @@ const iso = (d: Date) => d.toISOString();
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 const num = (v: string | null) => (v === null ? null : Number(v));
 
+// Correlated subqueries name the outer table explicitly: drizzle prints `${column}` without its
+// table, which Postgres would resolve against the inner table instead.
 const locationCount = sql<number>`(
   select count(*)::int from public.locations l
-  where l.organization_id = ${businesses.organizationId} and l.business_id = ${businesses.id}
+  where l.organization_id = businesses.organization_id and l.business_id = businesses.id
 )`;
+
+/** Published campaigns running at any of the business's locations. */
+const activeCampaignCount = sql<number>`(
+  select count(distinct c.id)::int
+  from public.campaign_locations cl
+  join public.locations l on l.organization_id = cl.organization_id and l.id = cl.location_id
+  join public.campaigns c on c.organization_id = cl.organization_id and c.id = cl.campaign_id
+  where cl.organization_id = businesses.organization_id and l.business_id = businesses.id
+    and c.lifecycle = 'published' and (c.ends_at is null or c.ends_at > now())
+)`;
+
+/** Verified visits at the business's locations in the last 30 days. */
+const businessVisits30d = sql<number>`(
+  select count(*)::int
+  from public.visits v
+  join public.locations l on l.organization_id = v.organization_id and l.id = v.location_id
+  where v.organization_id = businesses.organization_id and l.business_id = businesses.id
+    and v.verified_at > now() - interval '30 days'
+)`;
+
+const businessColumns = {
+  business: businesses,
+  locations: locationCount,
+  activeCampaigns: activeCampaignCount,
+  verifiedVisits30d: businessVisits30d,
+};
 
 @Injectable()
 export class BusinessesService {
@@ -109,14 +137,14 @@ export class BusinessesService {
         .from(businesses)
         .where(where);
       const rows = await tx
-        .select({ business: businesses, locations: locationCount })
+        .select(businessColumns)
         .from(businesses)
         .where(where)
         .orderBy(desc(businesses.createdAt), asc(businesses.id))
         .limit(query.pageSize)
         .offset((query.page - 1) * query.pageSize);
       return {
-        items: rows.map((r) => toBusinessView(r.business, r.locations)),
+        items: rows.map(toBusinessView),
         page: query.page,
         pageSize: query.pageSize,
         total,
@@ -156,7 +184,12 @@ export class BusinessesService {
           targetId: row!.id,
           eventMetadata: { slug: body.slug, category: body.category },
         });
-        return toBusinessView(row!, 0);
+        return toBusinessView({
+          business: row!,
+          locations: 0,
+          activeCampaigns: 0,
+          verifiedVisits30d: 0,
+        });
       });
     } catch (error) {
       throw slugConflict(error);
@@ -446,11 +479,11 @@ export class BusinessesService {
 
   private async find(tx: Transaction, tenant: TenantAccess, id: string): Promise<BusinessView> {
     const [row] = await tx
-      .select({ business: businesses, locations: locationCount })
+      .select(businessColumns)
       .from(businesses)
       .where(this.businessWhere(tenant, id));
     if (!row) throw new NotFoundException("Business not found.");
-    return toBusinessView(row.business, row.locations);
+    return toBusinessView(row);
   }
 
   private locationQuery(tx: Transaction) {
@@ -460,9 +493,42 @@ export class BusinessesService {
         businessName: businesses.name,
         staff: sql<number>`(
           select count(*)::int from public.business_members bm
-          where bm.organization_id = ${locations.organizationId}
-            and bm.business_id = ${locations.businessId}
+          where bm.organization_id = locations.organization_id
+            and bm.business_id = locations.business_id
             and bm.status = 'active'
+        )`,
+        checkpoints: sql<number>`(
+          select count(*)::int from public.checkpoints cp
+          where cp.organization_id = locations.organization_id
+            and cp.location_id = locations.id and cp.status = 'active'
+        )`,
+        verifiedVisits30d: sql<number>`(
+          select count(*)::int from public.visits v
+          where v.organization_id = locations.organization_id
+            and v.location_id = locations.id
+            and v.verified_at > now() - interval '30 days'
+        )`,
+        // Scans of QR codes placed here, directly or through one of its checkpoints.
+        qrScans30d: sql<number>`(
+          select count(*)::int from public.qr_scans s
+          join public.qr_codes q on q.organization_id = s.organization_id and q.id = s.qr_code_id
+          left join public.checkpoints cp
+            on cp.organization_id = q.organization_id and cp.id = q.checkpoint_id
+          where s.organization_id = locations.organization_id
+            and (q.location_id = locations.id or cp.location_id = locations.id)
+            and s.scanned_at > now() - interval '30 days'
+        )`,
+        campaigns: sql<{ id: string; name: string; verifiedVisits: number }[]>`(
+          select coalesce(jsonb_agg(jsonb_build_object(
+                   'id', c.id, 'name', c.name, 'verifiedVisits', (
+                     select count(*)::int from public.visits v
+                     where v.organization_id = c.organization_id and v.campaign_id = c.id
+                       and v.location_id = locations.id))
+                   order by c.created_at desc), '[]'::jsonb)
+          from public.campaign_locations cl
+          join public.campaigns c on c.organization_id = cl.organization_id and c.id = cl.campaign_id
+          where cl.organization_id = locations.organization_id
+            and cl.location_id = locations.id and c.lifecycle <> 'archived'
         )`,
       })
       .from(locations)
@@ -488,7 +554,13 @@ export class BusinessesService {
   }
 }
 
-function toBusinessView(row: typeof businesses.$inferSelect, locationTotal: number): BusinessView {
+function toBusinessView(r: {
+  business: typeof businesses.$inferSelect;
+  locations: number;
+  activeCampaigns: number;
+  verifiedVisits30d: number;
+}): BusinessView {
+  const row = r.business;
   return {
     id: row.id,
     slug: row.slug,
@@ -500,8 +572,11 @@ function toBusinessView(row: typeof businesses.$inferSelect, locationTotal: numb
     logoUrl: row.logoUrl,
     contact: { phone: row.contactPhone, email: row.contactEmail, website: row.website },
     openingHours: row.openingHours,
-    // Campaigns arrive in M4 and visit analytics in M6.
-    stats: { locations: locationTotal, activeCampaigns: 0, verifiedVisits30d: null },
+    stats: {
+      locations: r.locations,
+      activeCampaigns: r.activeCampaigns,
+      verifiedVisits30d: r.verifiedVisits30d,
+    },
   };
 }
 
@@ -509,6 +584,10 @@ function toLocationView(row: {
   location: typeof locations.$inferSelect;
   businessName: string;
   staff: number;
+  checkpoints: number;
+  verifiedVisits30d: number;
+  qrScans30d: number;
+  campaigns: { id: string; name: string; verifiedVisits: number }[];
 }): LocationView {
   const l = row.location;
   return {
@@ -521,9 +600,13 @@ function toLocationView(row: {
     longitude: num(l.longitude),
     timezone: l.timezone,
     status: l.status as LocationView["status"],
-    // Checkpoints and campaigns arrive in M4; scan and visit analytics in M6.
-    stats: { checkpoints: 0, staff: row.staff, verifiedVisits30d: null, qrScans30d: null },
-    campaigns: [],
+    stats: {
+      checkpoints: row.checkpoints,
+      staff: row.staff,
+      verifiedVisits30d: row.verifiedVisits30d,
+      qrScans30d: row.qrScans30d,
+    },
+    campaigns: row.campaigns,
   };
 }
 

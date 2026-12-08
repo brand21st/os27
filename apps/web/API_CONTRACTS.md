@@ -4,12 +4,13 @@ Every call the web app makes goes through `apiFetch` (`lib/dashboard/api.ts`) to
 This file records how those calls line up with the NestJS routes in `apps/api/src` as of
 2026-12-08. It's checked by comparing every `apiFetch` path with every controller route.
 
-**Summary:** 67 calls hit routes the API serves today. 79 calls are proposed contracts for
+**Summary:** 68 calls hit routes the API serves today. 78 calls are proposed contracts for
 modules the API hasn't built yet; those pages show the "not available yet" error state in live
 mode and work in demo mode. Demo mode never calls the API.
 
-Settings, Team, Customers and the Counter are fully live: reads and writes go to the API
-(`LIVE_WRITES` in `lib/dashboard/capabilities.ts`).
+Settings, Team, Customers, the Counter, Businesses, Locations, Smart QR codes, Campaigns and
+Rewards are fully live: reads and writes go to the API (`LIVE_WRITES` in
+`lib/dashboard/capabilities.ts`).
 
 ## The spec's required endpoints
 
@@ -52,6 +53,13 @@ the existing route.
   the older `/businesses/:id/members/:businessMemberId` routes still work.
 - **Invitation emails:** need SMTP. Until then `POST /invitations` and `/invitations/:id/resend`
   return `acceptUrl` once, and the dashboard shows it with a copy button.
+- **Coupon QR codes:** `POST /qr-codes` refuses `type: "coupon"` with `FEATURE_NOT_AVAILABLE`
+  (422) until coupons ship; the QR form disables that type in live mode.
+- **Reward eligibility:** the server evaluates points balance, verified visits, businesses visited
+  and campaign joined. Purchases, hunts and tiers return `CONDITION_NOT_AVAILABLE`, and the form
+  only offers the four in live mode.
+- **Campaign links:** `GET /campaigns/:id/links` returns QR codes and rewards; `hunts` and
+  `coupons` are empty until those modules ship.
 - **Loyalty tiers:** customers return `loyalty.tierId`/`tierName` as null until the loyalty
   programme ships; `counts.couponsRedeemed` is 0 until coupons ship.
 
@@ -73,7 +81,6 @@ Calls with no API route yet, from the query hooks named in the first column.
 | analytics    | `GET /analytics/:id`<br>`GET /analytics/filters`                                                                                                                                                                                                                                                                        |
 | automation   | `GET /automations/options`<br>`GET /automations/workflows`<br>`POST /automations/workflows`<br>`GET /automations/workflows/:id`<br>`PUT /automations/workflows/:id`<br>`POST /automations/workflows/:id/:id`<br>`GET /automations/workflows/:id/runs`<br>`POST /automations/workflows/:id/test`                         |
 | billing      | `GET /billing`                                                                                                                                                                                                                                                                                                          |
-| campaign     | `GET /campaigns/:id/links`                                                                                                                                                                                                                                                                                              |
 | challenge    | `GET /challenges`                                                                                                                                                                                                                                                                                                       |
 | contest      | `GET /contests`                                                                                                                                                                                                                                                                                                         |
 | coupon       | `GET /coupons`<br>`POST /coupons`<br>`GET /coupons/:id`<br>`GET /coupons/:id/analytics`<br>`GET /coupons/:id/codes`<br>`POST /coupons/:id/codes`<br>`GET /coupons/:id/codes/export`<br>`POST /coupons/:id/status`                                                                                                       |

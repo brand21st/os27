@@ -85,6 +85,8 @@ const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 @Injectable()
 export class CampaignsService {
   constructor(@Inject(DATABASE) private readonly database: DatabaseHandle) {}
@@ -123,6 +125,63 @@ export class CampaignsService {
 
   async get(user: AuthUser, tenant: TenantAccess, id: string): Promise<CampaignDetailView> {
     return this.tx(user, tenant, (tx) => this.detail(tx, tenant, id));
+  }
+
+  /**
+   * What depends on this campaign: its QR codes (including its checkpoints' codes) and the
+   * rewards it offers or that require joining it. Hunts and coupons are listed once those
+   * modules exist; until then the lists are empty rather than invented.
+   */
+  async links(user: AuthUser, tenant: TenantAccess, id: string) {
+    return this.tx(user, tenant, async (tx) => {
+      const detail = await this.detail(tx, tenant, id);
+      // Scan counts follow the QR list's rule: analytics or QR permissions only.
+      const withScans =
+        tenant.permissions.has("analytics.read") || tenant.permissions.has("qr.manage");
+      const qr = await tx.execute<{
+        id: string;
+        name: string;
+        type: string;
+        status: string;
+        scans: number;
+      }>(sql`
+        select q.id::text, q.label as name, q.type, q.status,
+               (select count(*)::int from public.qr_scans s
+                 where s.organization_id = q.organization_id and s.qr_code_id = q.id) as scans
+        from public.qr_codes q
+        left join public.checkpoints cp
+          on cp.organization_id = q.organization_id and cp.id = q.checkpoint_id
+        where q.organization_id = ${tenant.organizationId}
+          and (q.campaign_id = ${id} or cp.campaign_id = ${id})
+        order by q.created_at desc`);
+      const configured = (detail.config.rewards?.rewardIds ?? []).filter((r) => UUID.test(r));
+      const rewardRows = await tx.execute<{
+        id: string;
+        name: string;
+        status: string;
+        configured: boolean;
+      }>(sql`
+        select r.id::text, r.name, r.status,
+               r.id = any (${`{${configured.join(",")}}`}::uuid[]) as configured
+        from public.rewards r
+        where r.organization_id = ${tenant.organizationId}
+          and (r.id = any (${`{${configured.join(",")}}`}::uuid[])
+            or exists (
+              select 1 from jsonb_array_elements(r.eligibility -> 'rules') rule
+              where rule ->> 'type' = 'campaign_joined' and rule ->> 'refId' = ${id}))
+        order by r.name`);
+      return {
+        hunts: [] as { id: string; name: string; status: string }[],
+        qrCodes: qr.rows.map((q) => ({ ...q, scans: withScans ? q.scans : null })),
+        rewards: rewardRows.rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          status: r.status,
+          via: r.configured ? ("config" as const) : ("eligibility" as const),
+        })),
+        coupons: [] as { id: string; name: string; code: string; status: string }[],
+      };
+    });
   }
 
   async create(user: AuthUser, tenant: TenantAccess, meta: RequestMeta, body: CreateCampaignBody) {

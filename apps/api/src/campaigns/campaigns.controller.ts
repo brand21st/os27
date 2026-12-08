@@ -99,6 +99,17 @@ export class CampaignsController {
     return this.campaigns.updateConfig(user, tenant, meta, id, body.config);
   }
 
+  @Get(":id/links")
+  @RequirePermissions("campaigns.read")
+  @ApiOperation({ summary: "QR codes, rewards, hunts and coupons that depend on the campaign." })
+  links(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+  ) {
+    return this.campaigns.links(user, tenant, id);
+  }
+
   @Get(":id/versions")
   @RequirePermissions("campaigns.read")
   versions(

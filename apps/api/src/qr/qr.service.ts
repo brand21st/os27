@@ -110,6 +110,13 @@ export class QrService {
   }
 
   async create(user: AuthUser, tenant: TenantAccess, meta: RequestMeta, body: CreateQrBody) {
+    if (body.type === "coupon") {
+      // Coupon codes open the coupon page, which ships with the coupons module.
+      throw new UnprocessableEntityException(
+        "Coupon QR codes are available once coupons are live.",
+        { errorCode: "FEATURE_NOT_AVAILABLE" },
+      );
+    }
     return this.tx(user, tenant, async (tx) => {
       await this.assertRefs(tx, tenant, body);
       let checkpointId: string | null = null;
