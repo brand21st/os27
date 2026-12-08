@@ -4,6 +4,8 @@ export type BusinessRole = "business_owner" | "business_staff";
 export interface AuthUser {
   id: string;
   email: string | null;
+  /** When the access token was issued (seconds since epoch); absent for API keys. */
+  issuedAt?: number;
 }
 
 /** What the current user may do in the organization named by `X-Organization-Id`. */
@@ -27,6 +29,8 @@ declare module "fastify" {
   interface FastifyRequest {
     user?: AuthUser;
     tenant?: TenantAccess;
+    /** The live sign-in session named by `X-Session-Id`, when the client sent one. */
+    sessionId?: string;
   }
 }
 

@@ -165,6 +165,16 @@ publishing to realtime (`engage_refresh_campaign_day`, `engage_refresh_org_day`,
 also inserts the `analytics:%` pattern into `realtime.channels`. The relay, retries and replay
 are described in [EVENTS.md](EVENTS.md).
 
+## Sign-in sessions
+
+`user_sessions` (migration `20261220120000_user-sessions`) has one row per device sign-in:
+user agent, IP, `created_at`, `last_seen_at`, and `ended_at` + `end_reason`
+(`signed_out`, `revoked`, `revoked_others`). Row-level security limits every read and write to
+the signed-in user's own rows (`engage_current_user_id()`); a session can be ended but never
+reopened, and the API role can only update `last_seen_at`, `ended_at` and `end_reason`.
+InsForge's `anon` and `authenticated` roles have no access. How the API uses it is in
+[API.md](API.md#sign-in-sessions).
+
 ## Writing migrations
 
 - Additive only on the production database (decision D5).

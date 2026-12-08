@@ -9,6 +9,7 @@ Base URL: `/api/v1`. Swagger UI at `/docs` (JSON at `/docs/json`) outside produc
 | `Authorization: Bearer <token>`  | Every route except `/health/*` | The InsForge access token from the SDK (`accessToken` after sign-in).                                                                                     |
 | `X-Organization-Id: <uuid>`      | Organization routes            | The organization the request acts on. Get the list from `GET /organizations`.                                                                             |
 | `Idempotency-Key: <8–128 chars>` | Optional on POST               | Makes retries safe. The first response is stored for 24 hours and replayed (`idempotent-replayed: true`). Reusing a key for a different body returns 422. |
+| `X-Session-Id: <uuid>`           | After `POST /sessions`         | This device's sign-in session. Ended, revoked, unknown or 30-day-idle sessions get 401 `SESSION_ENDED`. See [Sign-in sessions](#sign-in-sessions).        |
 
 The API accepts only InsForge **user** access tokens: RS256, verified against
 `<INSFORGE_URL>/.well-known/jwks.json`, with `role: "authenticated"`. It rejects the anon key,
@@ -252,6 +253,41 @@ can lag a live action by a second or two; QR scans are rolled up every few minut
 
 M7 adds no other endpoints. The visitor, stall and festival screens use the M4–M6 routes above;
 [FESTIVAL.md](FESTIVAL.md) maps each screen to the calls it makes.
+
+## Sign-in sessions
+
+InsForge issues the tokens; `user_sessions` is Engage OS's record of each sign-in, so signing out
+takes effect at once on the API instead of when the 15-minute access token runs out, and people
+can see and sign out their other devices. The web app does all of this in `lib/dashboard/api.ts`.
+
+1. After sign-in, `POST /sessions` → `SessionView`. Keep `id` (the web app shares it across tabs
+   in `localStorage`) and send it as `X-Session-Id` on every request.
+2. Any request naming an ended session gets 401 `SESSION_ENDED`: sign this device out.
+3. Signing out: `DELETE /sessions/current`, then the InsForge `signOut()`.
+
+A request **without** `X-Session-Id` still works (other API clients, older app versions), unless
+its token was issued before the user's latest sign-out or revocation: then 401 `SESSION_ENDED`.
+So a token from an ended session can't be reused by leaving the header off.
+
+| Method and path                | Notes                                                                                            |
+| ------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `POST /sessions`               | Records a sign-in (user agent and IP from the request). 201 `SessionView`.                       |
+| `GET /sessions`                | `{ items: SessionView[] }`: your live sessions, most recently used first; `current` marks yours. |
+| `DELETE /sessions/current`     | Sign out. Needs `X-Session-Id` (400 `SESSION_REQUIRED` without). 204.                            |
+| `DELETE /sessions/:id`         | Sign out one of your devices. 204; 404 if it isn't yours or already ended.                       |
+| `POST /sessions/revoke-others` | Signs out every other device and keeps this one. Needs `X-Session-Id`. → `{ revoked }`.          |
+
+`SessionView`: `{ id, userAgent, ip, createdAt, lastSeenAt, current }`. These routes take user
+tokens only; API keys can't use them. `lastSeenAt` is refreshed at most once a minute.
+
+Limits: InsForge has no API for ending another device's refresh token. A signed-out device stops
+working on its next request and the web app then clears its InsForge session, but someone who
+had copied that device's refresh token could still sign in again with it until it expires.
+
+| Code               | Status | Meaning                                                           |
+| ------------------ | ------ | ----------------------------------------------------------------- |
+| `SESSION_ENDED`    | 401    | The session was signed out, revoked, is unknown, or idle 30 days. |
+| `SESSION_REQUIRED` | 400    | The route needs `X-Session-Id`.                                   |
 
 ## Invitations without email (for now)
 

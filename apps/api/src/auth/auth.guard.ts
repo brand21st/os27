@@ -11,6 +11,7 @@ import { Reflector } from "@nestjs/core";
 import type { FastifyRequest } from "fastify";
 import { AccessService } from "./access.service.js";
 import { IS_PUBLIC, ORG_SCOPED, REQUIRED_PERMISSIONS } from "./decorators.js";
+import { SESSION_HEADER, SessionsService } from "./sessions.service.js";
 import { TokenVerifier } from "./token-verifier.js";
 
 export const ORGANIZATION_HEADER = "x-organization-id";
@@ -28,6 +29,7 @@ export class AuthGuard implements CanActivate {
     private readonly reflector: Reflector,
     private readonly tokens: TokenVerifier,
     private readonly access: AccessService,
+    private readonly sessions: SessionsService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -36,6 +38,11 @@ export class AuthGuard implements CanActivate {
 
     const request = context.switchToHttp().getRequest<FastifyRequest>();
     request.user = await this.tokens.verify(bearerToken(request));
+    const sessionHeader = request.headers[SESSION_HEADER];
+    request.sessionId = await this.sessions.check(
+      request.user,
+      Array.isArray(sessionHeader) ? sessionHeader[0] : sessionHeader,
+    );
 
     const permissions = this.reflector.getAllAndMerge<string[]>(REQUIRED_PERMISSIONS, targets);
     const orgScoped =

@@ -67,7 +67,11 @@ export function AuthForm({ mode }: { mode: Mode }) {
       : null,
   );
   const [notice, setNotice] = useState<string | null>(
-    linkStatus === "success" ? "Email verified. Log in to continue." : null,
+    linkStatus === "success"
+      ? "Email verified. Log in to continue."
+      : params.get("ended")
+        ? "You were signed out on this device. Log in again to continue."
+        : null,
   );
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState<"submit" | "google" | "resend" | null>(null);
