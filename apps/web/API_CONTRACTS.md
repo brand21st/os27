@@ -4,12 +4,12 @@ Every call the web app makes goes through `apiFetch` (`lib/dashboard/api.ts`) to
 This file records how those calls line up with the NestJS routes in `apps/api/src` as of
 2026-12-08. It's checked by comparing every `apiFetch` path with every controller route.
 
-**Summary:** 91 calls hit routes the API serves today. 57 calls are proposed contracts for
+**Summary:** 94 calls hit routes the API serves today. 54 calls are proposed contracts for
 modules the API hasn't built yet; those pages show the "not available yet" error state in live
 mode and work in demo mode. Demo mode never calls the API.
 
 Settings, Team, Customers, the Counter, Businesses, Locations, Smart QR codes, Campaigns,
-Rewards, Loyalty, Coupons, Sponsors, Leaderboards, Integrations and Challenges are fully live: reads and writes go to the API
+Rewards, Loyalty, Coupons, Sponsors, Leaderboards, Integrations, Challenges and Gamification are fully live: reads and writes go to the API
 (`LIVE_WRITES` in `lib/dashboard/capabilities.ts`).
 
 ## The spec's required endpoints
@@ -112,6 +112,23 @@ the existing route.
   (`CHALLENGE_LIVE`); scheduled ones can be edited; the goal locks once anyone completes it
   (`CHALLENGE_GOAL_LOCKED`). Recent winners show masked names.
 
+- **Gamification:** `GET /gamification/overview`, `GET`/`PUT /gamification/settings` and
+  `/achievements` (list, create, `PATCH`, `/retire`, `/restore`, `DELETE`), with `campaigns.read`
+  to see and `campaigns.manage` to change. XP is awarded by the database once per activity, in
+  the same transaction: verified visits and completed challenges at the organisation's rates,
+  plus achievement bonuses. The daily cap (organisation time zone) limits activity XP, not
+  bonuses. XP counts from when the levels are first saved, so `GET /gamification/settings`
+  returns `updatedAt: null` and no levels until then. Hunt checkpoints, finished hunts and
+  contest entries must stay at 0 XP (`XP_SOURCE_NOT_AVAILABLE`, 422) and achievements can't count
+  hunts (`CRITERION_NOT_AVAILABLE`, 422); the forms disable them in live mode. The overview's
+  `hunts`, `checkpoints` and `contests` are null for the same reason. Saving the levels
+  re-levels everyone; reaching a level with a perk issues that reward once as a free claim.
+  Creating or restoring an achievement awards it to everyone who already qualifies (visits,
+  businesses visited, challenges completed, longest daily streak). Once earned, what it takes is
+  frozen (`ACHIEVEMENT_LOCKED`) and it can only be retired (`ACHIEVEMENT_EARNED`); names are
+  unique (`ACHIEVEMENT_NAME_TAKEN`). Players use `GET /me/organizations/:orgId/game` for their
+  XP, level and badges; unearned secret badges are left out.
+
 - **Integrations:** `/api-keys` (list, create, `/revoke`) and `/webhooks` (CRUD,
   `/rotate-secret`, `/test`, `/deliveries`), all behind the new `integrations.manage` permission
   (owners and admins). Keys (`Authorization: Bearer eos_live_…`) act as their creator narrowed to
@@ -144,7 +161,6 @@ Calls with no API route yet, from the query hooks named in the first column.
 | billing      | `GET /billing`                                                                                                                                                                                                                                                                                                          |
 | contest      | `GET /contests`                                                                                                                                                                                                                                                                                                         |
 | experiment   | `GET /experiments`<br>`GET /experiments/:id`<br>`POST /experiments/:id/start`<br>`POST /experiments/:id/stop`<br>`GET /experiments/options`                                                                                                                                                                             |
-| gamification | `GET /achievements`<br>`GET /gamification/overview`<br>`PUT /gamification/settings`                                                                                                                                                                                                                                     |
 | hunt         | `GET /treasure-hunts`<br>`GET /treasure-hunts/:id`<br>`POST /treasure-hunts/:id/:id`<br>`GET /treasure-hunts/:id/leaderboard`<br>`POST /treasure-hunts/:id/publish`                                                                                                                                                     |
 | intelligence | `GET /intelligence/answers`<br>`POST /intelligence/answers/:id/proposal`<br>`POST /intelligence/ask`<br>`GET /intelligence/growth-plan`<br>`GET /intelligence/recommendations`<br>`POST /intelligence/recommendations/:id/decision`<br>`GET /intelligence/summary`                                                      |
 | play         | `POST /public/actions/verify`<br>`POST /public/campaigns/:id/join`<br>`GET /public/campaigns/:id/leaderboard`<br>`GET /public/campaigns/:id/me`<br>`POST /public/campaigns/:id/reward-claim`                                                                                                                            |

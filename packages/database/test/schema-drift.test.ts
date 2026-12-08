@@ -65,6 +65,7 @@ function normalizeType(sqlType: string): string {
     text: "text",
     "timestamp with time zone": "timestamptz",
     integer: "int4",
+    smallint: "int2",
     bigint: "int8",
     numeric: "numeric",
     jsonb: "jsonb",

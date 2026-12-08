@@ -30,6 +30,7 @@ import {
   ACHIEVEMENT_CRITERIA,
   ACHIEVEMENT_ICONS,
   type Achievement,
+  UNAVAILABLE_CRITERIA,
   AchievementInput,
   type AchievementInputParsed,
 } from "@/lib/dashboard/contracts";
@@ -44,6 +45,7 @@ import {
 import { cn } from "@/lib/utils";
 import { FieldError } from "../network/shared";
 import { EmptyState, QueryErrorState } from "../states";
+import { useWorkspace } from "../workspace-context";
 import { CRITERION, GameHeader, ICON, criterionLine } from "./shared";
 
 /* ---------- Form ---------- */
@@ -60,6 +62,7 @@ const blank: AchievementInput = {
 
 function AchievementForm({ badge, onDone }: { badge: Achievement | null; onDone: () => void }) {
   const save = useSaveAchievement();
+  const { demo } = useWorkspace();
   const locked = !!badge?.earned;
   const {
     register,
@@ -81,7 +84,12 @@ function AchievementForm({ badge, onDone }: { badge: Achievement | null; onDone:
       : blank,
   });
   const icon = useWatch({ control, name: "icon" });
-  const criterionItems = ACHIEVEMENT_CRITERIA.map((c) => ({ value: c, label: CRITERION[c].label }));
+  // Hunt checkpoints and finished hunts aren't counted until treasure hunts ship.
+  const criterionItems = ACHIEVEMENT_CRITERIA.map((c) => ({
+    value: c,
+    label: CRITERION[c].label,
+    disabled: !demo && UNAVAILABLE_CRITERIA.includes(c),
+  }));
 
   return (
     <form
@@ -151,8 +159,9 @@ function AchievementForm({ badge, onDone }: { badge: Achievement | null; onDone:
                 </SelectTrigger>
                 <SelectContent>
                   {criterionItems.map((c) => (
-                    <SelectItem key={c.value} value={c.value}>
+                    <SelectItem key={c.value} value={c.value} disabled={c.disabled}>
                       {c.label}
+                      {c.disabled && " (once treasure hunts are live)"}
                     </SelectItem>
                   ))}
                 </SelectContent>

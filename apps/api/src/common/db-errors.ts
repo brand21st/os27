@@ -94,6 +94,12 @@ export const DOMAIN_ERROR_STATUS: Record<string, number> = {
   NO_ATTEMPTS_LEFT: 409,
   CHALLENGE_NOT_OPEN: 409,
   ALREADY_COMPLETED: 409,
+  // Gamification
+  XP_SOURCE_NOT_AVAILABLE: 422,
+  CRITERION_NOT_AVAILABLE: 422,
+  INVALID_XP_RULES: 422,
+  INVALID_LEVELS: 422,
+  UNKNOWN_REWARD: 422,
 };
 
 /** Splits `CODE: message`. Returns null for other messages. */

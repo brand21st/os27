@@ -3,6 +3,7 @@ export * from "./campaigns.js";
 export * from "./challenges.js";
 export * from "./coupons.js";
 export * from "./events.js";
+export * from "./gamification.js";
 export * from "./integrations.js";
 export * from "./leaderboards.js";
 export * from "./rewards.js";

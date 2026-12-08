@@ -20,6 +20,7 @@ import {
   type GameSettings,
   GameSettingsInput,
   type GameSettingsInputParsed,
+  UNAVAILABLE_XP_SOURCES,
   XP_SOURCES,
 } from "@/lib/dashboard/contracts";
 import { formatNumber } from "@/lib/dashboard/format";
@@ -33,12 +34,14 @@ import { useRewards } from "@/lib/dashboard/reward-queries";
 import { FieldError } from "../network/shared";
 import { Panel } from "../overview/panels";
 import { QueryErrorState } from "../states";
+import { useWorkspace } from "../workspace-context";
 import { GameHeader, XP_LABEL } from "./shared";
 
 const NONE = "none";
 
 function Editor({ settings }: { settings: GameSettings }) {
   const can = useCanWrite("gamification");
+  const { demo } = useWorkspace();
   const save = useSaveGameSettings();
   const overview = useGameOverview();
   const rewards = useRewards({ q: "", type: "all", status: "all" });
@@ -189,25 +192,33 @@ function Editor({ settings }: { settings: GameSettings }) {
       <div className="space-y-3">
         <Panel title="XP per activity">
           <div className="space-y-3">
-            {XP_SOURCES.map((k) => (
-              <div key={k} className="flex items-start justify-between gap-3">
-                <Label htmlFor={`xp-${k}`} className="block flex-1 font-normal">
-                  {XP_LABEL[k].label}
-                  <span className="block text-xs text-muted-foreground">{XP_LABEL[k].help}</span>
-                </Label>
-                <div className="w-24">
-                  <Input
-                    id={`xp-${k}`}
-                    type="number"
-                    min={0}
-                    disabled={locked}
-                    {...register(`xp.${k}`)}
-                    aria-invalid={!!errors.xp?.[k]}
-                  />
-                  <FieldError message={errors.xp?.[k]?.message} />
+            {XP_SOURCES.map((k) => {
+              // Hunts and contests don't record play yet, so the API keeps their XP at 0.
+              const unavailable = !demo && UNAVAILABLE_XP_SOURCES.includes(k);
+              return (
+                <div key={k} className="flex items-start justify-between gap-3">
+                  <Label htmlFor={`xp-${k}`} className="block flex-1 font-normal">
+                    {XP_LABEL[k].label}
+                    <span className="block text-xs text-muted-foreground">
+                      {unavailable
+                        ? `Available once ${k === "contest_entry" ? "contests" : "treasure hunts"} are live.`
+                        : XP_LABEL[k].help}
+                    </span>
+                  </Label>
+                  <div className="w-24">
+                    <Input
+                      id={`xp-${k}`}
+                      type="number"
+                      min={0}
+                      disabled={locked || unavailable}
+                      {...register(`xp.${k}`)}
+                      aria-invalid={!!errors.xp?.[k]}
+                    />
+                    <FieldError message={errors.xp?.[k]?.message} />
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
             <FieldError message={errors.xp?.message ?? errors.xp?.root?.message} />
             <div className="flex items-start justify-between gap-3 border-t pt-3">
               <Label htmlFor="xp-cap" className="block flex-1 font-normal">
@@ -267,7 +278,15 @@ export function GamificationLevels() {
           className="py-16"
         />
       ) : (
-        <Editor key={data.updatedAt} settings={data} />
+        <>
+          {data.updatedAt === null && (
+            <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
+              Levels aren’t set up yet, so nobody is earning XP. Name at least two levels, choose
+              what earns XP and save to start.
+            </p>
+          )}
+          <Editor key={data.updatedAt ?? "new"} settings={data} />
+        </>
       )}
     </div>
   );

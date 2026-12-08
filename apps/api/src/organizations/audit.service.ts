@@ -40,6 +40,8 @@ const CATEGORY_OF: Record<string, string> = {
   sponsor_package: "sponsors",
   leaderboard: "leaderboards",
   challenge: "challenges",
+  gamification: "gamification",
+  achievement: "gamification",
   api_key: "integrations",
   webhook: "integrations",
   points: "customers",
@@ -69,6 +71,8 @@ const TARGET_LABEL: Record<string, string> = {
   sponsor_package: "Sponsorship package",
   leaderboard: "Leaderboard",
   challenge: "Challenge",
+  gamification: "Levels and XP",
+  achievement: "Achievement",
   api_key: "API key",
   webhook_endpoint: "Webhook endpoint",
   visit_claim: "Visit request",
@@ -333,6 +337,18 @@ export function summarize(
       return `Resumed the challenge ${name}`;
     case "challenge.end":
       return `Ended the challenge ${name}`;
+    case "gamification.levels_updated":
+      return `Updated the levels and XP rules (${String(m.levels ?? "")} levels)`;
+    case "achievement.created":
+      return `Created the achievement ${name}`;
+    case "achievement.updated":
+      return `Updated the achievement ${name}`;
+    case "achievement.retire":
+      return `Retired the achievement ${name}`;
+    case "achievement.restore":
+      return `Restored the achievement ${name}`;
+    case "achievement.delete":
+      return `Deleted the achievement ${name}`;
     case "api_key.created":
       return `Created the API key ${name}`;
     case "api_key.revoked":

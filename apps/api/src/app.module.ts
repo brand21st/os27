@@ -7,6 +7,7 @@ import type { Env } from "./config/env.js";
 import { AuthModule } from "./auth/auth.module.js";
 import { BusinessesModule } from "./businesses/businesses.module.js";
 import { CounterModule } from "./counter/counter.module.js";
+import { GamificationModule } from "./gamification/gamification.module.js";
 import { LoyaltyModule } from "./loyalty/loyalty.module.js";
 import { CouponsModule } from "./coupons/coupons.module.js";
 import { SponsorsModule } from "./sponsors/sponsors.module.js";
@@ -85,6 +86,7 @@ export class AppModule {
         SponsorsModule,
         IntegrationsModule,
         ChallengesModule,
+        GamificationModule,
         LeaderboardsModule,
         CustomersModule,
         CampaignsModule,

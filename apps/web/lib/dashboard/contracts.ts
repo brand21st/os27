@@ -2285,6 +2285,12 @@ export const XP_SOURCES = [
   "contest_entry",
 ] as const;
 export type XpSource = (typeof XP_SOURCES)[number];
+/** Not recorded by the API yet (treasure hunts and contests): their XP stays 0 in live mode. */
+export const UNAVAILABLE_XP_SOURCES: readonly XpSource[] = [
+  "checkpoint",
+  "hunt_completed",
+  "contest_entry",
+];
 
 export interface GameLevel {
   id: string;
@@ -2300,7 +2306,8 @@ export interface GameSettings {
   xp: Record<XpSource, number>;
   /** Most XP one person can earn in a day; null = no cap. */
   dailyCap: number | null;
-  updatedAt: string;
+  /** null until the levels are first saved; nobody earns XP before that. */
+  updatedAt: string | null;
 }
 
 export interface GameOverview {
@@ -2308,11 +2315,12 @@ export interface GameOverview {
   players: number;
   levels: { id: string; name: string; xp: number; players: number }[];
   achievementsEarned: number;
-  hunts: { active: number; total: number };
-  checkpoints: { physical: number; digital: number };
+  /** null while the module doesn't record play yet (live mode). */
+  hunts: { active: number; total: number } | null;
+  checkpoints: { physical: number; digital: number } | null;
   challenges: { live: number; total: number };
   leaderboards: { live: number; total: number };
-  contests: { open: number; total: number };
+  contests: { open: number; total: number } | null;
 }
 
 export const ACHIEVEMENT_ICONS = [
@@ -2336,6 +2344,11 @@ export const ACHIEVEMENT_CRITERIA = [
   "streak_days",
 ] as const;
 export type AchievementCriterion = (typeof ACHIEVEMENT_CRITERIA)[number];
+/** Not counted by the API until treasure hunts ship. */
+export const UNAVAILABLE_CRITERIA: readonly AchievementCriterion[] = [
+  "checkpoints",
+  "hunts_completed",
+];
 
 export interface Achievement {
   id: string;
