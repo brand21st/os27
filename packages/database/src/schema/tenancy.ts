@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import {
   foreignKey,
   index,
+  jsonb,
   numeric,
   pgTable,
   primaryKey,
@@ -13,6 +14,12 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+
+export type OpeningHours = {
+  day: "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+  opens: string | null;
+  closes: string | null;
+}[];
 
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -96,6 +103,11 @@ export const businesses = pgTable(
     status: text("status", { enum: ["pending", "active", "suspended", "archived"] })
       .notNull()
       .default("active"),
+    contactPhone: text("contact_phone"),
+    contactEmail: text("contact_email"),
+    website: text("website"),
+    logoUrl: text("logo_url"),
+    openingHours: jsonb("opening_hours").$type<OpeningHours>(),
     ...timestamps,
   },
   (t) => [
@@ -215,5 +227,42 @@ export const consents = pgTable(
       t.purpose,
       t.recordedAt.desc(),
     ),
+  ],
+);
+
+export const invitationRoles = [...orgRoles, ...businessRoles] as const;
+
+/** Email invitations to an organization role (businessId null) or a business role. */
+export const invitations = pgTable(
+  "invitations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    businessId: uuid("business_id"),
+    email: text("email").notNull(),
+    role: text("role", { enum: invitationRoles }).notNull(),
+    /** SHA-256 hex of the token. The token itself is never stored. */
+    tokenHash: text("token_hash").notNull(),
+    status: text("status", { enum: ["pending", "accepted", "revoked"] })
+      .notNull()
+      .default("pending"),
+    invitedBy: uuid("invited_by"),
+    acceptedBy: uuid("accepted_by"),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true })
+      .notNull()
+      .default(sql`now() + interval '7 days'`),
+    ...timestamps,
+  },
+  (t) => [
+    foreignKey({
+      name: "invitations_business_fk",
+      columns: [t.organizationId, t.businessId],
+      foreignColumns: [businesses.organizationId, businesses.id],
+    }).onDelete("cascade"),
+    unique("invitations_token_hash_key").on(t.tokenHash),
+    unique("invitations_org_id_key").on(t.organizationId, t.id),
   ],
 );

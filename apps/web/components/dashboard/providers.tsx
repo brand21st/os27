@@ -6,6 +6,7 @@ import { Toaster } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { shouldRetry } from "@/lib/dashboard/api";
 import { PREF, usePreference, type ThemePreference } from "@/lib/dashboard/preferences";
+import { AuthProvider } from "@/lib/auth/auth-context";
 import { WorkspaceProvider } from "./workspace-context";
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
@@ -53,13 +54,15 @@ export function DashboardProviders({ children }: { children: ReactNode }) {
   );
   return (
     <QueryClientProvider client={client}>
-      <WorkspaceProvider>
-        <TooltipProvider delay={300}>
-          <ThemeSync />
-          {children}
-          <Toaster theme={theme} position="bottom-right" closeButton />
-        </TooltipProvider>
-      </WorkspaceProvider>
+      <AuthProvider>
+        <WorkspaceProvider>
+          <TooltipProvider delay={300}>
+            <ThemeSync />
+            {children}
+            <Toaster theme={theme} position="bottom-right" closeButton />
+          </TooltipProvider>
+        </WorkspaceProvider>
+      </AuthProvider>
     </QueryClientProvider>
   );
 }

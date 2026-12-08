@@ -65,3 +65,6 @@ next-env.d.ts
 
 # InsForge CLI link (contains API key)
 .insforge/
+
+# staged docker build contexts (pnpm deploy:prepare)
+deploy/.out/

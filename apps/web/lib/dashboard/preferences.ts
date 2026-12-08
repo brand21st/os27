@@ -54,6 +54,7 @@ export const PREF = {
   demo: "eos.demo",
   demoOrg: "eos.demo.org",
   demoBusiness: "eos.demo.business",
+  liveOrg: "eos.live.org",
   demoRole: "eos.demo.role",
 } as const;
 

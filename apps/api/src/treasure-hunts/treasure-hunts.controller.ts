@@ -5,18 +5,19 @@ import {
   HttpCode,
   HttpException,
   HttpStatus,
-  Ip,
   Post,
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { AiProviderError } from "../ai/ai-provider.js";
+import type { AuthUser } from "../auth/auth.types.js";
+import { CurrentUser } from "../auth/decorators.js";
 import { aiPlanRequestSchema, type AiPlan, type AiPlanRequest } from "./ai-plan.schema.js";
 import { HuntPlannerService } from "./hunt-planner.service.js";
 import { SlidingWindowLimiter } from "./rate-limit.js";
 
-/** Each AI plan costs money: until auth lands, cap it per client IP. */
+/** Each AI plan costs money: cap it per signed-in user. */
 export const AI_PLAN_LIMIT = { max: 10, windowMs: 10 * 60_000 };
 
 @ApiTags("treasure-hunts")
@@ -29,13 +30,13 @@ export class TreasureHuntsController {
   @Post("ai-plan")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: "Plan a treasure hunt with AI. Returns a draft plan; nothing is saved.",
+    summary: "Plan a treasure hunt with AI. Needs sign-in. Returns a draft plan; nothing is saved.",
   })
   async aiPlan(
     @Body({ schema: aiPlanRequestSchema }) body: AiPlanRequest,
-    @Ip() ip: string,
+    @CurrentUser() user: AuthUser,
   ): Promise<AiPlan> {
-    if (!this.limiter.take(ip)) {
+    if (!this.limiter.take(user.id)) {
       throw new HttpException(
         "Too many AI plans in a short time. Try again in a few minutes.",
         HttpStatus.TOO_MANY_REQUESTS,

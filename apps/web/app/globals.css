@@ -28,6 +28,19 @@
   --color-graphite: #6e6e73;
   --color-rule: #e3e3df;
 
+  /*
+    Bathery Fest visitor app (M7). Wayanad hills: forest and moss greens, turmeric for the
+    one bright thing (an inked stamp), mist for the canvas.
+  */
+  --color-forest: #173a2a;
+  --color-forest-ink: #0f241a;
+  --color-moss: #2f6b47;
+  --color-mist: #eef2ea;
+  --color-lichen: #d6e0d0;
+  --color-turmeric: #e8a317;
+  --color-turmeric-deep: #b97c06;
+  --font-display: var(--font-bricolage);
+
   --color-chart-5: var(--chart-5);
   --color-chart-4: var(--chart-4);
   --color-chart-3: var(--chart-3);
@@ -202,5 +215,28 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Bathery Fest: the one orchestrated moment — a stamp pressed onto the passport. */
+@keyframes fest-stamp-press {
+  0% {
+    opacity: 0;
+    scale: 1.6;
+  }
+  60% {
+    opacity: 1;
+    scale: 0.94;
+  }
+  100% {
+    scale: 1;
+  }
+}
+.fest-stamp-press {
+  animation: fest-stamp-press 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fest-stamp-press {
+    animation: none;
   }
 }

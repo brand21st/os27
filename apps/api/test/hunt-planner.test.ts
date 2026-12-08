@@ -11,6 +11,8 @@ import { AppModule } from "../src/app.module.js";
 import { configureApp, createFastifyAdapter } from "../src/bootstrap.js";
 import { loadEnv } from "../src/config/env.js";
 import { DATABASE } from "../src/database/database.tokens.js";
+import { TokenVerifier } from "../src/auth/token-verifier.js";
+import { UnauthorizedException } from "@nestjs/common";
 import type { AiPlan, AiPlanRequest } from "../src/treasure-hunts/ai-plan.schema.js";
 import { AI_PLAN_JSON_SCHEMA } from "../src/treasure-hunts/ai-plan.schema.js";
 import { buildPlannerPrompt, normalizePlan } from "../src/treasure-hunts/hunt-planner.service.js";
@@ -18,6 +20,14 @@ import { SlidingWindowLimiter } from "../src/treasure-hunts/rate-limit.js";
 
 // The app requires a database URL; these tests never touch Postgres.
 const TEST_DB_URL = "postgresql://engage_api:unused@localhost:5432/engage";
+const INSFORGE_URL = "https://insforge.test";
+// Accepts "user-<id>" as a token so tests can act as different users without real JWTs.
+const fakeTokens = {
+  async verify(token: string) {
+    if (!token?.startsWith("user-")) throw new UnauthorizedException("Sign in to continue.");
+    return { id: token.slice(5), email: null };
+  },
+};
 const fakeDatabase = {
   pool: { query: async () => ({ rows: [{ name: "engage_api", privileged: false }] }) },
   async ping() {},
@@ -128,7 +138,7 @@ describe("SlidingWindowLimiter", () => {
 });
 
 describe("OpenRouterAiProvider", () => {
-  const env = loadEnv({ DATABASE_URL: TEST_DB_URL, OPENROUTER_API_KEY: "sk-test" });
+  const env = loadEnv({ DATABASE_URL: TEST_DB_URL, INSFORGE_URL, OPENROUTER_API_KEY: "sk-test" });
   const reply = (content: string, finish_reason = "stop", status = 200) =>
     new Response(JSON.stringify({ choices: [{ finish_reason, message: { content } }] }), {
       status,
@@ -164,7 +174,7 @@ describe("OpenRouterAiProvider", () => {
   });
 
   it("reports not_configured without a key", async () => {
-    const ai = new OpenRouterAiProvider(loadEnv({ DATABASE_URL: TEST_DB_URL }));
+    const ai = new OpenRouterAiProvider(loadEnv({ DATABASE_URL: TEST_DB_URL, INSFORGE_URL }));
     await expect(
       ai.completeJson({ system: "s", user: "u", schemaName: "x", schema: {} }),
     ).rejects.toMatchObject({
@@ -183,12 +193,19 @@ describe("POST /api/v1/treasure-hunts/ai-plan", () => {
   const completeJson = vi.fn();
 
   beforeAll(async () => {
-    const env = loadEnv({ NODE_ENV: "test", LOG_LEVEL: "silent", DATABASE_URL: TEST_DB_URL });
+    const env = loadEnv({
+      NODE_ENV: "test",
+      LOG_LEVEL: "silent",
+      DATABASE_URL: TEST_DB_URL,
+      INSFORGE_URL,
+    });
     const moduleRef = await Test.createTestingModule({ imports: [AppModule.register(env)] })
       .overrideProvider(AiProvider)
       .useValue({ completeJson })
       .overrideProvider(DATABASE)
       .useValue(fakeDatabase)
+      .overrideProvider(TokenVerifier)
+      .useValue(fakeTokens)
       .compile();
     app = moduleRef.createNestApplication<NestFastifyApplication>(createFastifyAdapter(env), {
       logger: false,
@@ -200,13 +217,19 @@ describe("POST /api/v1/treasure-hunts/ai-plan", () => {
   afterAll(() => app.close());
   beforeEach(() => completeJson.mockReset());
 
-  const post = (payload: object, ip = "10.0.0.1") =>
+  const post = (payload: object, user: string | null = "u1") =>
     app.inject({
       method: "POST",
       url: "/api/v1/treasure-hunts/ai-plan",
       payload,
-      remoteAddress: ip,
+      headers: user ? { authorization: `Bearer user-${user}` } : {},
     });
+
+  it("needs sign-in", async () => {
+    const res = await post(request, null);
+    expect(res.statusCode).toBe(401);
+    expect(completeJson).not.toHaveBeenCalled();
+  });
 
   it("returns the normalised plan", async () => {
     completeJson.mockResolvedValue(plan);
@@ -224,16 +247,17 @@ describe("POST /api/v1/treasure-hunts/ai-plan", () => {
 
   it("answers 503 when AI isn't configured and 502 on an unusable plan", async () => {
     completeJson.mockRejectedValueOnce(new AiProviderError("not_configured", "x"));
-    expect((await post(request, "10.0.0.2")).statusCode).toBe(503);
+    expect((await post(request, "u2")).statusCode).toBe(503);
     completeJson.mockResolvedValueOnce({ nonsense: true });
-    expect((await post(request, "10.0.0.2")).statusCode).toBe(502);
+    expect((await post(request, "u2")).statusCode).toBe(502);
   });
 
-  it("rate limits per client", async () => {
+  it("rate limits per user", async () => {
     completeJson.mockResolvedValue(plan);
     const codes = [];
-    for (let i = 0; i < 11; i++) codes.push((await post(request, "10.0.0.9")).statusCode);
+    for (let i = 0; i < 11; i++) codes.push((await post(request, "u9")).statusCode);
     expect(codes.slice(0, 10).every((c) => c === 200)).toBe(true);
     expect(codes[10]).toBe(429);
+    expect((await post(request, "u10")).statusCode).toBe(200);
   });
 });

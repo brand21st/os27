@@ -4,8 +4,15 @@ import { LoggerModule } from "nestjs-pino";
 import { REQUEST_ID_HEADER, resolveRequestId } from "./common/request-id.js";
 import { ConfigModule } from "./config/config.module.js";
 import type { Env } from "./config/env.js";
+import { AuthModule } from "./auth/auth.module.js";
+import { BusinessesModule } from "./businesses/businesses.module.js";
+import { CampaignsModule } from "./campaigns/campaigns.module.js";
 import { DatabaseModule } from "./database/database.module.js";
 import { HealthModule } from "./health/health.module.js";
+import { OrganizationsModule } from "./organizations/organizations.module.js";
+import { QrModule } from "./qr/qr.module.js";
+import { AnalyticsModule } from "./analytics/analytics.module.js";
+import { RewardsModule } from "./rewards/rewards.module.js";
 import { TreasureHuntsModule } from "./treasure-hunts/treasure-hunts.module.js";
 
 @Module({})
@@ -55,7 +62,14 @@ export class AppModule {
           },
         }),
         DatabaseModule,
+        AuthModule,
         HealthModule,
+        OrganizationsModule,
+        BusinessesModule,
+        CampaignsModule,
+        QrModule,
+        RewardsModule,
+        AnalyticsModule,
         TreasureHuntsModule,
       ],
     };

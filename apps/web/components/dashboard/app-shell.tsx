@@ -20,6 +20,7 @@ import { roleLabel } from "@/lib/dashboard/team-roles";
 import { Pick } from "./automations/shared";
 import { StatePanel } from "./states";
 import { CommandPalette } from "./command-palette";
+import { WorkspaceGate } from "./workspace-gate";
 import { Sidebar } from "./sidebar";
 import { Topbar } from "./topbar";
 import { useWorkspace } from "./workspace-context";
@@ -154,7 +155,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           onShowShortcuts={() => setShortcutsOpen(true)}
         />
         <main id="main" className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          <RoleGate>{children}</RoleGate>
+          <WorkspaceGate>
+            <RoleGate>{children}</RoleGate>
+          </WorkspaceGate>
         </main>
         <footer className="border-t px-6 py-3 text-xs text-muted-foreground">
           Engage OS ·{" "}

@@ -15,7 +15,9 @@
     "db:migrate": "cd insforge && npx -y @insforge/cli db migrations up --all",
     "db:migration:new": "cd insforge && npx -y @insforge/cli db migrations new",
     "db:provision": "pnpm --dir packages/database provision",
-    "test": "turbo run test"
+    "worker:dev": "pnpm --dir apps/worker start:dev",
+    "test": "turbo run test",
+    "deploy:prepare": "node scripts/deploy/prepare.mjs"
   },
   "devDependencies": {
     "prettier": "^3.6.2",

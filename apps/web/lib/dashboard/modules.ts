@@ -93,8 +93,8 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Flag,
         status: "ready",
         milestone: "M7",
-        endpoint: "GET /festivals/:id/overview",
-        permission: "festival.read",
+        endpoint: "GET /analytics/overview",
+        permission: "analytics.read",
         orgTypes: ["festival"],
         description:
           "Festival-level metrics, participating merchants, checkpoints, sponsors and fraud monitoring.",

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { loadEnv as parseEnv } from "../src/config/env.js";
 
 const DATABASE_URL = "postgresql://engage_api:secret@localhost:5432/engage";
-const loadEnv = (source: Record<string, string>) => parseEnv({ DATABASE_URL, ...source });
+const INSFORGE_URL = "https://example.insforge.app";
+const loadEnv = (source: Record<string, string>) =>
+  parseEnv({ DATABASE_URL, INSFORGE_URL, ...source });
 
 describe("loadEnv", () => {
   it("applies safe defaults", () => {
@@ -19,9 +21,18 @@ describe("loadEnv", () => {
   });
 
   it("requires a Postgres DATABASE_URL", () => {
-    expect(() => parseEnv({})).toThrow(/DATABASE_URL/);
-    expect(() => parseEnv({ DATABASE_URL: "https://example.com/db" })).toThrow(/DATABASE_URL/);
-    expect(parseEnv({ DATABASE_URL }).DATABASE_URL).toBe(DATABASE_URL);
+    expect(() => parseEnv({ INSFORGE_URL })).toThrow(/DATABASE_URL/);
+    expect(() => parseEnv({ INSFORGE_URL, DATABASE_URL: "https://example.com/db" })).toThrow(
+      /DATABASE_URL/,
+    );
+    expect(parseEnv({ INSFORGE_URL, DATABASE_URL }).DATABASE_URL).toBe(DATABASE_URL);
+  });
+
+  it("requires the InsForge URL and trims trailing slashes", () => {
+    expect(() => parseEnv({ DATABASE_URL })).toThrow(/INSFORGE_URL/);
+    expect(loadEnv({ INSFORGE_URL: "https://x.insforge.app/" }).INSFORGE_URL).toBe(
+      "https://x.insforge.app",
+    );
   });
 
   it("turns Swagger off by default in production", () => {

@@ -14,10 +14,12 @@ import {
 } from "@nestjs/swagger";
 import { HealthCheckService } from "@nestjs/terminus";
 import type { FastifyReply } from "fastify";
+import { Public } from "../auth/decorators.js";
 import { DatabaseHealthIndicator } from "./database.health.js";
 import { LifecycleHealthIndicator } from "./lifecycle.health.js";
 
 @ApiTags("health")
+@Public()
 @Controller({ path: "health", version: VERSION_NEUTRAL })
 export class HealthController {
   constructor(

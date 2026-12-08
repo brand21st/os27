@@ -1,0 +1,148 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { getInsforge, insforgeConfigured } from "@/lib/insforge";
+
+export interface SignedInUser {
+  id: string;
+  email: string;
+  name: string | null;
+  emailVerified: boolean;
+}
+
+type Status = "loading" | "signed-in" | "signed-out" | "unconfigured";
+
+interface AuthValue {
+  status: Status;
+  user: SignedInUser | null;
+  signIn(email: string, password: string): Promise<{ error?: string }>;
+  signUp(
+    name: string,
+    email: string,
+    password: string,
+  ): Promise<{ error?: string; verify?: boolean }>;
+  verifyEmail(email: string, code: string): Promise<{ error?: string }>;
+  signInWithGoogle(next: string): Promise<{ error?: string }>;
+  signOut(): Promise<void>;
+}
+
+const AuthContext = createContext<AuthValue | null>(null);
+
+interface SdkUser {
+  id: string;
+  email: string;
+  emailVerified?: boolean;
+  profile?: { name?: string | null } | null;
+}
+
+const toUser = (u: SdkUser): SignedInUser => ({
+  id: u.id,
+  email: u.email,
+  name: u.profile?.name ?? null,
+  emailVerified: Boolean(u.emailVerified),
+});
+
+const message = (e: { message?: string } | null | undefined, fallback: string) =>
+  e?.message || fallback;
+
+/**
+ * InsForge sign-in for the whole web app. The SDK keeps the access token in memory and
+ * restores the session from its httpOnly refresh cookie on load (`getCurrentUser`).
+ */
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [status, setStatus] = useState<Status>(insforgeConfigured ? "loading" : "unconfigured");
+  const [user, setUser] = useState<SignedInUser | null>(null);
+  const qc = useQueryClient();
+
+  const load = useCallback(async () => {
+    if (!insforgeConfigured) return;
+    const { data } = await getInsforge().auth.getCurrentUser();
+    const u = data?.user as SdkUser | null | undefined;
+    setUser(u ? toUser(u) : null);
+    setStatus(u ? "signed-in" : "signed-out");
+  }, []);
+
+  useEffect(() => {
+    if (!insforgeConfigured) return;
+    // Restore the session after mount; deferred so the effect itself doesn't set state.
+    queueMicrotask(() => void load());
+    const off = getInsforge().auth.onAuthStateChange((event) => {
+      if (event === "signedOut") {
+        setUser(null);
+        setStatus("signed-out");
+        qc.removeQueries();
+      } else if (event === "signedIn") {
+        void load();
+      }
+    });
+    return off;
+  }, [load, qc]);
+
+  const value = useMemo<AuthValue>(
+    () => ({
+      status,
+      user,
+      async signIn(email, password) {
+        const { data, error } = await getInsforge().auth.signInWithPassword({ email, password });
+        if (error || !data) return { error: message(error, "Couldn't sign you in.") };
+        setUser(toUser(data.user as SdkUser));
+        setStatus("signed-in");
+        qc.removeQueries();
+        return {};
+      },
+      async signUp(name, email, password) {
+        const { data, error } = await getInsforge().auth.signUp({ name, email, password });
+        if (error || !data) return { error: message(error, "Couldn't create your account.") };
+        if (data.requireEmailVerification || !data.accessToken) return { verify: true };
+        await load();
+        return {};
+      },
+      async verifyEmail(email, code) {
+        const { data, error } = await getInsforge().auth.verifyEmail({ email, otp: code });
+        if (error || !data) return { error: message(error, "That code didn't work.") };
+        await load();
+        return {};
+      },
+      async signInWithGoogle(next) {
+        const redirectTo = `${window.location.origin}${next.startsWith("/") ? next : "/"}`;
+        const { error } = await getInsforge().auth.signInWithOAuth("google", {
+          redirectTo,
+          additionalParams: { prompt: "select_account" },
+        });
+        return error ? { error: message(error, "Google sign-in isn't available.") } : {};
+      },
+      async signOut() {
+        await getInsforge().auth.signOut();
+        setUser(null);
+        setStatus("signed-out");
+        qc.removeQueries();
+      },
+    }),
+    [status, user, load, qc],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error("useAuth must be used inside <AuthProvider>");
+  return ctx;
+}
+
+/** Only allow same-site relative paths as post-sign-in destinations. */
+export function safeNext(next: string | null | undefined, fallback = "/me"): string {
+  if (!next || !next.startsWith("/") || next.startsWith("//") || next.includes("\\")) {
+    return fallback;
+  }
+  return next;
+}

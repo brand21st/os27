@@ -59,7 +59,9 @@ function OrgSwitcher({ collapsed }: { collapsed: boolean }) {
             <span className="block truncate text-xs text-muted-foreground">
               {org
                 ? `${org.type[0].toUpperCase()}${org.type.slice(1)} workspace`
-                : "Sign-in arrives with M3"}
+                : demo
+                  ? "Demo workspace"
+                  : "Not signed in"}
             </span>
           </span>
           <ChevronsUpDown className="size-3.5 text-muted-foreground" />
@@ -77,8 +79,8 @@ function OrgSwitcher({ collapsed }: { collapsed: boolean }) {
           </DropdownMenuLabel>
           {orgs.length === 0 ? (
             <p className="px-2 py-2 text-xs text-muted-foreground">
-              You’ll see your organisations here once dashboard sign-in ships (M3). Turn on demo
-              mode from the profile menu to explore.
+              Sign in to see your organisations, or turn on demo mode from the profile menu to
+              explore.
             </p>
           ) : (
             orgs.map((o) => (
@@ -94,7 +96,9 @@ function OrgSwitcher({ collapsed }: { collapsed: boolean }) {
           )}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem disabled>Create organisation · M3</DropdownMenuItem>
+        <DropdownMenuItem disabled={demo} render={<Link href="/dashboard/new-organization" />}>
+          Create organisation
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

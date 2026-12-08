@@ -10,10 +10,12 @@ declare module "vitest" {
   export interface ProvidedContext {
     adminUrl: string;
     apiUrl: string;
+    workerUrl: string;
   }
 }
 
 const API_PASSWORD = "test-only-engage-api-password";
+const WORKER_PASSWORD = "test-only-engage-worker-password";
 
 /**
  * Mirrors InsForge's migration guard (backend/src/utils/sql-parser.ts) so a
@@ -77,6 +79,7 @@ export default async function setup(project: TestProject) {
     );
     await admin.query(readFileSync(new URL("../sql/provision-roles.sql", import.meta.url), "utf8"));
     await admin.query(`alter role engage_api password '${API_PASSWORD}'`);
+    await admin.query(`alter role engage_worker password '${WORKER_PASSWORD}'`);
 
     // Apply migrations exactly as InsForge does: as project_admin, in filename order.
     const files = readdirSync(migrationsDir)
@@ -105,6 +108,11 @@ export default async function setup(project: TestProject) {
   project.provide(
     "apiUrl",
     `postgresql://engage_api:${API_PASSWORD}@127.0.0.1:${port}/engage_test`,
+  );
+
+  project.provide(
+    "workerUrl",
+    `postgresql://engage_worker:${WORKER_PASSWORD}@127.0.0.1:${port}/engage_test`,
   );
 
   return async () => {
