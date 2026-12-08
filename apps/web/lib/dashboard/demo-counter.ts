@@ -253,3 +253,40 @@ export function demoSampleCodes(orgId: string, locationId: string) {
     members,
   };
 }
+
+/* ---------- From the player app (/play) ---------- */
+
+/** A player asks staff to confirm a visit; it joins this location's queue on the Counter page. */
+export function requestDemoVisit(
+  orgId: string,
+  v: Pick<VisitRequest, "customer" | "campaign" | "checkpoint" | "location">,
+): VisitRequest {
+  const s = state(orgId);
+  const existing = s.visits.find(
+    (x) =>
+      x.status === "pending" &&
+      x.customer.id === v.customer.id &&
+      x.checkpoint === v.checkpoint &&
+      x.location.id === v.location.id,
+  );
+  if (existing) return structuredClone(existing);
+  const t = now();
+  const id = `vr-${orgId}-p${t}`;
+  const req: VisitRequest = {
+    ...v,
+    id,
+    code: codeFrom(id, "0123456789", 6),
+    requestedAt: iso(t),
+    status: "pending",
+    decidedAt: null,
+    decidedBy: null,
+    reason: null,
+  };
+  s.visits.unshift(req);
+  return structuredClone(req);
+}
+
+export function demoVisitById(orgId: string, id: string): VisitRequest | null {
+  const v = state(orgId).visits.find((x) => x.id === id);
+  return v ? structuredClone(v) : null;
+}

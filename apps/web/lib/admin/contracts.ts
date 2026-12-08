@@ -4,7 +4,7 @@
  * tenants and aggregates; customer-level personal data is not part of any of these responses.
  */
 import { z } from "zod";
-import type { PlanId } from "@/lib/dashboard/contracts";
+import type { PlanId, TeamRole } from "@/lib/dashboard/contracts";
 
 export type PlatformOrgType = "business" | "festival";
 export type PlatformOrgStatus = "active" | "trial" | "suspended";
@@ -204,3 +204,30 @@ export interface SecurityFilters {
   /** Only events for one organisation. */
   orgId?: string;
 }
+
+/* ---------- Users ---------- */
+
+/** A dashboard account (staff of an organisation, or a platform admin). Never a customer. */
+export interface PlatformUser {
+  id: string;
+  name: string;
+  email: string;
+  status: "active" | "invited" | "locked";
+  platformAdmin: boolean;
+  twoStep: boolean;
+  memberships: { org: { id: string; name: string }; role: TeamRole }[];
+  createdAt: string;
+  lastSignInAt: string | null;
+  activeSessions: number;
+  lock: { reason: string; at: string; by: string } | null;
+}
+
+export interface PlatformUserFilters {
+  q: string;
+  status: PlatformUser["status"] | "all";
+  twoStep: "all" | "on" | "off";
+}
+
+export const LockUserInput = z.object({
+  reason: z.string().trim().min(10, "Say why in at least 10 characters.").max(300),
+});

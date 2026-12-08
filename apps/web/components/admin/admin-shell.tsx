@@ -13,6 +13,7 @@ import {
   HeartPulse,
   ShieldAlert,
   ShieldCheck,
+  Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/components/dashboard/workspace-context";
@@ -20,6 +21,7 @@ import { useWorkspace } from "@/components/dashboard/workspace-context";
 export const ADMIN_NAV = [
   { href: "/admin", label: "Platform usage", icon: Gauge },
   { href: "/admin/organizations", label: "Organisations", icon: Building2 },
+  { href: "/admin/users", label: "Users", icon: Users },
   { href: "/admin/system-health", label: "System health", icon: HeartPulse },
   { href: "/admin/api", label: "API monitoring", icon: Activity },
   { href: "/admin/billing", label: "Billing", icon: CreditCard },

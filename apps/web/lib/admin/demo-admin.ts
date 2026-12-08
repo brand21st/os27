@@ -4,7 +4,7 @@
  * `.invalid` domain and IP addresses come from the documentation ranges (RFC 5737).
  * In the product these come from the NestJS /admin endpoints.
  */
-import type { PlanId } from "@/lib/dashboard/contracts";
+import type { PlanId, TeamRole } from "@/lib/dashboard/contracts";
 import { planById } from "@/lib/dashboard/demo-billing";
 import { DEMO_NOW } from "@/lib/dashboard/demo-rewards";
 import type {
@@ -13,6 +13,8 @@ import type {
   PlatformOrg,
   PlatformOrgFilters,
   PlatformOrgType,
+  PlatformUser,
+  PlatformUserFilters,
   PlatformUsage,
   SecurityEvent,
   SecurityFilters,
@@ -142,6 +144,7 @@ function buildOrgs(): PlatformOrg[] {
 interface Store {
   orgs: PlatformOrg[];
   events: SecurityEvent[];
+  users: PlatformUser[];
 }
 let store: Store | null = null;
 let clock = DEMO_NOW;
@@ -177,7 +180,7 @@ function s(): Store {
     at: iso(DEMO_NOW - 9 * DAY),
     by: "Priya Platform (demo)",
   };
-  store = { orgs, events: buildEvents(orgs) };
+  store = { orgs, events: buildEvents(orgs), users: buildUsers(orgs) };
   return store;
 }
 
@@ -732,4 +735,141 @@ export function demoSecurityEvents(f: SecurityFilters): SecurityEvent[] {
         (!f.orgId || e.org?.id === f.orgId),
     ),
   );
+}
+
+/* ---------- Users ---------- */
+
+const MEMBER_ROLES: TeamRole[] = [
+  "org_admin",
+  "business_owner",
+  "business_staff",
+  "business_staff",
+];
+
+function buildUsers(orgs: PlatformOrg[]): PlatformUser[] {
+  const r = rng(404);
+  const users: PlatformUser[] = [];
+  const seen = new Map<string, PlatformUser>();
+  orgs.forEach((o, i) => {
+    const add = (name: string, role: TeamRole, offset: number) => {
+      const key = name.toLowerCase();
+      const existing = seen.get(key);
+      if (existing && r() < 0.5) {
+        existing.memberships.push({ org: { id: o.id, name: o.name }, role });
+        return;
+      }
+      const id = `u-${String(users.length + 1).padStart(3, "0")}`;
+      const invited = r() < 0.08;
+      const u: PlatformUser = {
+        id,
+        name: existing ? `${name.split(" ")[0]} ${LAST[(users.length + 3) % LAST.length]}` : name,
+        email: `${name.split(" ")[0].toLowerCase()}.${users.length + 1}@${o.id}.invalid`,
+        status: invited ? "invited" : "active",
+        platformAdmin: false,
+        twoStep: role === "org_owner" ? r() < 0.75 : r() < 0.4,
+        memberships: [{ org: { id: o.id, name: o.name }, role }],
+        createdAt: iso(Date.parse(o.createdAt) + offset * DAY),
+        lastSignInAt: invited ? null : iso(DEMO_NOW - Math.floor(r() * 20 * DAY)),
+        activeSessions: invited ? 0 : 1 + Math.floor(r() * 3),
+        lock: null,
+      };
+      users.push(u);
+      seen.set(key, u);
+    };
+    add(o.owner.name, "org_owner", 0);
+    const extra = 1 + Math.floor(r() * 2) + (o.plan === "scale" ? 1 : 0);
+    for (let k = 0; k < extra; k++)
+      add(
+        `${OWNERS[(i * 5 + k * 7 + 3) % OWNERS.length]} ${LAST[(i + k) % LAST.length]}`,
+        MEMBER_ROLES[k % MEMBER_ROLES.length],
+        3 + k * 9,
+      );
+  });
+  // The account behind the failed sign-in burst on orgs[15].
+  const burst = users.find((u) => u.memberships.some((m) => m.org.id === orgs[15].id))!;
+  burst.status = "locked";
+  burst.activeSessions = 0;
+  burst.lock = {
+    reason: "Locked automatically after 41 failed sign-ins in an hour.",
+    at: iso(DEMO_NOW - 2 * HOUR),
+    by: "System",
+  };
+  for (const name of ["Priya Platform (demo)", DEMO_ADMIN]) {
+    users.push({
+      id: `u-admin-${users.length}`,
+      name,
+      email: `${name.split(" ")[0].toLowerCase()}@platform.invalid`,
+      status: "active",
+      platformAdmin: true,
+      twoStep: true,
+      memberships: [],
+      createdAt: iso(DEMO_NOW - 400 * DAY),
+      lastSignInAt: iso(DEMO_NOW - (name === DEMO_ADMIN ? 0.2 : 30) * HOUR),
+      activeSessions: 1,
+      lock: null,
+    });
+  }
+  return users;
+}
+
+export function demoPlatformUsers(f: PlatformUserFilters): PlatformUser[] {
+  return structuredClone(
+    s().users.filter(
+      (u) =>
+        q(f.q, u.name, u.email, ...u.memberships.map((m) => m.org.name)) &&
+        (f.status === "all" || u.status === f.status) &&
+        (f.twoStep === "all" || u.twoStep === (f.twoStep === "on")),
+    ),
+  );
+}
+
+function userById(id: string) {
+  const u = s().users.find((x) => x.id === id);
+  if (!u) throw new Error("No account has that id.");
+  return u;
+}
+
+function logUser(u: PlatformUser, summary: string) {
+  const t = tick();
+  const org = u.memberships[0]?.org ?? null;
+  s().events.unshift({
+    id: `se-${t}`,
+    at: iso(t),
+    kind: "admin_action",
+    severity: "warning",
+    actor: { kind: "platform_admin", label: DEMO_ADMIN },
+    org,
+    ip: "198.51.100.x",
+    summary,
+    requestId: `req_${t.toString(36)}`,
+  });
+}
+
+export function lockDemoUser(id: string, reason: string): PlatformUser {
+  const u = userById(id);
+  if (u.platformAdmin) throw new Error("Platform admin accounts are managed separately.");
+  if (u.status === "locked") throw new Error(`${u.name} is already locked.`);
+  u.status = "locked";
+  u.activeSessions = 0;
+  u.lock = { reason, at: iso(tick()), by: DEMO_ADMIN };
+  logUser(u, `Locked ${u.name}’s account: ${reason}`);
+  return structuredClone(u);
+}
+
+export function unlockDemoUser(id: string): PlatformUser {
+  const u = userById(id);
+  if (u.status !== "locked") throw new Error(`${u.name} isn’t locked.`);
+  u.status = u.lastSignInAt ? "active" : "invited";
+  u.lock = null;
+  logUser(u, `Unlocked ${u.name}’s account`);
+  return structuredClone(u);
+}
+
+export function revokeDemoSessions(id: string): PlatformUser {
+  const u = userById(id);
+  if (u.activeSessions === 0) throw new Error(`${u.name} isn’t signed in anywhere.`);
+  const n = u.activeSessions;
+  u.activeSessions = 0;
+  logUser(u, `Signed ${u.name} out of ${n} session${n === 1 ? "" : "s"}`);
+  return structuredClone(u);
 }
