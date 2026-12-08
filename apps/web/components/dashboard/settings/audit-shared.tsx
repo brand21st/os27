@@ -20,6 +20,7 @@ export const CATEGORY_LABEL: Record<AuditCategory, string> = {
   sponsors: "Sponsors",
   intelligence: "AI Intelligence",
   automations: "Automations",
+  experiments: "A/B experiments",
 };
 
 const ROUTES: Record<string, string> = {
@@ -37,6 +38,7 @@ const ROUTES: Record<string, string> = {
   gamification: "/dashboard/gamification",
   sponsor: "/dashboard/sponsors",
   workflow: "/dashboard/automations",
+  experiment: "/dashboard/experiments",
 };
 
 export function auditTargetHref(t: NonNullable<AuditEntry["target"]>) {

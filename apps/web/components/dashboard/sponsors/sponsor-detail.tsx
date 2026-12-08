@@ -62,7 +62,7 @@ function reportCsv(r: SponsorReport) {
   return toCsv(rows);
 }
 
-function Report({ s }: { s: Sponsor }) {
+export function Report({ s }: { s: Sponsor }) {
   const report = useSponsorReport(s.id, s.status !== "prospect");
   if (s.status === "prospect")
     return (

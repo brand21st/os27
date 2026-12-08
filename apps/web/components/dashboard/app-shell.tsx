@@ -2,7 +2,9 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { FlaskConical } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { FlaskConical, Lock } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -10,7 +12,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import type { TeamRole } from "@/lib/dashboard/contracts";
+import { findModuleByPath } from "@/lib/dashboard/modules";
 import { PREF, usePreference } from "@/lib/dashboard/preferences";
+import { ROLE_EXPERIENCE, ROLE_HOME, roleAllows, rolesFor } from "@/lib/dashboard/role-views";
+import { roleLabel } from "@/lib/dashboard/team-roles";
+import { Pick } from "./automations/shared";
+import { StatePanel } from "./states";
 import { CommandPalette } from "./command-palette";
 import { Sidebar } from "./sidebar";
 import { Topbar } from "./topbar";
@@ -28,18 +36,36 @@ function isTyping(e: KeyboardEvent) {
 }
 
 function DemoBanner() {
-  const { demo, setDemo } = useWorkspace();
+  const { demo, setDemo, org, role, setRole } = useWorkspace();
+  const router = useRouter();
   if (!demo) return null;
   return (
     <div
       role="status"
-      className="flex items-center justify-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-800 dark:text-amber-200"
+      className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-800 dark:text-amber-200"
     >
-      <FlaskConical className="size-3.5" />
-      <span>
-        <strong>Demo mode.</strong> Figures, organisations and customers are illustrative. Nothing
-        you do is saved.
+      <span className="flex items-center gap-2">
+        <FlaskConical className="size-3.5 shrink-0" />
+        <span>
+          <strong>Demo mode.</strong> Figures, organisations and customers are illustrative. Nothing
+          you do is saved.
+        </span>
       </span>
+      {org && role && (
+        <span className="flex items-center gap-1.5">
+          <label htmlFor="view-as">View as</label>
+          <Pick
+            id="view-as"
+            value={role}
+            onChange={(r: TeamRole) => {
+              setRole(r);
+              router.push(ROLE_HOME[r]);
+            }}
+            items={rolesFor(org.type).map((r) => ({ value: r, label: ROLE_EXPERIENCE[r] }))}
+            className="h-6 w-auto min-w-44 border-amber-500/40 bg-transparent py-0 text-xs"
+          />
+        </span>
+      )}
       <button
         type="button"
         onClick={() => setDemo(false)}
@@ -48,6 +74,41 @@ function DemoBanner() {
         Exit demo
       </button>
     </div>
+  );
+}
+
+/**
+ * Shows what a role would get on a page outside its job. Presentation only: in live mode the
+ * API answers 403 for these requests regardless of what the browser renders.
+ */
+function RoleGate({ children }: { children: ReactNode }) {
+  const { demo, role } = useWorkspace();
+  const pathname = usePathname();
+  const router = useRouter();
+  const mod = findModuleByPath(pathname);
+  const blocked = demo && !!role && !!mod && !roleAllows(role, mod.id);
+  const home = role ? ROLE_HOME[role] : "/dashboard";
+  const toHome = blocked && mod?.id === "overview" && home !== "/dashboard";
+
+  useEffect(() => {
+    if (toHome) router.replace(home);
+  }, [toHome, home, router]);
+
+  if (!blocked || toHome) return toHome ? null : <>{children}</>;
+  return (
+    <StatePanel
+      icon={<Lock />}
+      title="You don't have access to this"
+      className="py-16"
+      actions={
+        <Button size="sm" variant="outline" nativeButton={false} render={<Link href={home} />}>
+          Go to your dashboard
+        </Button>
+      }
+    >
+      A {roleLabel(role!).toLowerCase()} can’t open {mod!.label}. With a real account the server
+      refuses this request, whatever the browser shows.
+    </StatePanel>
   );
 }
 
@@ -93,7 +154,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           onShowShortcuts={() => setShortcutsOpen(true)}
         />
         <main id="main" className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          {children}
+          <RoleGate>{children}</RoleGate>
         </main>
         <footer className="border-t px-6 py-3 text-xs text-muted-foreground">
           Engage OS ·{" "}
