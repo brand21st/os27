@@ -39,6 +39,7 @@ const CATEGORY_OF: Record<string, string> = {
   sponsor: "sponsors",
   sponsor_package: "sponsors",
   leaderboard: "leaderboards",
+  challenge: "challenges",
   api_key: "integrations",
   webhook: "integrations",
   points: "customers",
@@ -67,6 +68,7 @@ const TARGET_LABEL: Record<string, string> = {
   sponsor: "Sponsor",
   sponsor_package: "Sponsorship package",
   leaderboard: "Leaderboard",
+  challenge: "Challenge",
   api_key: "API key",
   webhook_endpoint: "Webhook endpoint",
   visit_claim: "Visit request",
@@ -317,6 +319,20 @@ export function summarize(
       return `Closed the leaderboard ${name} and froze its standings`;
     case "leaderboard.deleted":
       return `Deleted the draft leaderboard ${name}`;
+    case "challenge.created":
+      return `Created the challenge ${name}`;
+    case "challenge.updated":
+      return `Updated the challenge ${name}`;
+    case "challenge.activate":
+      return m.status === "scheduled"
+        ? `Scheduled the challenge ${name}`
+        : `Started the challenge ${name}`;
+    case "challenge.pause":
+      return `Paused the challenge ${name}`;
+    case "challenge.resume":
+      return `Resumed the challenge ${name}`;
+    case "challenge.end":
+      return `Ended the challenge ${name}`;
     case "api_key.created":
       return `Created the API key ${name}`;
     case "api_key.revoked":

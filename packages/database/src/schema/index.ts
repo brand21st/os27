@@ -1,5 +1,6 @@
 export * from "./analytics.js";
 export * from "./campaigns.js";
+export * from "./challenges.js";
 export * from "./coupons.js";
 export * from "./events.js";
 export * from "./integrations.js";

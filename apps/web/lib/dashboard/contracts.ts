@@ -2035,7 +2035,12 @@ export const ScoreInput = z.object({
 export type ScoreInput = z.input<typeof ScoreInput>;
 export type ScoreInputParsed = z.output<typeof ScoreInput>;
 
-/* ---------- Challenges (Later, proposed) ---------- */
+/* ---------- Challenges ---------- */
+/*
+ * Players never receive quiz answers or secret codes: the API checks them. A completion awards
+ * the points and issues the reward in the same transaction, once per person per repeat period.
+ * Live challenges show as "scheduled" before their start date and "ended" after their end date.
+ */
 
 export type ChallengeStatus = "draft" | "scheduled" | "active" | "paused" | "ended";
 export type ChallengeKind = "quiz" | "visits" | "secret_code";

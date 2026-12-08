@@ -87,6 +87,13 @@ export const DOMAIN_ERROR_STATUS: Record<string, number> = {
   // Leaderboards
   LEADERBOARD_NOT_FOUND: 404,
   LEADERBOARD_NOT_LIVE: 409,
+  // Challenges
+  NOT_A_PLAYER: 403,
+  INVALID_ANSWERS: 422,
+  TOO_MANY_GUESSES: 429,
+  NO_ATTEMPTS_LEFT: 409,
+  CHALLENGE_NOT_OPEN: 409,
+  ALREADY_COMPLETED: 409,
 };
 
 /** Splits `CODE: message`. Returns null for other messages. */

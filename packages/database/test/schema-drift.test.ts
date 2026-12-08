@@ -71,6 +71,7 @@ function normalizeType(sqlType: string): string {
     inet: "inet",
     boolean: "bool",
     "text[]": "_text",
+    "boolean[]": "_bool",
   };
   return map[base] ?? base;
 }

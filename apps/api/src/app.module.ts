@@ -10,6 +10,7 @@ import { CounterModule } from "./counter/counter.module.js";
 import { LoyaltyModule } from "./loyalty/loyalty.module.js";
 import { CouponsModule } from "./coupons/coupons.module.js";
 import { SponsorsModule } from "./sponsors/sponsors.module.js";
+import { ChallengesModule } from "./challenges/challenges.module.js";
 import { IntegrationsModule } from "./integrations/integrations.module.js";
 import { LeaderboardsModule } from "./leaderboards/leaderboards.module.js";
 import { CustomersModule } from "./customers/customers.module.js";
@@ -83,6 +84,7 @@ export class AppModule {
         CouponsModule,
         SponsorsModule,
         IntegrationsModule,
+        ChallengesModule,
         LeaderboardsModule,
         CustomersModule,
         CampaignsModule,

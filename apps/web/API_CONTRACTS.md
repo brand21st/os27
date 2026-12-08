@@ -4,12 +4,12 @@ Every call the web app makes goes through `apiFetch` (`lib/dashboard/api.ts`) to
 This file records how those calls line up with the NestJS routes in `apps/api/src` as of
 2026-12-08. It's checked by comparing every `apiFetch` path with every controller route.
 
-**Summary:** 90 calls hit routes the API serves today. 58 calls are proposed contracts for
+**Summary:** 91 calls hit routes the API serves today. 57 calls are proposed contracts for
 modules the API hasn't built yet; those pages show the "not available yet" error state in live
 mode and work in demo mode. Demo mode never calls the API.
 
 Settings, Team, Customers, the Counter, Businesses, Locations, Smart QR codes, Campaigns,
-Rewards, Loyalty, Coupons, Sponsors, Leaderboards and Integrations are fully live: reads and writes go to the API
+Rewards, Loyalty, Coupons, Sponsors, Leaderboards, Integrations and Challenges are fully live: reads and writes go to the API
 (`LIVE_WRITES` in `lib/dashboard/capabilities.ts`).
 
 ## The spec's required endpoints
@@ -100,6 +100,18 @@ the existing route.
   prizes are recorded, not handed out. Standings include `customer` only for staff with
   `customers.read`; players show as masked names ("Asha M.") or "Player 1234".
 
+- **Challenges:** `/challenges` (list, create, get, `PATCH`, `/results`) and `/activate`,
+  `/pause`, `/resume`, `/end`, with `campaigns.read` to see and `campaigns.manage` to change.
+  Organisers see quiz answers and the secret code; players use
+  `GET /me/organizations/:orgId/challenges` (optionally `?businessId=`), which never includes
+  them, and answer through `POST /me/challenges/:id/quiz` (three tries per period) and
+  `/me/challenges/:id/code` (five wrong guesses a day, `TOO_MANY_GUESSES` 429). Visit challenges
+  complete themselves when a qualifying visit is verified. A completion awards the points
+  (ledger reason `challenge`) and issues the reward as a free claim in the same transaction,
+  once per person per repeat period. Running challenges must be paused before editing
+  (`CHALLENGE_LIVE`); scheduled ones can be edited; the goal locks once anyone completes it
+  (`CHALLENGE_GOAL_LOCKED`). Recent winners show masked names.
+
 - **Integrations:** `/api-keys` (list, create, `/revoke`) and `/webhooks` (CRUD,
   `/rotate-secret`, `/test`, `/deliveries`), all behind the new `integrations.manage` permission
   (owners and admins). Keys (`Authorization: Bearer eos_live_…`) act as their creator narrowed to
@@ -130,7 +142,6 @@ Calls with no API route yet, from the query hooks named in the first column.
 | analytics    | `GET /analytics/:id`<br>`GET /analytics/filters`                                                                                                                                                                                                                                                                        |
 | automation   | `GET /automations/options`<br>`GET /automations/workflows`<br>`POST /automations/workflows`<br>`GET /automations/workflows/:id`<br>`PUT /automations/workflows/:id`<br>`POST /automations/workflows/:id/:id`<br>`GET /automations/workflows/:id/runs`<br>`POST /automations/workflows/:id/test`                         |
 | billing      | `GET /billing`                                                                                                                                                                                                                                                                                                          |
-| challenge    | `GET /challenges`                                                                                                                                                                                                                                                                                                       |
 | contest      | `GET /contests`                                                                                                                                                                                                                                                                                                         |
 | experiment   | `GET /experiments`<br>`GET /experiments/:id`<br>`POST /experiments/:id/start`<br>`POST /experiments/:id/stop`<br>`GET /experiments/options`                                                                                                                                                                             |
 | gamification | `GET /achievements`<br>`GET /gamification/overview`<br>`PUT /gamification/settings`                                                                                                                                                                                                                                     |
