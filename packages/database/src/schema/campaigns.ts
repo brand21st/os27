@@ -291,6 +291,8 @@ export const visitClaims = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     decidedBy: uuid("decided_by"),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
+    /** Why staff turned the request down, shown to the customer. */
+    decisionReason: text("decision_reason"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

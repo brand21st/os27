@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Patch,
   Post,
+  Put,
   Query,
   UseInterceptors,
 } from "@nestjs/common";
@@ -19,11 +20,16 @@ import {
   AcceptInvitationBody,
   CreateInvitationBody,
   CreateOrganizationBody,
+  AuditLogQuery,
   ListInvitationsQuery,
+  SetBusinessRoleBody,
   UpdateMemberBody,
   UpdateOrganizationBody,
+  UpdateSecurityBody,
 } from "./organizations.schemas.js";
+import { AuditService } from "./audit.service.js";
 import { OrganizationsService } from "./organizations.service.js";
+import { TeamService } from "./team.service.js";
 
 export const OrgHeader = () =>
   ApiHeader({
@@ -66,7 +72,9 @@ export class OrganizationsController {
   @Patch("current")
   @RequirePermissions("org.update")
   @OrgHeader()
-  @ApiOperation({ summary: "Rename the organization." })
+  @ApiOperation({
+    summary: "Update the profile: name, URL (slug), contact, country, time zone, currency.",
+  })
   update(
     @CurrentUser() user: AuthUser,
     @Tenant() tenant: TenantAccess,
@@ -75,25 +83,84 @@ export class OrganizationsController {
   ) {
     return this.organizations.update(user, tenant, meta, body);
   }
+
+  @Patch("current/security")
+  @RequirePermissions("org.update")
+  @OrgHeader()
+  @ApiOperation({ summary: "Limit invitations to email domains. An empty list allows any." })
+  updateSecurity(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @Meta() meta: RequestMeta,
+    @Body({ schema: UpdateSecurityBody }) body: UpdateSecurityBody,
+  ) {
+    return this.organizations.updateSecurity(user, tenant, meta, body);
+  }
+}
+
+@ApiTags("audit")
+@ApiBearerAuth()
+@OrgHeader()
+@Controller("audit-logs")
+export class AuditLogsController {
+  constructor(private readonly audit: AuditService) {}
+
+  @Get()
+  @RequirePermissions("audit.read")
+  @ApiOperation({
+    summary: "The organization's audit log, newest first.",
+    description: "Pass `before` (the last entry's `at`, also returned as `nextBefore`) for more.",
+  })
+  list(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @Query({ schema: AuditLogQuery }) query: AuditLogQuery,
+  ) {
+    return this.audit.list(user, tenant, query);
+  }
 }
 
 @ApiTags("members")
 @ApiBearerAuth()
 @OrgHeader()
 @Controller("members")
+@UseInterceptors(IdempotencyInterceptor)
 export class MembersController {
-  constructor(private readonly organizations: OrganizationsService) {}
+  constructor(private readonly team: TeamService) {}
 
   @Get()
   @RequirePermissions("members.read")
-  @ApiOperation({ summary: "Organization members with name, email and role." })
+  @ApiOperation({
+    summary: "Everyone on the team: one row per person, with their org and business roles.",
+  })
   async list(@CurrentUser() user: AuthUser, @Tenant() tenant: TenantAccess) {
-    return { items: await this.organizations.members(user, tenant) };
+    return { items: await this.team.list(user, tenant) };
+  }
+
+  @Get(":id")
+  @RequirePermissions("members.read")
+  @ApiOperation({ summary: "One team member, by user ID." })
+  get(@CurrentUser() user: AuthUser, @Tenant() tenant: TenantAccess, @UuidParam("id") id: string) {
+    return this.team.get(user, tenant, id);
+  }
+
+  @Get(":id/activity")
+  @RequirePermissions("members.read")
+  @ApiOperation({ summary: "Reward pickups the member confirmed at the counter." })
+  activity(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+  ) {
+    return this.team.activity(user, tenant, id);
   }
 
   @Patch(":id")
   @RequirePermissions("members.manage")
-  @ApiOperation({ summary: "Change a member's role or suspend them. Only owners manage owners." })
+  @ApiOperation({
+    summary: "Give, change or remove the org role (orgRole), or suspend/reactivate (status).",
+    description: "Only owners grant or take the owner role. The last active owner stays.",
+  })
   update(
     @CurrentUser() user: AuthUser,
     @Tenant() tenant: TenantAccess,
@@ -101,20 +168,47 @@ export class MembersController {
     @UuidParam("id") id: string,
     @Body({ schema: UpdateMemberBody }) body: UpdateMemberBody,
   ) {
-    return this.organizations.updateMember(user, tenant, meta, id, body);
+    return this.team.update(user, tenant, meta, id, body);
   }
 
   @Delete(":id")
   @HttpCode(HttpStatus.NO_CONTENT)
   @RequirePermissions("members.manage")
-  @ApiOperation({ summary: "Remove a member. The last owner cannot be removed." })
+  @ApiOperation({ summary: "Remove someone from the organization and all its businesses." })
   async remove(
     @CurrentUser() user: AuthUser,
     @Tenant() tenant: TenantAccess,
     @Meta() meta: RequestMeta,
     @UuidParam("id") id: string,
   ) {
-    await this.organizations.removeMember(user, tenant, meta, id);
+    await this.team.remove(user, tenant, meta, id);
+  }
+
+  @Put(":id/businesses/:businessId")
+  @RequirePermissions("members.read")
+  @ApiOperation({ summary: "Give a team member access to a business, or change their role there." })
+  setBusinessRole(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @Meta() meta: RequestMeta,
+    @UuidParam("id") id: string,
+    @UuidParam("businessId") businessId: string,
+    @Body({ schema: SetBusinessRoleBody }) body: SetBusinessRoleBody,
+  ) {
+    return this.team.setBusinessRole(user, tenant, meta, id, businessId, body);
+  }
+
+  @Delete(":id/businesses/:businessId")
+  @RequirePermissions("members.read")
+  @ApiOperation({ summary: "Take a team member's access to one business away." })
+  removeBusinessRole(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @Meta() meta: RequestMeta,
+    @UuidParam("id") id: string,
+    @UuidParam("businessId") businessId: string,
+  ) {
+    return this.team.removeBusinessRole(user, tenant, meta, id, businessId);
   }
 }
 
@@ -166,6 +260,23 @@ export class InvitationsController {
     @Body({ schema: AcceptInvitationBody }) body: AcceptInvitationBody,
   ) {
     return this.organizations.acceptInvitation(user, meta, body);
+  }
+
+  @Post(":id/resend")
+  @HttpCode(HttpStatus.OK)
+  @OrgScoped()
+  @OrgHeader()
+  @ApiOperation({
+    summary: "Send a pending invitation again with a fresh link, valid for another week.",
+    description: "Returns the new `acceptUrl` once; the old link stops working.",
+  })
+  resend(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @Meta() meta: RequestMeta,
+    @UuidParam("id") id: string,
+  ) {
+    return this.organizations.resendInvitation(user, tenant, meta, id);
   }
 
   @Post(":id/revoke")

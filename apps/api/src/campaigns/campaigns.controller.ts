@@ -31,6 +31,7 @@ import {
   CreateCampaignBody,
   CreateCheckpointBody,
   CreateClaimBody,
+  DecideClaimBody,
   IssueTokenBody,
   JoinCampaignBody,
   ListCampaignsQuery,
@@ -225,16 +226,26 @@ export class StaffClaimsController {
   @Post(":id/:action")
   @HttpCode(HttpStatus.OK)
   @ApiParam({ name: "action", enum: ClaimAction.options })
-  @ApiOperation({ summary: "Staff: confirm (records the visit) or reject a visit request." })
+  @ApiOperation({
+    summary: "Staff: confirm (records the visit) or reject a visit request.",
+    description: "When rejecting, `reason` is shown to the customer.",
+  })
   decide(
     @CurrentUser() user: AuthUser,
     @Tenant() tenant: TenantAccess,
     @UuidParam("id") id: string,
     @Param("action") action: string,
+    @Body({ schema: DecideClaimBody }) body: DecideClaimBody,
   ) {
     const parsed = ClaimAction.safeParse(action);
     if (!parsed.success) throw new NotFoundException("Not found.");
-    return this.visits.decideClaim(user, tenant, id, parsed.data === "confirm");
+    return this.visits.decideClaim(
+      user,
+      tenant,
+      id,
+      parsed.data === "confirm",
+      body?.reason ?? null,
+    );
   }
 }
 

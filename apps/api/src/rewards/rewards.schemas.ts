@@ -199,7 +199,12 @@ const staffCode = z
   .regex(/^[A-HJ-NP-Z2-9]{6}$/, "Enter the 6-character code");
 
 export const LookupClaimQuery = z
-  .object({ token: token.optional(), code: staffCode.optional() })
+  .object({
+    token: token.optional(),
+    code: staffCode.optional(),
+    /** The counter location, to say whether the reward can be collected there. */
+    locationId: z.uuid().toLowerCase().optional(),
+  })
   .refine((q) => Boolean(q.token) !== Boolean(q.code), "Send either token or code");
 export type LookupClaimQuery = z.infer<typeof LookupClaimQuery>;
 

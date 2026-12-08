@@ -116,6 +116,12 @@ export type IssueTokenBody = z.infer<typeof IssueTokenBody>;
 
 export const ClaimAction = z.enum(["confirm", "reject"]);
 
+/** A reason is kept only when rejecting; the customer sees it. */
+export const DecideClaimBody = z
+  .object({ reason: z.string().trim().min(3, "Say why, in a few words").max(200).nullish() })
+  .nullish();
+export type DecideClaimBody = z.infer<typeof DecideClaimBody>;
+
 /* ---------- Customer ---------- */
 
 export const JoinCampaignBody = z.object({
