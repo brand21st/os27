@@ -8,6 +8,7 @@ import {
   ChevronRight,
   ChevronsUpDown,
   ExternalLink,
+  ShieldCheck,
   FlaskConical,
   Keyboard,
   LogOut,
@@ -260,6 +261,12 @@ function ProfileMenu({ onShowShortcuts }: { onShowShortcuts: () => void }) {
         <DropdownMenuItem render={<Link href="/" />}>
           <ExternalLink /> Engage OS website
         </DropdownMenuItem>
+        {demo && (
+          // Live access comes from the platform_admins table once sign-in ships, not from here.
+          <DropdownMenuItem render={<Link href="/admin" />}>
+            <ShieldCheck /> Platform admin (demo)
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem disabled>
           <LogOut /> Sign out · M3
