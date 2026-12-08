@@ -28,6 +28,7 @@ import type {
   SponsorAnalytics,
 } from "./contracts";
 import { demoCampaignList } from "./demo-campaigns";
+import { demoCustomers } from "./demo-customers";
 import { DEMO_NOW } from "./demo-rewards";
 import { demoSponsorReport, demoSponsors, PRIVACY_THRESHOLD } from "./demo-sponsors";
 import { demoNetworkSnapshot } from "./network-queries";
@@ -317,7 +318,9 @@ function acquisition(orgId: string, f: AnalyticsFilters): AcquisitionAnalytics {
         key: "cpa",
         label: "Campaign spend per new customer",
         value:
-          budget && total ? Math.round((budget * (DAYS[f.range] / 60) * fx.place) / total) : null,
+          budget && total
+            ? Math.round((budget * (DAYS[f.range] / 60) * locationShare(orgId, f)) / total)
+            : null,
         unit: "inr",
         availability: budget ? "estimated" : "unavailable",
         note: budget
@@ -339,7 +342,9 @@ function acquisition(orgId: string, f: AnalyticsFilters): AcquisitionAnalytics {
 
 function campaigns(orgId: string, f: AnalyticsFilters): CampaignsAnalytics {
   const fx = factors(orgId, f);
-  const k = fx.place * fx.segment * fx.channel;
+  // Campaign totals are real figures: narrow them by place, segment and channel, never rescale.
+  const place = locationShare(orgId, f);
+  const k = place * fx.segment * fx.channel;
   const { start, end } = periodOf(f);
   const rows = campaignsIn(f).map((c) => {
     const cs = Date.parse(c.startsAt!);
@@ -358,8 +363,7 @@ function campaigns(orgId: string, f: AnalyticsFilters): CampaignsAnalytics {
       engagements: Math.round(c.engagements * share),
       verified,
       conversion: pct(verified, participants),
-      costPerVerified:
-        spend !== null && verified ? Math.round((spend * fx.place) / verified) : null,
+      costPerVerified: spend !== null && verified ? Math.round((spend * place) / verified) : null,
     };
   });
   return { period: periodIso(f), rows: rows.sort((a, b) => b.engagements - a.engagements) };
@@ -495,7 +499,6 @@ function retention(orgId: string, f: AnalyticsFilters): RetentionAnalytics {
     returningPct: Math.round((30 + hash(orgId + r.date, 13) * 8) * 10) / 10,
   }));
   const avg = returningDaily.reduce((a, r) => a + r.returningPct, 0) / (returningDaily.length || 1);
-  const active = Math.round(sum(cur, (r) => r.joins) * 0.62);
   return {
     stats: [
       stat({
@@ -517,7 +520,13 @@ function retention(orgId: string, f: AnalyticsFilters): RetentionAnalytics {
       stat({
         key: "lapsed",
         label: "Lapsed customers",
-        value: Math.round(active * 0.21),
+        // Same customers the Customers page lists as lapsed, narrowed by the filters.
+        value: Math.round(
+          demoCustomers(orgId).filter((c) => c.activity === "lapsed").length *
+            locationShare(orgId, f) *
+            fx.campaign *
+            fx.channel,
+        ),
         unit: "count",
         availability: "measured",
         note: "Nothing in the last 21 days.",

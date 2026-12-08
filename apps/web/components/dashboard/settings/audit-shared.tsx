@@ -18,6 +18,7 @@ export const CATEGORY_LABEL: Record<AuditCategory, string> = {
   leaderboards: "Leaderboards",
   gamification: "Levels and achievements",
   sponsors: "Sponsors",
+  intelligence: "AI Intelligence",
 };
 
 const ROUTES: Record<string, string> = {

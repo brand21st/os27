@@ -120,6 +120,13 @@ export const Recommendation = z.object({
   approval: z.enum(["pending", "approved", "dismissed"]),
   /** true when the item is illustrative rather than derived from this organisation's data. */
   isExample: z.boolean(),
+  /** Where it came from: the scheduled analysis, or a question someone asked the assistant. */
+  origin: z.enum(["analysis", "assistant"]).optional(),
+  createdAt: z.string().optional(),
+  /** Who approved or dismissed it, and when. Null while pending. */
+  decision: z.object({ by: z.string(), at: z.string() }).nullable().optional(),
+  /** Analytics section that holds the supporting figures. */
+  section: z.string().optional(),
 });
 export type Recommendation = z.infer<typeof Recommendation>;
 
@@ -1411,6 +1418,7 @@ export const AuditCategory = z.enum([
   "leaderboards",
   "gamification",
   "sponsors",
+  "intelligence",
 ]);
 export type AuditCategory = z.infer<typeof AuditCategory>;
 
@@ -2665,4 +2673,68 @@ export interface AnalyticsData {
   journeys: JourneyAnalytics;
   rewards: RewardAnalytics;
   sponsors: SponsorAnalytics;
+}
+
+/* ---------- AI Intelligence (Later, proposed) ---------- */
+/*
+ * Answers and recommendations are built server-side from aggregates the caller is allowed to
+ * see (analytics.read). They never include customer-level details. Nothing the assistant
+ * suggests runs until someone with campaigns.publish approves it and publishes a campaign.
+ */
+
+export interface MetricReference {
+  label: string;
+  value: string;
+  availability: Availability;
+  /** Dashboard page that shows the figure. */
+  href: string;
+}
+
+export interface AssistantAnswer {
+  id: string;
+  question: string;
+  askedAt: string;
+  /** e.g. "Last 30 days · All merchants" */
+  scope: string;
+  paragraphs: string[];
+  references: MetricReference[];
+  /** A suggested campaign. It only becomes a recommendation if someone sends it for approval. */
+  proposal: {
+    kind: Recommendation["kind"];
+    title: string;
+    objective: string;
+    suggestedAction: string;
+    priority: Recommendation["priority"];
+  } | null;
+  /** Set once the proposal was sent for approval, or when the same one is already open. */
+  recommendationId: string | null;
+  /** true when the proposal matched a recommendation that was already open. */
+  alreadyOpen?: boolean;
+  /** true when the question couldn't be answered from the data available. */
+  unanswered: boolean;
+}
+
+export interface PerformanceSummary {
+  period: { from: string; to: string };
+  scope: string;
+  headline: string;
+  highlights: { text: string; tone: "good" | "bad" | "neutral"; ref: MetricReference }[];
+  behaviour: { title: string; detail: string; ref: MetricReference }[];
+  campaignTips: {
+    campaign: { id: string; name: string };
+    finding: string;
+    suggestion: string;
+    ref: MetricReference;
+  }[];
+}
+
+export interface GrowthPlanGoal {
+  id: string;
+  horizon: "30" | "60" | "90";
+  objective: string;
+  metric: string;
+  baseline: string;
+  /** Suggested target; not a forecast. */
+  target: string;
+  recommendationIds: string[];
 }

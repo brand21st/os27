@@ -289,7 +289,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "AI Intelligence",
         href: "/dashboard/intelligence",
         icon: Sparkles,
-        status: "planned",
+        status: "ready",
         milestone: "Later",
         endpoint: "GET /intelligence/recommendations",
         permission: "intelligence.read",

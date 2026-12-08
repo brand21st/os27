@@ -150,6 +150,31 @@ function Notifications() {
   );
 }
 
+function AssistantSheetBody({ onNavigate }: { onNavigate: () => void }) {
+  const { demo } = useWorkspace();
+  return (
+    <div className="mx-4 space-y-3">
+      <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+        {demo
+          ? "In demo mode the assistant answers from the demo figures using fixed rules, not an AI model."
+          : "The assistant needs the analytics service (M6) and the intelligence service before it can answer from your real business data, so it isn’t switched on yet."}
+        <ul className="mt-3 list-disc space-y-1 pl-4">
+          <li>“How can I increase repeat customers?”</li>
+          <li>“Which campaign is performing best?”</li>
+          <li>“Which store location generates the most engagement?”</li>
+        </ul>
+      </div>
+      <Button
+        className="w-full"
+        nativeButton={false}
+        render={<Link href="/dashboard/intelligence" onClick={onNavigate} />}
+      >
+        Open AI Intelligence
+      </Button>
+    </div>
+  );
+}
+
 function AssistantSheet({
   open,
   onOpenChange,
@@ -170,15 +195,7 @@ function AssistantSheet({
             runs.
           </SheetDescription>
         </SheetHeader>
-        <div className="mx-4 rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-          The assistant needs the analytics service (M6) and the intelligence service before it can
-          answer from your real business data, so it isn’t switched on yet.
-          <ul className="mt-3 list-disc space-y-1 pl-4">
-            <li>“How can I increase repeat customers?”</li>
-            <li>“Which campaign is performing best?”</li>
-            <li>“Which store location generates the most engagement?”</li>
-          </ul>
-        </div>
+        <AssistantSheetBody onNavigate={() => onOpenChange(false)} />
       </SheetContent>
     </Sheet>
   );
