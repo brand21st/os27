@@ -66,7 +66,28 @@ export interface FlowStats {
   games?: Record<string, GameCounts>;
   /** Location checks: nearby and not nearby (phase 12). */
   locations?: Record<string, { near: number; far: number }>;
+  /** WhatsApp OTP steps: codes asked for, delivered, verified, failed, test-only (phase 13). */
+  otp?: Record<string, OtpCounts>;
+  /** Contest steps: entries, shortlisted, placed, results announced (phase 13). */
+  contests?: Record<string, ContestCounts>;
+  /** Referral steps: invite links made and friends who joined (phase 13). */
+  referrals?: Record<string, { links: number; friends: number }>;
 }
+
+export type OtpCounts = {
+  codes: number;
+  sent: number;
+  verified: number;
+  failed: number;
+  testOnly: number;
+};
+
+export type ContestCounts = {
+  entries: number;
+  shortlisted: number;
+  placed: number;
+  announced: boolean;
+};
 
 export type GameCounts = { plays: number; lost: number; prizes: Record<string, number> };
 

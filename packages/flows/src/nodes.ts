@@ -30,6 +30,16 @@ import {
   LOCATION_CHECKED_EVENT,
   prizeList,
 } from "./games.js";
+import {
+  communityText,
+  CONTEST_ENTERED_EVENT,
+  CONTEST_RESULT_EVENT,
+  contestPorts,
+  MAX_REFERRAL_TARGET,
+  OTP_CHECKED_EVENT,
+  placingList,
+  REFERRAL_JOINED_EVENT,
+} from "./community.js";
 import type { ExecContext, FlowEffect, NodeResult, ParticipantFacts } from "./runtime.js";
 
 /* ------------------------------------------------------------------ helpers */
@@ -3300,45 +3310,306 @@ const locationCheck = live({
   execute: waitForAnswer<LocationConfig>(locationPorts, undefined, LOCATION_CHECKED_EVENT),
 });
 
+/* ------------------------------------------------------------------ phase 13: OTP, contests, referrals */
+
+const OTP_PORTS: PortDefinition[] = [
+  { id: "verified", label: "Verified" },
+  { id: "failed", label: "Wrong code" },
+  { id: "no_answer", label: "Didn't verify" },
+];
+
+const WhatsappOtpConfig = z.object({
+  title: communityText.title,
+  intro: communityText.intro,
+  template: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9_]{1,64}$/, "Use the approved template's name (lowercase, digits, _)."),
+  language: z.enum(whatsappLanguages),
+  expiryMinutes: z.number().int().min(5).max(30),
+  maxAttempts: z.number().int().min(3).max(10),
+  timeoutHours: answerWait,
+});
+type WhatsappOtpConfig = z.infer<typeof WhatsappOtpConfig>;
+
+const whatsappOtp = live({
+  type: "customer.whatsapp_otp",
+  category: "customer",
+  title: "WhatsApp OTP",
+  description:
+    "Verifies the participant's mobile number with a one-time code sent on WhatsApp. Needs a WhatsApp provider before it can be published.",
+  icon: "MessageSquareLock",
+  version: 1,
+  schema: WhatsappOtpConfig,
+  defaults: {
+    title: "Verify your WhatsApp number",
+    intro: "We'll send a 6-digit code to your WhatsApp.",
+    template: "verification_code",
+    language: "en",
+    expiryMinutes: 10,
+    maxAttempts: 5,
+    timeoutHours: 72,
+  },
+  fields: [
+    { key: "title", label: "Title", kind: "text" },
+    { key: "intro", label: "Intro (optional)", kind: "text", multiline: true },
+    {
+      key: "template",
+      label: "Authentication template name",
+      kind: "text",
+      placeholder: "verification_code",
+      help: "An approved WhatsApp authentication template whose only variable, {{1}}, is the code.",
+    },
+    {
+      key: "language",
+      label: "Template language",
+      kind: "select",
+      options: [
+        { value: "en", label: "English" },
+        { value: "en_US", label: "English (US)" },
+        { value: "hi", label: "Hindi" },
+        { value: "ml", label: "Malayalam" },
+        { value: "ta", label: "Tamil" },
+        { value: "kn", label: "Kannada" },
+      ],
+    },
+    {
+      key: "expiryMinutes",
+      label: "Code works for (minutes)",
+      kind: "number",
+      min: 5,
+      max: 30,
+    },
+    {
+      key: "maxAttempts",
+      label: "Wrong codes allowed",
+      kind: "number",
+      min: 3,
+      max: 10,
+      help: "After this many wrong codes the journey takes 'Wrong code'.",
+    },
+    {
+      key: "timeoutHours",
+      label: "Wait for them to verify (hours)",
+      kind: "number",
+      min: 1,
+      max: 2160,
+      help: "Then the journey takes 'Didn't verify'.",
+    },
+  ],
+  ports: () => OTP_PORTS,
+  listensTo: [OTP_CHECKED_EVENT],
+  execute: waitForAnswer<WhatsappOtpConfig>(() => OTP_PORTS, undefined, OTP_CHECKED_EVENT),
+});
+
+const ContestConfig = z.object({
+  title: communityText.title,
+  prompt: z.string().trim().min(1, "Write what people should send in.").max(300),
+  maxLength: z.number().int().min(50).max(2000),
+  closesAt: z.union([z.literal(""), z.iso.datetime({ offset: true })]),
+  placings: placingList,
+  resultsDays: z.number().int().min(1).max(90),
+});
+type ContestConfig = z.infer<typeof ContestConfig>;
+
+const contest = live({
+  type: "engagement.contest",
+  category: "engagement",
+  title: "Contest",
+  description:
+    "Participants send a short written entry. You shortlist and place entries in the results, then announce them: each placing has its own path.",
+  icon: "Trophy",
+  version: 1,
+  schema: ContestConfig,
+  defaults: {
+    title: "Best fest memory",
+    prompt: "Tell us your favourite moment from the fest in a few lines.",
+    maxLength: 500,
+    closesAt: "",
+    placings: ["Winner", "Runner-up"],
+    resultsDays: 14,
+  },
+  fields: [
+    { key: "title", label: "Title", kind: "text" },
+    { key: "prompt", label: "What to send in", kind: "text", multiline: true },
+    { key: "maxLength", label: "Longest entry (characters)", kind: "number", min: 50, max: 2000 },
+    {
+      key: "closesAt",
+      label: "Entries close",
+      kind: "datetime",
+      help: "In your local time. People who reach the step later take 'No entry'.",
+    },
+    {
+      key: "placings",
+      label: "Placings",
+      kind: "list",
+      placeholder: "Winner",
+      help: "Up to 5, best first. Each has its own path; entries you don't place take 'Not placed'.",
+    },
+    {
+      key: "resultsDays",
+      label: "Announce results within (days)",
+      kind: "number",
+      min: 1,
+      max: 90,
+      help: "Counted from the closing time. Without results by then, entrants take 'Not placed'.",
+    },
+  ],
+  ports: contestPorts,
+  check: (c) => (c.closesAt ? [] : [{ level: "error", message: "Choose when entries close." }]),
+  listensTo: [CONTEST_ENTERED_EVENT, CONTEST_RESULT_EVENT],
+  execute: (ctx: ExecContext<ContestConfig>): NodeResult => {
+    const c = ctx.config;
+    const closes = c.closesAt ? new Date(c.closesAt).getTime() : ctx.now.getTime();
+    const entered = ctx.memory.entered === true;
+    if (ctx.input.kind === "enter") {
+      if (closes <= ctx.now.getTime()) {
+        return { kind: "next", port: "no_entry", detail: { reason: "closed" } };
+      }
+      return {
+        kind: "wait",
+        wait: {
+          kind: "event",
+          eventTypes: [CONTEST_ENTERED_EVENT],
+          timeoutAt: new Date(closes).toISOString(),
+        },
+        memory: { entered: false },
+      };
+    }
+    if (ctx.input.kind === "timer") {
+      return entered
+        ? { kind: "next", port: "not_placed", detail: { reason: "no_results" } }
+        : { kind: "next", port: "no_entry", detail: { reason: "closed" } };
+    }
+    const e = ctx.input.event;
+    const ignore: NodeResult = {
+      kind: "wait",
+      wait: ctx.wait!,
+      memory: { entered },
+      detail: { ignored: e.id },
+    };
+    if (e.metadata.nodeId !== ctx.nodeId) return ignore;
+    if (e.type === CONTEST_ENTERED_EVENT && !entered) {
+      return {
+        kind: "wait",
+        wait: {
+          kind: "event",
+          eventTypes: [CONTEST_RESULT_EVENT],
+          timeoutAt: new Date(closes + c.resultsDays * 86_400_000).toISOString(),
+        },
+        memory: { entered: true },
+        detail: { entered: true },
+      };
+    }
+    const port = typeof e.metadata.port === "string" ? e.metadata.port : "";
+    const allowed = contestPorts(c).some((p) => p.id === port && p.id !== "no_entry");
+    if (e.type === CONTEST_RESULT_EVENT && entered && allowed) {
+      return { kind: "next", port };
+    }
+    return ignore;
+  },
+});
+
+const ReferralConfig = z.object({
+  title: communityText.title,
+  intro: communityText.intro,
+  target: z.number().int().min(1).max(MAX_REFERRAL_TARGET),
+  timeoutHours: z.number().int().min(0).max(2160),
+});
+type ReferralConfig = z.infer<typeof ReferralConfig>;
+
+const referral = live({
+  type: "engagement.referral",
+  category: "engagement",
+  title: "Referral",
+  description:
+    "Gives each participant an invite link. Friends who join the campaign through it count; the step completes at your target.",
+  icon: "Share2",
+  version: 1,
+  schema: ReferralConfig,
+  defaults: {
+    title: "Invite 3 friends",
+    intro: "Share your link. When 3 friends join, your next reward unlocks.",
+    target: 3,
+    timeoutHours: 0,
+  },
+  fields: [
+    { key: "title", label: "Title", kind: "text" },
+    { key: "intro", label: "Intro (optional)", kind: "text", multiline: true },
+    {
+      key: "target",
+      label: "Friends to invite",
+      kind: "number",
+      min: 1,
+      max: MAX_REFERRAL_TARGET,
+      help: "Only friends who join this campaign for the first time count, once each.",
+    },
+    {
+      key: "timeoutHours",
+      label: "Give up after (hours)",
+      kind: "number",
+      min: 0,
+      max: 2160,
+      help: "0 waits for as long as the campaign runs. Otherwise a 'Timed out' path appears.",
+    },
+  ],
+  ports: (c) =>
+    c.timeoutHours > 0
+      ? [
+          { id: "reached", label: "Target reached" },
+          { id: "timeout", label: "Timed out" },
+        ]
+      : [{ id: "reached", label: "Target reached" }],
+  listensTo: [REFERRAL_JOINED_EVENT],
+  execute: (ctx: ExecContext<ReferralConfig>): NodeResult => {
+    const c = ctx.config;
+    const joined = Number(ctx.memory.joined) || 0;
+    if (ctx.input.kind === "enter") {
+      return {
+        kind: "wait",
+        wait: {
+          kind: "event",
+          eventTypes: [REFERRAL_JOINED_EVENT],
+          ...(c.timeoutHours > 0
+            ? { timeoutAt: new Date(ctx.now.getTime() + hours(c.timeoutHours)).toISOString() }
+            : {}),
+        },
+        memory: { joined: 0 },
+        detail: { target: c.target },
+      };
+    }
+    if (ctx.input.kind === "timer") {
+      return { kind: "next", port: "timeout", detail: { joined, target: c.target } };
+    }
+    const m = ctx.input.event.metadata;
+    // The database counts friends credited to this step's link (each once).
+    const count = Number(m.count);
+    if (m.nodeId !== ctx.nodeId || !Number.isInteger(count) || count <= joined) {
+      return {
+        kind: "wait",
+        wait: ctx.wait!,
+        memory: { joined },
+        detail: { ignored: ctx.input.event.id },
+      };
+    }
+    if (count >= c.target) {
+      return { kind: "next", port: "reached", detail: { joined: count, target: c.target } };
+    }
+    return {
+      kind: "wait",
+      wait: ctx.wait!,
+      memory: { joined: count },
+      detail: { joined: count, target: c.target },
+    };
+  },
+});
+
 /* ------------------------------------------------------------------ roadmap */
 
 type Planned = Omit<PlannedNodeDefinition, "availability">;
-const planned: Planned[] = [
-  // Triggers
-  // Customer data
-  {
-    type: "customer.whatsapp_otp",
-    category: "customer",
-    title: "WhatsApp OTP",
-    description: "Verifies the phone number with a WhatsApp code.",
-    icon: "MessageSquareLock",
-    phase: 13,
-  },
-  // Engagement
-  {
-    type: "engagement.contest",
-    category: "engagement",
-    title: "Contest",
-    description: "Entries judged for prizes.",
-    icon: "Trophy",
-    phase: 13,
-  },
-  {
-    type: "engagement.referral",
-    category: "engagement",
-    title: "Referral",
-    description: "Invite friends to join.",
-    icon: "Share2",
-    phase: 13,
-  },
-  // Conditions
-  // Rewards
-  // Messages
-  // Automation
-  // AI
-  // Analytics
-  // Endings
-];
+// Every step in the spec is live since phase 13. New steps can be listed here as "coming soon"
+// before they are built.
+const planned: Planned[] = [];
 
 export function createDefaultRegistry(): NodeRegistry {
   const registry = new NodeRegistry();
@@ -3405,6 +3676,9 @@ export function createDefaultRegistry(): NodeRegistry {
     treasureHunt,
     challenge,
     locationCheck,
+    whatsappOtp,
+    contest,
+    referral,
   ]) {
     registry.register(def);
   }

@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { AppModule } from "../src/app.module.js";
 import { TOKEN_KEYS } from "../src/auth/token-verifier.js";
 import { configureApp, createFastifyAdapter } from "../src/bootstrap.js";
-import { loadEnv } from "../src/config/env.js";
+import { ENV, type Env, loadEnv } from "../src/config/env.js";
 
 // Campaign flows over HTTP: node library, draft save with optimistic revisions, validation,
 // publishing immutable versions, permissions and tenant isolation.
@@ -172,13 +172,14 @@ describe("campaign flows", () => {
     const res = await call("GET", "/flow-nodes", { as: "organizer" });
     expect(res.status).toBe(200);
     const live = res.json.nodes.filter((n: { availability: string }) => n.availability === "live");
-    expect(live.length).toBe(62);
+    expect(live.length).toBe(65);
+    // Every step in the spec is live since phase 13.
+    expect(
+      res.json.nodes.filter((n: { availability: string }) => n.availability !== "live"),
+    ).toEqual([]);
     expect(
       res.json.nodes.find((n: { type: string }) => n.type === "engagement.contest"),
-    ).toMatchObject({
-      availability: "planned",
-      phase: 13,
-    });
+    ).toMatchObject({ availability: "live" });
     // Phase 9 reward steps tell the editor which rewards fit.
     expect(res.json.nodes.find((n: { type: string }) => n.type === "reward.coupon")).toMatchObject({
       availability: "live",
@@ -236,12 +237,21 @@ describe("campaign flows", () => {
 
   it("keeps work in progress but refuses to publish steps that can't run", async () => {
     const graph = treasureHuntFlow();
+    // WhatsApp OTP can't run until a WhatsApp provider is set up (phase 13).
     graph.nodes.push({
       id: "wa",
-      type: "engagement.contest",
+      type: "customer.whatsapp_otp",
       typeVersion: 1,
       position: { x: 0, y: 0 },
-      config: {},
+      config: {
+        title: "Verify your number",
+        intro: "",
+        template: "verification_code",
+        language: "en",
+        expiryMinutes: 10,
+        maxAttempts: 5,
+        timeoutHours: 24,
+      },
     });
     graph.edges = graph.edges.map((e) => (e.id === "e9" ? { ...e, target: "wa" } : e));
     const saved = await call("PUT", `/campaigns/${campaignId}/flow`, {
@@ -259,7 +269,11 @@ describe("campaign flows", () => {
     expect(publish.status).toBe(422);
     expect(publish.json.error.details.issues).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ code: "NODE_NOT_AVAILABLE", nodeId: "wa" }),
+        expect.objectContaining({
+          code: "NODE_CHECK",
+          nodeId: "wa",
+          message: expect.stringMatching(/WhatsApp provider/),
+        }),
       ]),
     );
   });
@@ -1287,5 +1301,397 @@ describe("campaign flows", () => {
         [{ question: "Location", value: "Nearby (about 60 m from the nearest checkpoint)" }],
       ],
     ]);
+  });
+
+  it("verifies WhatsApp numbers, judges contests and credits referrals (phase 13)", async () => {
+    const step = (id: string, type: string, y: number, cfg: Record<string, unknown> = {}) => ({
+      id,
+      type,
+      typeVersion: 1,
+      position: { x: 0, y },
+      config: cfg,
+    });
+    const closesAt = new Date(Date.now() + 3_600_000).toISOString();
+    const graph = {
+      schemaVersion: 1,
+      nodes: [
+        step("start", "trigger.customer_registered", 0),
+        step("otp", "customer.whatsapp_otp", 120, {
+          title: "Verify your number",
+          intro: "",
+          template: "verification_code",
+          language: "en",
+          expiryMinutes: 10,
+          maxAttempts: 3,
+          timeoutHours: 24,
+        }),
+        step("ct", "engagement.contest", 240, {
+          title: "Best memory",
+          prompt: "Tell us in a line.",
+          maxLength: 50,
+          closesAt,
+          placings: ["Winner"],
+          resultsDays: 7,
+        }),
+        step("ref", "engagement.referral", 360, {
+          title: "Bring a friend",
+          intro: "",
+          target: 1,
+          timeoutHours: 0,
+        }),
+        step("done", "end.completed", 480),
+      ],
+      edges: [
+        { id: "e1", source: "start", sourcePort: "out", target: "otp" },
+        { id: "e2", source: "otp", sourcePort: "verified", target: "ct" },
+        { id: "e3", source: "otp", sourcePort: "failed", target: "done" },
+        { id: "e4", source: "otp", sourcePort: "no_answer", target: "done" },
+        { id: "e5", source: "ct", sourcePort: "place1", target: "ref" },
+        { id: "e6", source: "ct", sourcePort: "not_placed", target: "done" },
+        { id: "e7", source: "ct", sourcePort: "no_entry", target: "done" },
+        { id: "e8", source: "ref", sourcePort: "reached", target: "done" },
+      ],
+    };
+    const created = await call("POST", "/campaigns", {
+      as: "organizer",
+      org,
+      body: { config: config({ name: "Word of mouth", locationIds: [location] }) },
+    });
+    const id = created.json.id as string;
+    const saved = await call("PUT", `/campaigns/${id}/flow`, {
+      as: "organizer",
+      org,
+      body: { revision: 0, graph },
+    });
+    expect(saved.status).toBe(200);
+
+    // No WhatsApp provider: the OTP step blocks publishing.
+    expect(saved.json.publishable).toBe(false);
+    expect(saved.json.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ nodeId: "otp", message: expect.stringMatching(/WhatsApp/) }),
+      ]),
+    );
+    const blocked = await call("POST", `/campaigns/${id}/flow/publish`, {
+      as: "organizer",
+      org,
+      body: { revision: saved.json.revision },
+    });
+    expect(blocked.status).toBe(422);
+    const env = app.get<Env>(ENV);
+    env.WHATSAPP_SENDER = "log";
+    try {
+      const published = await call("POST", `/campaigns/${id}/flow/publish`, {
+        as: "organizer",
+        org,
+        body: { revision: saved.json.revision },
+      });
+      expect(published.status).toBe(200);
+      expect(
+        (await call("POST", `/campaigns/${id}/publish`, { as: "organizer", org })).status,
+      ).toBeLessThan(300);
+
+      // As the worker would: both joined and wait at the OTP step.
+      const runs: Record<string, string> = {};
+      const customers: Record<string, string> = {};
+      const waitAt = (nodeId: string, event: string) =>
+        JSON.stringify({
+          status: "waiting",
+          nodeId,
+          wait: {
+            kind: "event",
+            eventTypes: [event],
+            timeoutAt: new Date(Date.now() + 1_800_000).toISOString(),
+          },
+          memory: {},
+          stepCount: 1,
+        });
+      const moveTo = (who: string, nodeId: string, event: string) =>
+        admin.query("update public.flow_runs set state = $2, waiting_for = $3 where id = $1", [
+          runs[who],
+          waitAt(nodeId, event),
+          `{${event}}`,
+        ]);
+      for (const who of ["priya", "ravi"]) {
+        await call("POST", `/campaigns/${id}/join`, { as: who, body: {} });
+        const part = await admin.query<{ id: string; customer_id: string }>(
+          `select p.id, p.customer_id from public.participations p
+           join public.customers c on c.id = p.customer_id
+           where p.campaign_id = $1 and c.user_id = $2`,
+          [id, users[who]!.id],
+        );
+        customers[who] = part.rows[0]!.customer_id;
+        const r = await admin.query<{ id: string }>(
+          `insert into public.flow_runs (organization_id, campaign_id, flow_version,
+             participation_id, customer_id, status, state, waiting_for)
+           values ($1, $2, 1, $3, $4, 'waiting', $5, '{flow.otp_checked}') returning id`,
+          [org, id, part.rows[0]!.id, part.rows[0]!.customer_id, waitAt("otp", "flow.otp_checked")],
+        );
+        runs[who] = r.rows[0]!.id;
+      }
+
+      const atOtp = await call("GET", `/me/campaigns/${id}/journey`, { as: "priya" });
+      expect(atOtp.json.journey.next.otp).toEqual({
+        nodeId: "otp",
+        title: "Verify your number",
+        intro: "",
+        expiryMinutes: 10,
+      });
+      expect(JSON.stringify(atOtp.json)).not.toContain("verification_code");
+
+      const sendCode = (as: string, phone = "+91 98765 43210") =>
+        call("POST", `/me/campaigns/${id}/journey/otp/send`, {
+          as,
+          body: { nodeId: "otp", phone },
+        });
+      const verify = (as: string, code: string) =>
+        call("POST", `/me/campaigns/${id}/journey/otp/verify`, {
+          as,
+          body: { nodeId: "otp", code },
+        });
+      expect((await sendCode("priya", "123456")).json.error.code).toBe("OTP_PHONE_INVALID");
+      const sent = await sendCode("priya");
+      expect(sent.status).toBe(200);
+      expect(sent.json).toMatchObject({ status: "sent", sendsLeft: 2 });
+      const tooSoon = await sendCode("priya");
+      expect(tooSoon.status).toBe(429);
+      expect(tooSoon.json.error.code).toBe("OTP_WAIT");
+      expect((await verify("priya", "12")).status).toBe(400);
+
+      // Only a salted hash is kept; the worker gets the code once.
+      const stored = await admin.query<{ code_hash: string; pending_code: string; phone: string }>(
+        "select code_hash, pending_code, phone from public.flow_otp_codes where run_id = $1",
+        [runs.priya],
+      );
+      expect(stored.rows[0]!.phone).toBe("+919876543210");
+      expect(stored.rows[0]!.pending_code).toMatch(/^[0-9]{6}$/);
+      expect(stored.rows[0]!.code_hash).not.toContain(stored.rows[0]!.pending_code);
+      const claimed = await admin.query<{
+        id: string;
+        phone: string;
+        template: string;
+        code: string;
+      }>("select * from public.engage_flow_claim_otps(10)");
+      expect(claimed.rows).toHaveLength(1);
+      expect(claimed.rows[0]).toMatchObject({
+        phone: "+919876543210",
+        template: "verification_code",
+        code: stored.rows[0]!.pending_code,
+      });
+      expect((await admin.query("select * from public.engage_flow_claim_otps(10)")).rows).toEqual(
+        [],
+      );
+      await admin.query("select public.engage_flow_otp_delivered($1, true, 'log', 'log-1', null)", [
+        claimed.rows[0]!.id,
+      ]);
+      const after = await admin.query(
+        "select pending_code, delivery_status from public.flow_otp_codes where run_id = $1",
+        [runs.priya],
+      );
+      expect(after.rows).toEqual([{ pending_code: null, delivery_status: "sent" }]);
+
+      const code = claimed.rows[0]!.code;
+      const wrongCode = code === "000000" ? "111111" : "000000";
+      expect((await verify("priya", wrongCode)).json).toEqual({ status: "wrong", attemptsLeft: 2 });
+      expect((await verify("priya", code)).json).toEqual({ status: "verified" });
+      const phone = await admin.query<{ phone: string }>(
+        "select phone from public.customers where id = $1",
+        [customers.priya],
+      );
+      expect(phone.rows[0]!.phone).toBe("+919876543210");
+
+      // Ravi uses up his three attempts: "Wrong code".
+      expect((await sendCode("ravi", "+447700900123")).status).toBe(200);
+      const ravisCode = (
+        await admin.query<{ pending_code: string }>(
+          "select pending_code from public.flow_otp_codes where run_id = $1",
+          [runs.ravi],
+        )
+      ).rows[0]!.pending_code;
+      const bad = ravisCode === "222222" ? "333333" : "222222";
+      expect((await verify("ravi", bad)).json.status).toBe("wrong");
+      expect((await verify("ravi", bad)).json).toEqual({ status: "wrong", attemptsLeft: 1 });
+      expect((await verify("ravi", bad)).json).toEqual({ status: "failed" });
+      const otpEvents = await admin.query<{ metadata: Record<string, unknown> }>(
+        `select metadata from public.domain_events where campaign_id = $1
+         and type = 'flow.otp_checked' order by occurred_at`,
+        [id],
+      );
+      expect(otpEvents.rows.map((r) => [r.metadata.targetId, r.metadata.port])).toEqual([
+        [runs.priya, "verified"],
+        [runs.ravi, "failed"],
+      ]);
+
+      // The contest: both send an entry.
+      await moveTo("priya", "ct", "flow.contest_entered");
+      await moveTo("ravi", "ct", "flow.contest_entered");
+      const atContest = await call("GET", `/me/campaigns/${id}/journey`, { as: "priya" });
+      expect(atContest.json.journey.next.contest).toEqual({
+        nodeId: "ct",
+        title: "Best memory",
+        prompt: "Tell us in a line.",
+        maxLength: 50,
+        closesAt,
+        entered: false,
+      });
+      const enter = (as: string, text: string) =>
+        call("POST", `/me/campaigns/${id}/journey/contest`, { as, body: { nodeId: "ct", text } });
+      expect((await enter("priya", "x".repeat(51))).json.error.code).toBe("CONTEST_TOO_LONG");
+      expect((await enter("priya", "The lanterns over the lake.")).json).toEqual({
+        status: "recorded",
+      });
+      expect((await enter("priya", "Again")).json.error.code).toBe("CONTEST_ALREADY_ENTERED");
+      expect((await enter("ravi", "The chai stall at midnight.")).status).toBe(200);
+
+      // Judging in the dashboard.
+      const judging = await call("GET", `/campaigns/${id}/flow/contests/ct`, {
+        as: "organizer",
+        org,
+      });
+      expect(judging.status).toBe(200);
+      expect(judging.json).toMatchObject({
+        nodeId: "ct",
+        title: "Best memory",
+        closed: false,
+        placings: [{ id: "place1", label: "Winner" }],
+        announced: null,
+        canSeeEntries: true,
+      });
+      expect(
+        judging.json.entries.map((e: { participant: string; text: string }) => [
+          e.participant,
+          e.text,
+        ]),
+      ).toEqual([
+        ["Priya Sharma", "The lanterns over the lake."],
+        ["Ravi Kumar", "The chai stall at midnight."],
+      ]);
+      expect(
+        (await call("GET", `/campaigns/${id}/flow/contests/ct`, { as: "sponsor", org })).status,
+      ).toBe(403);
+      expect(
+        (await call("GET", `/campaigns/${id}/flow/contests/nope`, { as: "organizer", org })).status,
+      ).toBe(404);
+      const [priyaEntry, raviEntry] = judging.json.entries as { id: string }[];
+      const judge = (entryId: string, body: unknown) =>
+        call("PUT", `/campaigns/${id}/flow/contests/ct/entries/${entryId}`, {
+          as: "organizer",
+          org,
+          body,
+        });
+      expect((await judge(priyaEntry!.id, { shortlisted: true, place: "place1" })).json).toEqual({
+        id: priyaEntry!.id,
+        shortlisted: true,
+        place: "place1",
+      });
+      expect((await judge(raviEntry!.id, { shortlisted: false, place: "place2" })).status).toBe(
+        422,
+      );
+      expect(
+        (await judge(raviEntry!.id, { shortlisted: true, place: null })).json.shortlisted,
+      ).toBe(true);
+      const announce = () =>
+        call("POST", `/campaigns/${id}/flow/contests/ct/announce`, { as: "organizer", org });
+      const early = await announce();
+      expect(early.status).toBe(409);
+      expect(early.json.error.code).toBe("CONTEST_OPEN");
+
+      // Entries close (as time passes): a new version with the closing time in the past.
+      const closed = structuredClone(graph);
+      closed.nodes.find((n) => n.id === "ct")!.config.closesAt = new Date(
+        Date.now() - 60_000,
+      ).toISOString();
+      const resaved = await call("PUT", `/campaigns/${id}/flow`, {
+        as: "organizer",
+        org,
+        body: { revision: saved.json.revision, graph: closed },
+      });
+      expect(
+        (
+          await call("POST", `/campaigns/${id}/flow/publish`, {
+            as: "organizer",
+            org,
+            body: { revision: resaved.json.revision },
+          })
+        ).status,
+      ).toBe(200);
+      expect((await announce()).json).toEqual({ entries: 2, placed: 1 });
+      expect((await announce()).json.error.code).toBe("CONTEST_ANNOUNCED");
+      expect((await judge(raviEntry!.id, { shortlisted: false, place: null })).status).toBe(409);
+      const results = await admin.query<{ metadata: Record<string, unknown> }>(
+        `select metadata from public.domain_events where campaign_id = $1
+         and type = 'flow.contest_result' order by metadata ->> 'port'`,
+        [id],
+      );
+      expect(results.rows.map((r) => [r.metadata.targetId, r.metadata.port])).toEqual([
+        [runs.ravi, "not_placed"],
+        [runs.priya, "place1"],
+      ]);
+
+      // Referral: Priya invites Asha, who joins through her link.
+      await moveTo("priya", "ref", "flow.referral_joined");
+      const link = await call("POST", `/me/campaigns/${id}/journey/referral`, {
+        as: "priya",
+        body: { nodeId: "ref" },
+      });
+      expect(link.json).toEqual({ code: expect.stringMatching(/^[0-9a-f]{12}$/), joined: 0 });
+      expect(
+        (
+          await call("POST", `/me/campaigns/${id}/journey/referral`, {
+            as: "priya",
+            body: { nodeId: "ref" },
+          })
+        ).json.code,
+      ).toBe(link.json.code);
+      expect(
+        (await call("POST", `/campaigns/${id}/join`, { as: "ravi", body: { ref: "bad" } })).status,
+      ).toBe(400);
+      await createUser("asha", "Asha Nair");
+      expect(
+        (await call("POST", `/campaigns/${id}/join`, { as: "asha", body: { ref: link.json.code } }))
+          .json.joined,
+      ).toBe(true);
+      // Joining again, or someone who had joined before, isn't credited.
+      await call("POST", `/campaigns/${id}/join`, { as: "asha", body: { ref: link.json.code } });
+      await call("POST", `/campaigns/${id}/join`, { as: "ravi", body: { ref: link.json.code } });
+      const credited = await admin.query<{
+        customer_id: string;
+        metadata: Record<string, unknown>;
+      }>(
+        `select customer_id, metadata from public.domain_events where campaign_id = $1
+         and type = 'flow.referral_joined'`,
+        [id],
+      );
+      expect(credited.rows).toEqual([
+        { customer_id: customers.priya, metadata: { nodeId: "ref", count: 1 } },
+      ]);
+
+      const stats = await call("GET", `/campaigns/${id}/flow/stats`, { as: "organizer", org });
+      expect(stats.json.otp).toEqual({
+        otp: { codes: 2, sent: 1, verified: 1, failed: 1, testOnly: 1 },
+      });
+      expect(stats.json.contests).toEqual({
+        ct: { entries: 2, shortlisted: 2, placed: 1, announced: true },
+      });
+      expect(stats.json.referrals).toEqual({ ref: { links: 1, friends: 1 } });
+      const detail = await call("GET", `/campaigns/${id}/flow/runs/${runs.priya}`, {
+        as: "organizer",
+        org,
+      });
+      expect(
+        detail.json.answers.map((a: { nodeId: string; items: unknown }) => [a.nodeId, a.items]),
+      ).toEqual([
+        [
+          "ct",
+          [
+            { question: "Entry", value: "The lanterns over the lake." },
+            { question: "Judging", value: "Winner" },
+          ],
+        ],
+        ["ref", [{ question: "Friends who joined", value: "1" }]],
+      ]);
+    } finally {
+      env.WHATSAPP_SENDER = "none";
+    }
   });
 });

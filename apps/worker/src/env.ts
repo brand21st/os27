@@ -40,7 +40,8 @@ export const envSchema = z.object({
   FLOW_TIMER_BATCH: int(1, 500, 100),
   /**
    * Who delivers flow messages. "log" writes a line per message and delivers nothing (the only
-   * sender until a provider is configured); "off" leaves messages queued.
+   * sender until a provider is configured; WhatsApp OTP codes use it too); "off" leaves messages
+   * and codes queued.
    */
   MESSAGE_SENDER: z.enum(["log", "off"]).default("log"),
   MESSAGE_INTERVAL_MS: int(1000, 3_600_000, 10_000),

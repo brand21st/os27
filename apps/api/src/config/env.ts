@@ -71,6 +71,17 @@ export const envSchema = z
       .string()
       .regex(/^[A-Za-z0-9_-]{80,100}$/)
       .optional(),
+    /**
+     * Who delivers WhatsApp messages in the worker (phase 13). Flows with a "WhatsApp OTP" step
+     * can't be published while this is "none": their codes would never arrive. "log" is for
+     * tests only (codes count as sent but reach nobody) and is refused in production. Real
+     * providers are added here when the worker gets one.
+     */
+    WHATSAPP_SENDER: z.enum(["none", "log"]).default("none"),
+  })
+  .refine((env) => !(env.NODE_ENV === "production" && env.WHATSAPP_SENDER === "log"), {
+    message: "WHATSAPP_SENDER=log only delivers to the log; don't use it in production.",
+    path: ["WHATSAPP_SENDER"],
   })
   .transform((env) => ({
     ...env,

@@ -68,8 +68,7 @@ describe("phase 8 triggers", () => {
     ]) {
       expect(defaultRegistry.live(type)?.category).toBe("trigger");
     }
-    const planned = defaultRegistry.all().filter((d) => d.availability === "planned");
-    expect(planned.every((d) => d.availability === "planned" && d.phase === 13)).toBe(true);
+    expect(defaultRegistry.all().filter((d) => d.availability === "planned")).toEqual([]);
     // Link and form triggers went live in phase 11.
     expect(defaultRegistry.live("trigger.link_click")).toBeTruthy();
     expect(defaultRegistry.live("trigger.form_submission")).toBeTruthy();

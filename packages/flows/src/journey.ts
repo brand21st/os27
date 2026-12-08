@@ -1,3 +1,12 @@
+import {
+  placingForPort,
+  type PublicContest,
+  publicContest,
+  type PublicOtp,
+  publicOtp,
+  type PublicReferral,
+  publicReferral,
+} from "./community.js";
 import { isFormStep, type PublicForm, publicForm } from "./forms.js";
 import type { FlowGraph } from "./graph.js";
 import {
@@ -57,12 +66,29 @@ export interface JourneyView {
     location?: PublicLocation;
     /** Treasure hunt clues to show (phase 12): solved ones and the open ones. */
     clues?: { text: string; solved: boolean }[];
+    /** A WhatsApp number to verify now (phase 13). */
+    otp?: PublicOtp;
+    /** A contest to enter, or whose results they wait for (phase 13). */
+    contest?: PublicContest;
+    /** Friends to invite (phase 13): the link comes from `POST …/journey/referral`. */
+    referral?: PublicReferral;
   } | null;
   /** Visible milestones so far, oldest first. */
   milestones: {
     nodeId: string;
     kind:
-      "visits" | "points" | "reward" | "goal" | "code" | "quiz" | "prize" | "hunt" | "challenge";
+      | "visits"
+      | "points"
+      | "reward"
+      | "goal"
+      | "code"
+      | "quiz"
+      | "prize"
+      | "hunt"
+      | "challenge"
+      | "verified"
+      | "placed"
+      | "referral";
     title: string;
     /** `code` milestones: the participant's code. */
     code?: string;
@@ -92,6 +118,9 @@ const VISIBLE = new Set([
   "engagement.scratch_card",
   "engagement.treasure_hunt",
   "engagement.challenge",
+  "customer.whatsapp_otp",
+  "engagement.contest",
+  "engagement.referral",
 ]);
 
 export function journeyView(
@@ -160,6 +189,28 @@ export function journeyView(
           nodeId: n.id,
           kind: "challenge",
           title: `Challenge done: ${n.label || String(c.title || "Challenge")}`,
+        });
+      }
+    } else if (n.type === "customer.whatsapp_otp") {
+      if (s.port === "verified") {
+        milestones.push({ nodeId: n.id, kind: "verified", title: "WhatsApp number verified" });
+      }
+    } else if (n.type === "engagement.contest") {
+      const placing = s.port ? placingForPort(n, s.port) : null;
+      if (placing) {
+        milestones.push({
+          nodeId: n.id,
+          kind: "placed",
+          title: `${n.label || String(c.title || "Contest")}: ${placing}`,
+        });
+      }
+    } else if (n.type === "engagement.referral") {
+      if (s.port === "reached") {
+        const target = Number(c.target) || 1;
+        milestones.push({
+          nodeId: n.id,
+          kind: "referral",
+          title: `${target} ${target === 1 ? "friend" : "friends"} joined`,
         });
       }
     } else if (n.type === "engagement.shop_checkin") {
@@ -294,6 +345,39 @@ export function journeyView(
         ...(state.wait?.kind === "event" && state.wait.timeoutAt
           ? { deadline: state.wait.timeoutAt }
           : {}),
+      };
+    } else if (at.type === "customer.whatsapp_otp" && state.wait?.kind === "event") {
+      const otp = publicOtp(at)!;
+      next = {
+        title: otp.title,
+        ...(state.wait.timeoutAt ? { deadline: state.wait.timeoutAt } : {}),
+        otp,
+      };
+    } else if (at.type === "engagement.contest" && state.wait?.kind === "event") {
+      const memory = state.memory[at.id] ?? {};
+      const contest = publicContest(at, memory.entered === true)!;
+      next = contest.entered
+        ? {
+            title: contest.title,
+            detail: "Your entry is in. We'll let you know the results here.",
+            contest,
+          }
+        : {
+            title: contest.title,
+            ...(contest.closesAt ? { deadline: contest.closesAt } : {}),
+            contest,
+          };
+    } else if (at.type === "engagement.referral") {
+      const memory = state.memory[at.id] ?? {};
+      const referral = publicReferral(at, Number(memory.joined) || 0)!;
+      next = {
+        title: referral.title,
+        ...(referral.intro ? { detail: referral.intro } : {}),
+        progress: { done: referral.joined, needed: referral.target },
+        ...(state.wait?.kind === "event" && state.wait.timeoutAt
+          ? { deadline: state.wait.timeoutAt }
+          : {}),
+        referral,
       };
     } else if (at.type === "condition.campaign_completion") {
       next = {

@@ -3,6 +3,10 @@
 import {
   AI_DECIDED_EVENT,
   advanceRun,
+  CONTEST_ENTERED_EVENT,
+  CONTEST_RESULT_EVENT,
+  OTP_CHECKED_EVENT,
+  REFERRAL_JOINED_EVENT,
   type AdvanceInput,
   assignVariant,
   checkResponse,
@@ -115,7 +119,7 @@ export interface JourneyDetail extends JourneySummary {
   answers?: {
     nodeId: string;
     nodeType: string;
-    port: string;
+    port: string | null;
     score: number | null;
     total: number | null;
     createdAt: string;
@@ -126,12 +130,59 @@ export interface JourneyDetail extends JourneySummary {
 /* ---------- demo mode: demo customers run through the real flow engine ---------- */
 
 const MAX_DEMO_JOURNEYS = 40;
+
+/** Maps a demo customer's UUID back to its demo id (for contest entry ids). */
+function rememberDemoCustomer(id: string): string {
+  const uuid = demoUuid(id);
+  demoCustomerIds.set(uuid, id);
+  return uuid;
+}
 const HOUR = 3_600_000;
+
+/** A demo contest entry (phase 13), as the judging view lists it. */
+export interface DemoContestEntry {
+  id: string;
+  participant: string;
+  text: string;
+  createdAt: string;
+}
 
 interface DemoJourneys {
   runs: JourneyDetail[];
   stats: FlowStats;
+  /** Contest entries per contest step (phase 13), oldest first. */
+  contests: Record<string, DemoContestEntry[]>;
 }
+
+/** The organiser's demo judging per contest step (phase 13), kept in this browser. */
+export interface DemoContestJudging {
+  judged: Record<string, { shortlisted: boolean; place: string | null }>;
+  announcedAt: string | null;
+}
+
+export const demoContestKey = (orgId: string, campaignId: string) =>
+  `engage-demo-contests:${orgId}:${campaignId}`;
+
+export function readDemoContests(
+  orgId: string,
+  campaignId: string,
+): Record<string, DemoContestJudging> {
+  try {
+    const raw = window.localStorage.getItem(demoContestKey(orgId, campaignId));
+    return raw ? (JSON.parse(raw) as Record<string, DemoContestJudging>) : {};
+  } catch {
+    return {};
+  }
+}
+
+const DEMO_ENTRIES = [
+  "The lanterns over the lake at closing time.",
+  "Sharing chai with strangers at the spice stall.",
+  "My daughter's first ride on the giant wheel.",
+  "Dancing in the rain by the main stage.",
+  "Finding the last clue with five minutes to spare.",
+  "The drummers at the gate on the opening night.",
+];
 
 type Membership = ReturnType<typeof demoSegmentMembers>;
 
@@ -414,6 +465,12 @@ export function simulateDemoJourneys(
   /** Game plays and location checks per step (phase 12), counted as the database would. */
   const games: NonNullable<FlowStats["games"]> = {};
   const locations: NonNullable<FlowStats["locations"]> = {};
+  /** Phase 13: codes, contest entries and referrals per step. */
+  const otp: NonNullable<FlowStats["otp"]> = {};
+  const contests: NonNullable<FlowStats["contests"]> = {};
+  const contestEntries: Record<string, DemoContestEntry[]> = {};
+  const referrals: NonNullable<FlowStats["referrals"]> = {};
+  const judging = readDemoContests(orgId, campaignId);
   /** Managed segment members this flow added (segment id -> customer ids). */
   const added = new Map<string, Set<string>>();
 
@@ -428,7 +485,7 @@ export function simulateDemoJourneys(
       status: "active",
       nodeId: null,
       flowVersion: version,
-      customer: { id: demoUuid(c.id), label: c.label },
+      customer: { id: rememberDemoCustomer(c.id), label: c.label },
       startedAt,
       updatedAt: startedAt,
       endedAt: null,
@@ -706,6 +763,123 @@ export function simulateDemoJourneys(
       if (
         state.status === "waiting" &&
         at_ &&
+        at_.type === "customer.whatsapp_otp" &&
+        demoAnswers(index) &&
+        !answered.has(at_.id)
+      ) {
+        // Demo: a code "sent" to the test log an hour in; six in seven enter it right.
+        const when = at + HOUR;
+        queue.push({
+          at: when,
+          event: () => {
+            if (state.nodeId !== at_.id || state.status !== "waiting") return null;
+            answered.add(at_.id);
+            const port = index % 7 === 3 ? "failed" : "verified";
+            const k = (otp[at_.id] ??= { codes: 0, sent: 0, verified: 0, failed: 0, testOnly: 0 });
+            k.codes++;
+            k.sent++;
+            k.testOnly++;
+            k[port]++;
+            const ev: FlowEvent = event(
+              OTP_CHECKED_EVENT,
+              when,
+              campaignId,
+              c,
+              7000 + answered.size,
+            );
+            ev.metadata = { nodeId: at_.id, port };
+            return ev;
+          },
+        });
+      }
+      if (state.status === "waiting" && at_ && at_.type === "engagement.contest") {
+        const memory = state.memory[at_.id] ?? {};
+        const closes = Date.parse(String(at_.config.closesAt ?? "")) || 0;
+        if (memory.entered !== true && demoAnswers(index) && !answered.has(at_.id)) {
+          // Demo: three in four send an entry four hours in, if entries are still open.
+          const when = at + 4 * HOUR;
+          queue.push({
+            at: when,
+            event: () => {
+              if (state.nodeId !== at_.id || state.status !== "waiting" || when >= closes) {
+                return null;
+              }
+              answered.add(at_.id);
+              const text = DEMO_ENTRIES[index % DEMO_ENTRIES.length]!;
+              const entry: DemoContestEntry = {
+                id: demoUuid(`entry-${c.id}-${at_.id}`),
+                participant: c.label,
+                text,
+                createdAt: new Date(when).toISOString(),
+              };
+              (contestEntries[at_.id] ??= []).push(entry);
+              (detail.answers ??= []).push({
+                nodeId: at_.id,
+                nodeType: at_.type,
+                port: null,
+                score: null,
+                total: null,
+                createdAt: entry.createdAt,
+                items: [{ question: "Entry", value: text }],
+              });
+              const ev: FlowEvent = event(
+                CONTEST_ENTERED_EVENT,
+                when,
+                campaignId,
+                c,
+                8000 + answered.size,
+              );
+              ev.metadata = { nodeId: at_.id };
+              return ev;
+            },
+          });
+        }
+        const judged = judging[at_.id];
+        if (memory.entered === true && judged?.announcedAt) {
+          // Results the organiser announced in this browser.
+          const when = Math.max(at, Date.parse(judged.announcedAt));
+          queue.push({
+            at: when,
+            event: () => {
+              if (state.nodeId !== at_.id || state.status !== "waiting") return null;
+              const id = demoUuid(`entry-${c.id}-${at_.id}`);
+              const ev: FlowEvent = event(CONTEST_RESULT_EVENT, when, campaignId, c, 8500);
+              ev.metadata = { nodeId: at_.id, port: judged.judged[id]?.place ?? "not_placed" };
+              return ev;
+            },
+          });
+        }
+      }
+      if (
+        state.status === "waiting" &&
+        at_ &&
+        at_.type === "engagement.referral" &&
+        !answered.has(at_.id)
+      ) {
+        // Demo: everyone gets a link; one in three brings the whole target, half bring one
+        // friend, twelve hours apart.
+        answered.add(at_.id);
+        const target = Number(at_.config.target) || 1;
+        const friends = index % 3 === 0 ? target : index % 2 === 0 ? 1 : 0;
+        const k = (referrals[at_.id] ??= { links: 0, friends: 0 });
+        k.links++;
+        for (let n = 1; n <= friends; n++) {
+          const when = at + n * 12 * HOUR;
+          queue.push({
+            at: when,
+            event: () => {
+              if (state.nodeId !== at_.id || state.status !== "waiting") return null;
+              k.friends++;
+              const ev: FlowEvent = event(REFERRAL_JOINED_EVENT, when, campaignId, c, 9000 + n);
+              ev.metadata = { nodeId: at_.id, count: n };
+              return ev;
+            },
+          });
+        }
+      }
+      if (
+        state.status === "waiting" &&
+        at_ &&
         isFormStep(at_.type) &&
         demoAnswers(index) &&
         !answered.has(at_.id)
@@ -878,7 +1052,39 @@ export function simulateDemoJourneys(
     linkClicks,
     games,
     locations,
+    otp,
+    contests,
+    referrals,
   };
+  for (const [nodeId, list] of Object.entries(contestEntries)) {
+    const judged = judging[nodeId];
+    const calls = list.map((e) => judged?.judged[e.id]);
+    contests[nodeId] = {
+      entries: list.length,
+      shortlisted: calls.filter((x) => x?.shortlisted || x?.place).length,
+      placed: calls.filter((x) => x?.place).length,
+      announced: !!judged?.announcedAt,
+    };
+  }
+  for (const r of runs) {
+    for (const a of r.answers ?? []) {
+      if (a.nodeType !== "engagement.contest") continue;
+      const call = judging[a.nodeId]?.judged[demoUuid(`entry-${demoIdOf(r)}-${a.nodeId}`)];
+      const node = g.nodes.find((n) => n.id === a.nodeId);
+      const placings = Array.isArray(node?.config.placings)
+        ? (node.config.placings as string[])
+        : [];
+      const label = call?.place ? placings[Number(call.place.slice(5)) - 1] : undefined;
+      a.port = call?.place ?? null;
+      a.items = [
+        a.items[0]!,
+        {
+          question: "Judging",
+          value: label ?? (call?.shortlisted ? "Shortlisted" : "Not placed yet"),
+        },
+      ];
+    }
+  }
   const byCurrency = new Map<string, { amount: number; runs: Set<string> }>();
   for (const x of revenue) {
     const k = byCurrency.get(x.currency) ?? { amount: 0, runs: new Set<string>() };
@@ -945,8 +1151,14 @@ export function simulateDemoJourneys(
       if (w.claim === "redeemed") k.redeemed = (k.redeemed ?? 0) + 1;
     }
   }
-  return { runs, stats };
+  return { runs, stats, contests: contestEntries };
 }
+
+/** The demo customer id a demo journey belongs to (journey ids are derived from it). */
+function demoIdOf(r: JourneyDetail): string {
+  return demoCustomerIds.get(r.customer.id) ?? r.customer.id;
+}
+const demoCustomerIds = new Map<string, string>();
 
 function aiDetail(nodeType: string, detail: Record<string, unknown> | undefined) {
   if (!nodeType.startsWith("ai.") || typeof detail?.option !== "string") return null;

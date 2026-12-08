@@ -17,6 +17,7 @@ import {
 import { useMyJourney } from "@/lib/fest/queries";
 import { cn } from "@/lib/utils";
 import { JourneyForm } from "./journey-form";
+import { JourneyContest, JourneyOtp, JourneyReferral } from "./journey-community";
 import { JourneyGame, JourneyLocation } from "./journey-play";
 
 const timeFmt = new Intl.DateTimeFormat("en-IN", {
@@ -140,6 +141,23 @@ export function JourneyCard({ campaignId, joined }: { campaignId: string; joined
               key={next.location.nodeId}
               campaignId={campaignId}
               location={next.location}
+            />
+          ) : null}
+          {next.otp ? (
+            <JourneyOtp key={next.otp.nodeId} campaignId={campaignId} otp={next.otp} />
+          ) : null}
+          {next.contest ? (
+            <JourneyContest
+              key={next.contest.nodeId}
+              campaignId={campaignId}
+              contest={next.contest}
+            />
+          ) : null}
+          {next.referral ? (
+            <JourneyReferral
+              key={next.referral.nodeId}
+              campaignId={campaignId}
+              referral={next.referral}
             />
           ) : null}
         </div>

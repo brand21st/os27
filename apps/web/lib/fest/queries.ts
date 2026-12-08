@@ -189,16 +189,91 @@ export function useOpenTrackedLink(campaignId: string) {
   });
 }
 
+/** Sends a WhatsApp code to the number the visitor typed (phase 13). */
+export function useSendOtp(campaignId: string) {
+  return useMutation({
+    mutationFn: (body: { nodeId: string; phone: string }) =>
+      apiFetch<{ status: "sent"; expiresAt: string; sendsLeft: number }>(
+        `/me/campaigns/${campaignId}/journey/otp/send`,
+        { ...customer, method: "POST", body: JSON.stringify(body) },
+      ),
+  });
+}
+
+/** Checks the WhatsApp code (phase 13). Verified or out of tries moves the journey on. */
+export function useVerifyOtp(campaignId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { nodeId: string; code: string }) =>
+      apiFetch<{
+        status: "verified" | "wrong" | "failed" | "expired" | "no_code";
+        attemptsLeft?: number;
+      }>(`/me/campaigns/${campaignId}/journey/otp/verify`, {
+        ...customer,
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    onSuccess: (r) => {
+      if (r.status === "verified" || r.status === "failed") refreshJourneySoon(qc, campaignId);
+    },
+  });
+}
+
+/** Sends the visitor's contest entry (phase 13). */
+export function useEnterContest(campaignId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { nodeId: string; text: string }) =>
+      apiFetch<{ status: "recorded" }>(`/me/campaigns/${campaignId}/journey/contest`, {
+        ...customer,
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    onSuccess: () => refreshJourneySoon(qc, campaignId),
+  });
+}
+
+/** The visitor's own invite code for a referral step (phase 13), made on first ask. */
+export function useReferralLink(campaignId: string, nodeId: string) {
+  return useQuery({
+    queryKey: ["fest", "referral", campaignId, nodeId],
+    queryFn: () =>
+      apiFetch<{ code: string; joined: number }>(`/me/campaigns/${campaignId}/journey/referral`, {
+        ...customer,
+        method: "POST",
+        body: JSON.stringify({ nodeId }),
+      }),
+    staleTime: Infinity,
+  });
+}
+
+/** Where a friend's invite code waits until they join (it survives the sign-in detour). */
+export const referralKey = (campaignId: string) => `engage-ref:${campaignId}`;
+
 export function useJoinCampaign(campaignId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (consents: string[]) =>
-      apiFetch(`/campaigns/${campaignId}/join`, {
+    mutationFn: (consents: string[]) => {
+      let ref: string | null = null;
+      try {
+        ref = window.sessionStorage.getItem(referralKey(campaignId));
+      } catch {
+        // Storage blocked: join without the invite.
+      }
+      return apiFetch(`/campaigns/${campaignId}/join`, {
         ...customer,
         method: "POST",
-        body: JSON.stringify({ consents }),
-      }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["fest"] }),
+        body: JSON.stringify(ref && /^[0-9a-f]{12}$/.test(ref) ? { consents, ref } : { consents }),
+      });
+    },
+    onSuccess: () => {
+      try {
+        window.sessionStorage.removeItem(referralKey(campaignId));
+      } catch {
+        // Nothing to clear.
+      }
+      return qc.invalidateQueries({ queryKey: ["fest"] });
+    },
   });
 }
 

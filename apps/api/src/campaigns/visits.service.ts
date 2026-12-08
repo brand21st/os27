@@ -69,6 +69,12 @@ export class VisitsService {
           ${campaignId}::uuid, ${`{${body.consents.join(",")}}`}::text[])`,
       );
       const row = r.rows[0]!;
+      // A friend's invite link: credited once, and only for a first join (phase 13 flows).
+      if (row.joined && body.ref) {
+        await tx.execute(
+          sql`select public.engage_flow_referral_credit(${campaignId}::uuid, ${body.ref})`,
+        );
+      }
       return { participationId: row.participation_id, campaignId, joined: row.joined };
     });
   }

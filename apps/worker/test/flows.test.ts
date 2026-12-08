@@ -25,6 +25,7 @@ import { loadEnv } from "../src/env.js";
 import { FlowEngine } from "../src/flow-engine.js";
 import { type MessageSender, MessageDispatcher, SendError } from "../src/messages.js";
 import { WebPushSender } from "../src/push.js";
+import { OtpDispatcher } from "../src/otp.js";
 import { type WebhookDelivery, type WebhookOutcome, WebhookRunner } from "../src/webhooks.js";
 import type { RenderedMessage } from "@engage/flows";
 
@@ -2450,6 +2451,194 @@ describe("phase 10: automation and outputs", () => {
     const f2 = await join(early, second.campaignId);
     await engine().handleEvent(await lastEvent("participation.created", f2.customer_id));
     expect(await runOf(f2.participation_id)).toMatchObject({ status: "completed", node: "done" });
+  });
+});
+
+describe("phase 13: WhatsApp OTP, contests and referrals", () => {
+  const step = (id: string, type: string, config: Record<string, unknown> = {}) => ({
+    id,
+    type,
+    typeVersion: 1,
+    position: { x: 0, y: 0 },
+    config,
+  });
+  const link = (source: string, target: string, sourcePort = "out") => ({
+    id: `${source}-${sourcePort}-${target}`,
+    source,
+    sourcePort,
+    target,
+  });
+  const contestFlow = (closesAt: string): FlowGraph => ({
+    schemaVersion: 1,
+    nodes: [
+      step("start", "trigger.customer_registered"),
+      step("otp", "customer.whatsapp_otp", {
+        title: "Verify",
+        intro: "",
+        template: "verification_code",
+        language: "en",
+        expiryMinutes: 10,
+        maxAttempts: 3,
+        timeoutHours: 24,
+      }),
+      step("ct", "engagement.contest", {
+        title: "Best memory",
+        prompt: "One line.",
+        maxLength: 200,
+        closesAt,
+        placings: ["Winner"],
+        resultsDays: 7,
+      }),
+      step("ref", "engagement.referral", {
+        title: "Invite",
+        intro: "",
+        target: 1,
+        timeoutHours: 0,
+      }),
+      step("done", "end.completed"),
+      step("other", "end.failed", { reason: "" }),
+    ],
+    edges: [
+      link("start", "otp"),
+      link("otp", "ct", "verified"),
+      link("otp", "other", "failed"),
+      link("otp", "other", "no_answer"),
+      link("ct", "ref", "place1"),
+      link("ct", "other", "not_placed"),
+      link("ct", "other", "no_entry"),
+      link("ref", "done", "reached"),
+    ],
+  });
+  const as = <T>(userId: string, query: ReturnType<typeof sql>) =>
+    asUser(userId, async (tx) => (await tx.execute<{ r: T }>(query)).rows[0]!.r);
+
+  it("delivers each code once, then moves the journey on through contest results and referrals", async () => {
+    const hunt = await createHunt(
+      "Word of mouth",
+      contestFlow(new Date(Date.now() + 3_600_000).toISOString()),
+    );
+    const id = hunt.campaignId;
+    const visitor = await createUser("Otto Otp");
+    const me = await join(visitor, id);
+    await engine().handleEvent(await lastEvent("participation.created", me.customer_id));
+    expect(await runOf(me.participation_id)).toMatchObject({
+      status: "waiting",
+      node: "otp",
+      waiting_for: ["flow.otp_checked"],
+    });
+
+    // The code goes out once through the WhatsApp sender, never into the log.
+    expect(
+      await as<{ status: string }>(
+        visitor,
+        sql`select public.engage_flow_otp_request(${id}::uuid, 'otp', 1, '+919800000001', '424242') as r`,
+      ),
+    ).toMatchObject({ status: "queued", sendsLeft: 2 });
+    const delivered: { to: string; message: RenderedMessage }[] = [];
+    const sender: MessageSender = {
+      name: "test",
+      send: async (to, message) => {
+        delivered.push({ to, message });
+        return { providerMessageId: "wa-1" };
+      },
+    };
+    const otp = new OtpDispatcher(workerDb, sender, log);
+    expect(await otp.dispatch(10)).toEqual({ sent: 1, failed: 0 });
+    expect(await otp.dispatch(10)).toEqual({ sent: 0, failed: 0 });
+    expect(delivered).toEqual([
+      {
+        to: "+919800000001",
+        message: {
+          channel: "whatsapp",
+          template: "verification_code",
+          language: "en",
+          variables: ["424242"],
+        },
+      },
+    ]);
+    const row = await admin.query(
+      "select pending_code, delivery_status, provider from public.flow_otp_codes where customer_id = $1",
+      [me.customer_id],
+    );
+    expect(row.rows).toEqual([{ pending_code: null, delivery_status: "sent", provider: "test" }]);
+    // The worker can't read codes or hashes directly.
+    expect(
+      await pgMessage(workerDb.query("select code_hash from public.flow_otp_codes limit 1")),
+    ).toMatch(/permission denied/);
+
+    expect(
+      await as(
+        visitor,
+        sql`select public.engage_flow_otp_verify(${id}::uuid, 'otp', 1, '424242') as r`,
+      ),
+    ).toEqual({ status: "verified" });
+    await engine().handleEvent(await lastEvent("flow.otp_checked", me.customer_id));
+    expect(await runOf(me.participation_id)).toMatchObject({
+      node: "ct",
+      waiting_for: ["flow.contest_entered"],
+    });
+
+    expect(
+      await as(
+        visitor,
+        sql`select public.engage_flow_contest_enter(${id}::uuid, 'ct', 1, 'Lanterns on the lake') as r`,
+      ),
+    ).toEqual({ status: "recorded" });
+    await engine().handleEvent(await lastEvent("flow.contest_entered", me.customer_id));
+    expect(await runOf(me.participation_id)).toMatchObject({
+      node: "ct",
+      waiting_for: ["flow.contest_result"],
+    });
+
+    // Entries close (a new version), the organiser places the entry and announces.
+    await publishFlow(id, contestFlow(new Date(Date.now() - 60_000).toISOString()));
+    const entry = await admin.query<{ id: string }>(
+      "select id from public.flow_contest_entries where participation_id = $1",
+      [me.participation_id],
+    );
+    await inOrg(owner, (tx) =>
+      tx.execute(
+        sql`select public.engage_flow_contest_judge(${entry.rows[0]!.id}::uuid, true, 'place1')`,
+      ),
+    );
+    const announced = await inOrg(
+      owner,
+      async (tx) =>
+        (
+          await tx.execute<{ a: unknown }>(
+            sql`select public.engage_flow_contest_announce(${id}::uuid, 'ct') as a`,
+          )
+        ).rows[0]!.a,
+    );
+    expect(announced).toEqual({ entries: 1, placed: 1 });
+    await engine().handleEvent(await lastEvent("flow.contest_result", me.customer_id));
+    expect(await runOf(me.participation_id)).toMatchObject({
+      node: "ref",
+      waiting_for: ["flow.referral_joined"],
+    });
+
+    // A friend joins through the invite link: the journey completes.
+    const invite = await as<{ code: string }>(
+      visitor,
+      sql`select public.engage_flow_referral_link(${id}::uuid, 'ref', 1) as r`,
+    );
+    const friend = await createUser("Fiona Friend");
+    await join(friend, id);
+    expect(
+      await as(
+        friend,
+        sql`select public.engage_flow_referral_credit(${id}::uuid, ${invite.code}) as r`,
+      ),
+    ).toEqual({ status: "credited" });
+    // The inviter can't credit themself.
+    expect(
+      await as(
+        visitor,
+        sql`select public.engage_flow_referral_credit(${id}::uuid, ${invite.code}) as r`,
+      ),
+    ).toEqual({ status: "ignored" });
+    await engine().handleEvent(await lastEvent("flow.referral_joined", me.customer_id));
+    expect(await runOf(me.participation_id)).toMatchObject({ status: "completed", node: "done" });
   });
 });
 

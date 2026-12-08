@@ -100,7 +100,7 @@ const PRIZES = [
 ];
 
 describe("phase 12: games and location", () => {
-  it("makes the five steps live and keeps the rest planned for phase 13", () => {
+  it("makes the five steps live", () => {
     for (const t of [
       "engagement.spin_win",
       "engagement.scratch_card",
@@ -110,13 +110,6 @@ describe("phase 12: games and location", () => {
     ]) {
       expect(defaultRegistry.live(t), t).toBeTruthy();
     }
-    const planned = defaultRegistry.all().filter((d) => d.availability === "planned");
-    expect(planned.map((d) => d.type).sort()).toEqual([
-      "customer.whatsapp_otp",
-      "engagement.contest",
-      "engagement.referral",
-    ]);
-    expect(planned.every((d) => d.phase === 13)).toBe(true);
   });
 
   it("publishes games, challenges and location checks with their default settings", () => {

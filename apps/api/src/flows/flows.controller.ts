@@ -29,7 +29,12 @@ import { FlowRecommendationsService } from "./flow-recommendations.service.js";
 import {
   AnswerFormBody,
   CheckLocationBody,
+  ContestEntryBody,
+  JudgeEntryBody,
+  NodeIdParam,
   PlayGameBody,
+  SendOtpBody,
+  VerifyOtpBody,
   DraftContentBody,
   EditFlowBody,
   GenerateFlowBody,
@@ -156,6 +161,61 @@ export class MyJourneyController {
     @Body({ schema: CheckLocationBody }) body: CheckLocationBody,
   ) {
     return this.flows.checkLocation(user, id, body);
+  }
+
+  @Post("otp/send")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "Send a WhatsApp code for the OTP step the journey waits at (phase 13). At most 3, a minute apart.",
+  })
+  sendOtp(
+    @CurrentUser() user: AuthUser,
+    @UuidParam("id") id: string,
+    @Body({ schema: SendOtpBody }) body: SendOtpBody,
+  ) {
+    return this.flows.sendOtp(user, id, body);
+  }
+
+  @Post("otp/verify")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "Check the WhatsApp code (phase 13): verified, wrong (attempts left), failed, expired or no_code.",
+  })
+  verifyOtp(
+    @CurrentUser() user: AuthUser,
+    @UuidParam("id") id: string,
+    @Body({ schema: VerifyOtpBody }) body: VerifyOtpBody,
+  ) {
+    return this.flows.verifyOtp(user, id, body);
+  }
+
+  @Post("contest")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "Send a written entry to the contest the journey waits at (phase 13). Once.",
+  })
+  enterContest(
+    @CurrentUser() user: AuthUser,
+    @UuidParam("id") id: string,
+    @Body({ schema: ContestEntryBody }) body: ContestEntryBody,
+  ) {
+    return this.flows.enterContest(user, id, body);
+  }
+
+  @Post("referral")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "The caller's invite code for the referral step the journey waits at, and friends who joined (phase 13).",
+  })
+  referral(
+    @CurrentUser() user: AuthUser,
+    @UuidParam("id") id: string,
+    @Body({ schema: PlayGameBody }) body: PlayGameBody,
+  ) {
+    return this.flows.referralLink(user, id, body.nodeId);
   }
 
   @Post("link")
@@ -389,6 +449,56 @@ export class CampaignFlowController {
     @UuidParam("runId") runId: string,
   ) {
     return this.flows.run(user, tenant, id, runId);
+  }
+
+  @Get("contests/:nodeId")
+  @RequirePermissions("campaigns.read")
+  @ApiOperation({
+    summary:
+      "A contest step and its entries for judging (phase 13). Needs campaigns.manage or analytics.read; entries need customers.read.",
+  })
+  contest(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+    @Param("nodeId", { schema: NodeIdParam }) nodeId: string,
+  ) {
+    return this.flows.contest(user, tenant, id, nodeId);
+  }
+
+  @Put("contests/:nodeId/entries/:entryId")
+  @RequirePermissions("campaigns.manage", "customers.read")
+  @ApiOperation({
+    summary:
+      "Shortlist or place a contest entry (phase 13). A placing also shortlists it. Not after results are announced.",
+  })
+  judgeEntry(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @Meta() meta: RequestMeta,
+    @UuidParam("id") id: string,
+    @Param("nodeId", { schema: NodeIdParam }) nodeId: string,
+    @UuidParam("entryId") entryId: string,
+    @Body({ schema: JudgeEntryBody }) body: JudgeEntryBody,
+  ) {
+    return this.flows.judgeEntry(user, tenant, meta, id, nodeId, entryId, body);
+  }
+
+  @Post("contests/:nodeId/announce")
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions("campaigns.manage")
+  @ApiOperation({
+    summary:
+      "Announce a contest's results after entries close (phase 13): each entrant takes their placing's path, or Not placed. Once.",
+  })
+  announceContest(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @Meta() meta: RequestMeta,
+    @UuidParam("id") id: string,
+    @Param("nodeId", { schema: NodeIdParam }) nodeId: string,
+  ) {
+    return this.flows.announceContest(user, tenant, meta, id, nodeId);
   }
 
   @Get("recommendations")

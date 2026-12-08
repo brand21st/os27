@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   advanceRun,
   catalogue,
+  createDefaultRegistry,
   defaultRegistry,
   type FlowEvent,
   type FlowGraph,
@@ -35,13 +36,29 @@ const event = (type: string, metadata: Record<string, unknown> = {}): FlowEvent 
   metadata,
 });
 const visit = (checkpointId: string) => event("visit.verified", { checkpointId });
+/** A registry with a step that is still "coming soon" (every spec step is live since phase 13). */
+function withPlanned() {
+  const registry = createDefaultRegistry();
+  registry.register({
+    type: "engagement.mystery",
+    category: "engagement",
+    title: "Mystery",
+    description: "Not built yet.",
+    icon: "Sparkles",
+    availability: "planned",
+    phase: 13,
+  });
+  return registry;
+}
+
 const CP = (n: number) => `00000000-0000-4000-8000-0000000000c${n}`;
 const NOW = new Date("2027-01-15T10:00:00Z");
 
 describe("registry", () => {
   it("lists live and planned nodes, with every brief category covered", () => {
     const entries = catalogue(defaultRegistry);
-    expect(entries.filter((e) => e.availability === "live").length).toBe(62);
+    expect(entries.filter((e) => e.availability === "live").length).toBe(65);
+    expect(entries.filter((e) => e.availability === "planned")).toEqual([]);
     const categories = new Set(entries.map((e) => e.category));
     expect(categories.size).toBe(10);
     expect(entries.every((e) => e.availability === "live" || e.phase)).toBe(true);
@@ -50,12 +67,16 @@ describe("registry", () => {
   it("knows which events the engine has to route", () => {
     expect([...defaultRegistry.eventTypes()].sort()).toEqual([
       "flow.ai_decided",
+      "flow.contest_entered",
+      "flow.contest_result",
       "flow.form_answered",
       "flow.form_submitted",
       "flow.game_played",
       "flow.link_clicked",
       "flow.location_checked",
       "flow.manual_start",
+      "flow.otp_checked",
+      "flow.referral_joined",
       "flow.scheduled_start",
       "flow.webhook",
       "flow.webhook_done",
@@ -165,16 +186,17 @@ describe("validateFlow", () => {
 
   it("allows planned nodes in drafts but not when publishing", () => {
     const g = starterFlow();
+    const registry = withPlanned();
     g.nodes.push({
       id: "wa",
-      type: "engagement.contest",
+      type: "engagement.mystery",
       typeVersion: 1,
       position: { x: 0, y: 0 },
       config: {},
     });
     g.edges = [{ id: "1", source: "start", sourcePort: "out", target: "wa" }];
-    expect(validateFlow(g).ok).toBe(true);
-    const pub = validateFlow(g, { forPublish: true });
+    expect(validateFlow(g, { registry }).ok).toBe(true);
+    const pub = validateFlow(g, { forPublish: true, registry });
     expect(pub.ok).toBe(false);
     expect(pub.issues.find((i) => i.code === "NODE_NOT_AVAILABLE")?.level).toBe("error");
   });
@@ -447,7 +469,7 @@ describe("advanceRun — other nodes", () => {
       schemaVersion: 1,
       nodes: [
         { id: "t", type: "trigger.customer_registered", typeVersion: 1, position: pos, config: {} },
-        { id: "wa", type: "engagement.contest", typeVersion: 1, position: pos, config: {} },
+        { id: "wa", type: "engagement.mystery", typeVersion: 1, position: pos, config: {} },
       ],
       edges: [{ id: "1", source: "t", sourcePort: "out", target: "wa" }],
     };
@@ -457,6 +479,7 @@ describe("advanceRun — other nodes", () => {
       { kind: "start", event: event("participation.created") },
       facts(),
       NOW,
+      { registry: withPlanned() },
     );
     expect(r.state.status).toBe("failed");
     expect(r.steps.at(-1)?.detail).toMatchObject({ reason: "node_not_available" });

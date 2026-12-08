@@ -90,12 +90,12 @@ describe("draftToGraph", () => {
   it("keeps planned or unknown steps so validation reports them", () => {
     const graph = draftToGraph({
       ...draft,
-      nodes: [...draft.nodes, { id: "wa", type: "engagement.contest", config: {} }],
+      nodes: [...draft.nodes, { id: "wa", type: "engagement.mystery", config: {} }],
       edges: [...draft.edges],
     });
     const result = validateFlow(graph, { forPublish: true });
     expect(result.ok).toBe(false);
-    expect(result.issues.map((i) => i.code)).toContain("NODE_NOT_AVAILABLE");
+    expect(result.issues.map((i) => i.code)).toContain("UNKNOWN_NODE");
   });
 });
 

@@ -98,7 +98,7 @@ const answered = (g: FlowGraph, state: RunState, metadata: Record<string, unknow
   advanceRun(g, state, { kind: "event", event: ev(FORM_ANSWERED_EVENT, metadata) }, baseFacts, NOW);
 
 describe("phase 11: forms and questions", () => {
-  it("makes the nine steps live and keeps the rest planned for phase 12", () => {
+  it("makes the nine steps live", () => {
     for (const t of [
       "trigger.link_click",
       "trigger.form_submission",
@@ -112,13 +112,6 @@ describe("phase 11: forms and questions", () => {
     ]) {
       expect(defaultRegistry.live(t), t).toBeTruthy();
     }
-    const planned = defaultRegistry.all().filter((d) => d.availability === "planned");
-    expect(planned.map((d) => d.type).sort()).toEqual([
-      "customer.whatsapp_otp",
-      "engagement.contest",
-      "engagement.referral",
-    ]);
-    expect(planned.every((d) => d.availability === "planned" && d.phase === 13)).toBe(true);
   });
 
   it("publishes each form step with its default settings", () => {

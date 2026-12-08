@@ -87,6 +87,16 @@ export function formatDate(iso: string | null) {
   });
 }
 
+export function formatDateTime(iso: string | null) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("en-IN", {
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 export function toCsv(rows: (string | number | null)[][]) {
   return rows
     .map((r) =>

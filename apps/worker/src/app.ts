@@ -15,6 +15,7 @@ import type { Env } from "./env.js";
 import { AiStepRunner, OpenRouterChooser } from "./ai-steps.js";
 import { FlowEngine } from "./flow-engine.js";
 import { LogSender, MessageDispatcher } from "./messages.js";
+import { OtpDispatcher } from "./otp.js";
 import { WebPushSender } from "./push.js";
 import { OutboxRelay } from "./relay.js";
 import { httpsTransport, WebhookRunner } from "./webhooks.js";
@@ -114,13 +115,19 @@ export function createWorkerApp(
           messageLog,
         )
       : null;
+  const messageSender = new LogSender(messageLog);
   const messages =
     env.MESSAGE_SENDER === "off"
       ? null
-      : new MessageDispatcher(db, new LogSender(messageLog), messageLog, {
+      : new MessageDispatcher(db, messageSender, messageLog, {
           publicWebUrl: env.PUBLIC_WEB_URL,
           ...(webPush && { channels: { push: webPush } }),
         });
+  // WhatsApp OTP codes (phase 13) go through the same WhatsApp sender as other messages.
+  const otpCodes =
+    env.MESSAGE_SENDER === "off"
+      ? null
+      : new OtpDispatcher(db, messageSender, log.child({ component: "otp" }));
   const aiLog = log.child({ component: "ai-steps" });
   const aiSteps = new AiStepRunner(
     db,
@@ -192,7 +199,9 @@ export function createWorkerApp(
       MAINTENANCE_QUEUE,
       async (job) => {
         if (job.name === "flow-messages") {
-          return messages ? await messages.dispatch(env.MESSAGE_BATCH) : null;
+          if (!messages) return null;
+          const codes = await otpCodes!.dispatch(env.MESSAGE_BATCH);
+          return { ...(await messages.dispatch(env.MESSAGE_BATCH)), codes };
         }
         if (job.name === "flow-ai-steps") return await aiSteps.run(env.AI_STEP_BATCH);
         if (job.name === "flow-webhooks") return await webhooks.run(env.WEBHOOK_BATCH);

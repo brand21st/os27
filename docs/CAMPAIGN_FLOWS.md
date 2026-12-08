@@ -1,6 +1,6 @@
 # Campaign Flow Builder — plan and design
 
-Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5), Phase 3 (rewards, consent and the participant's journey, §6), Phase 4 (messages, §7), Phase 5 (segments, A/B tests and AI recommendations, §8) Phase 6 (push, managed segments and AI steps, §9) Phase 7 (AI segmentation and campaign recommendation, §10) Phase 8 (more triggers, §11), Phase 9 (rewards and codes, §12, 2026-12-08) Phase 10 (automation and outputs, §13, 2026-12-08), Phase 11 (forms and questions, §14, 2026-12-08) and Phase 12 (games and location, §15, 2026-12-08) implemented on the same branch. The remaining spec steps (referral, contest, WhatsApp OTP) are planned for phase 13.
+Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5), Phase 3 (rewards, consent and the participant's journey, §6), Phase 4 (messages, §7), Phase 5 (segments, A/B tests and AI recommendations, §8) Phase 6 (push, managed segments and AI steps, §9) Phase 7 (AI segmentation and campaign recommendation, §10) Phase 8 (more triggers, §11), Phase 9 (rewards and codes, §12, 2026-12-08) Phase 10 (automation and outputs, §13, 2026-12-08), Phase 11 (forms and questions, §14, 2026-12-08) Phase 12 (games and location, §15, 2026-12-08) and Phase 13 (WhatsApp OTP, contests and referrals, §16, 2026-12-08) implemented on the same branch. Every step in the spec is now live.
 
 This plan is based on the code as it is today (M0–M8). It extends what exists instead of rebuilding it.
 
@@ -102,6 +102,7 @@ fields, validation badges on nodes, and a top bar with save status, undo/redo, v
 | 10    | Automation and outputs: signed outgoing webhooks, customer profile updates, campaign completion, engagement tracking, redirects, AI content.        |
 | 11    | Forms and questions: tracked link and form triggers, registration, phone, custom and profile forms, quizzes, polls and surveys.                     |
 | 12    | Games and location: spin & win, scratch card, treasure hunt, challenge and location check.                                                          |
+| 13    | Community: WhatsApp OTP (blocked until a WhatsApp provider is set up), text contests judged in the dashboard, and referral links.                   |
 
 ## 4. Phase 1 node catalogue
 
@@ -721,3 +722,63 @@ fixed per customer and step, and stock runs out), four in five who share a locat
 and demo visits go to the treasure hunt's next checkpoint.
 
 **Not in this phase.** Referral, contest and WhatsApp OTP (phase 13).
+
+## 16. Phase 13: WhatsApp OTP, contests and referrals
+
+Migration `20261217090000_flows-phase13.sql` (additive: the `flow_otp_codes`,
+`flow_contest_entries`, `flow_contest_results`, `flow_referral_codes` and `flow_referrals` tables,
+new functions, and create-or-replace of `engage_flow_insights` with the same signature). The last
+3 planned steps are live; the node library has no planned steps left.
+
+| Step         | Type                    | What it does                                                                                                             |
+| ------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| WhatsApp OTP | `customer.whatsapp_otp` | Sends a 6-digit code with an approved WhatsApp template and checks it. Paths: "Verified", "Wrong code", "Didn't verify". |
+| Contest      | `engagement.contest`    | A written entry (50-2000 characters) until entries close. Organisers place entries; each placing has its own path.       |
+| Referral     | `engagement.referral`   | A personal invite link; "Target reached" once 1-50 friends join through it, optionally "Timed out".                      |
+
+**WhatsApp OTP.** Publishing a flow with this step is refused (`NODE_CHECK`, "needs a WhatsApp
+provider") until the API's `WHATSAPP_SENDER` names a real sender. Today the only values are
+`none` (the default, which blocks it) and `log` (development only: codes go to the worker log, and
+production refuses it), so a real provider is the remaining step before it can go live. The
+participant types their number (E.164 after normalising; 422 `OTP_PHONE_INVALID`). The API makes
+the code with `crypto.randomInt` and `engage_flow_otp_request` stores a salted SHA-256 hash, the
+expiry (5-30 minutes) and the code itself only until the worker claims it. Up to 3 codes per
+step, a minute apart (429 `OTP_WAIT` with `retryAfter`, 409 `OTP_TOO_MANY`); a new code replaces
+the pending one. The worker's `OtpDispatcher` claims codes (`engage_flow_claim_otps` clears the
+plain code as it hands it out), sends the template with the code as its only variable and records
+the outcome; a failed send isn't retried, the participant asks for a new code. Neither the code
+nor the number is logged. `engage_flow_otp_verify` compares hashes, counts attempts (3-10) and
+emits `flow.otp_checked` with `verified` (and saves the number to the customer) or `failed` once
+the attempts are used up. Without an answer the step takes "Didn't verify" after `timeoutHours`.
+
+**Contests.** Entries are open until `closesAt` (required to publish). One entry per participant
+(409 `CONTEST_ALREADY_ENTERED`), emitted as `flow.contest_entered`; the journey then waits for the
+results for up to `resultsDays`. In the campaign's results, "Judge entries" opens the entries
+(people with `customers.read` see the text; others see counts). Organisers shortlist and place
+entries (`campaigns.manage` and `customers.read`; up to 5 placings, and a placing can go to more than
+one entry for a tie). After entries close, "Announce results"
+(`engage_flow_contest_announce`, `campaigns.manage`, once per step under an advisory lock) emits
+`flow.contest_result` for every entry: the placing's path, or "Not placed". Placings are locked
+from then on (409 `CONTEST_ANNOUNCED`); announcing before the close is 409 `CONTEST_OPEN`.
+Participants who never entered take "No entry" at the close; entrants not announced by
+`resultsDays` take "Not placed".
+
+**Referrals.** `POST /me/campaigns/:id/journey/referral` makes (once) a 12-hex invite code for the
+participant and step. The journey card shows the link `/c/<campaign>?ref=<code>` with copy and
+share buttons. The campaign page keeps `ref` in session storage through sign-in and sends it with
+the join; `engage_flow_referral_credit` counts a friend only when they joined within the last 10
+minutes, aren't the referrer, and haven't been counted for anyone before. Each friend emits
+`flow.referral_joined` with the referrer's new count, and the step takes "Target reached" at the
+target.
+
+**Results.** `GET /campaigns/:id/flow/stats` adds `otp` (per step: codes, delivered, verified,
+failed, test-only), `contests` (entries, shortlisted, placed, announced) and `referrals` (links,
+friends). The journey detail adds the contest entry with its judging, and the friends who joined.
+The participant's milestones add "WhatsApp number verified", "<contest>: <placing>" and
+"N friends joined".
+
+**Demo mode.** Demo codes go to the "test log" an hour in and one in seven is entered wrong; three
+in four demo customers send a contest entry four hours in (if still open); the organiser's
+judging and announcement are kept in this browser and replayed; one in three demo customers
+bring the whole referral target and half of the rest one friend, 12 hours apart. Demo publishing
+doesn't check for a WhatsApp provider.

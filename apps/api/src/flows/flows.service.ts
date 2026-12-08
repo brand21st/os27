@@ -2,6 +2,8 @@ import { createHash, randomBytes, randomInt } from "node:crypto";
 import {
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Inject,
   Injectable,
   NotFoundException,
@@ -15,8 +17,11 @@ import {
   flowWebhookRequests,
   flowCodes,
   flowFormResponses,
+  flowContestEntries,
+  flowContestResults,
   flowGamePlays,
   flowLocationChecks,
+  flowReferrals,
   flowRewardGrants,
   rewardClaims,
   rewards,
@@ -32,6 +37,7 @@ import {
 import {
   catalogue,
   checkResponse,
+  contestPorts,
   defaultRegistry,
   drawPrize,
   isFormStep,
@@ -46,10 +52,13 @@ import {
   type JourneyInput,
   type JourneyView,
   journeyView,
+  normalizePhone,
+  placingForPort,
+  type FlowNode,
   starterFlow,
   validateFlow,
 } from "@engage/flows";
-import { and, desc, eq, lt, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, lt, max, sql } from "drizzle-orm";
 import {
   type AuthUser,
   hasPermission,
@@ -57,6 +66,7 @@ import {
   type TenantAccess,
 } from "../auth/auth.types.js";
 import { recordChange } from "../common/changes.js";
+import { ENV, type Env } from "../config/env.js";
 
 const invalidWebhookKey = () =>
   new UnauthorizedException({
@@ -139,6 +149,23 @@ async function signingSecretIssues(
   }));
 }
 
+/**
+ * "WhatsApp OTP" steps need a real WhatsApp sender in the worker (phase 13): without one the
+ * codes never arrive, so such flows can't be published.
+ */
+function whatsappIssues(graph: FlowGraph, sender: Env["WHATSAPP_SENDER"]): FlowIssue[] {
+  if (sender !== "none") return [];
+  return graph.nodes
+    .filter((n) => n.type === "customer.whatsapp_otp")
+    .map((n) => ({
+      level: "error" as const,
+      code: "NODE_CHECK" as const,
+      message:
+        "WhatsApp codes can't be delivered yet: a WhatsApp provider has to be set up for this platform before this step can go live.",
+      nodeId: n.id,
+    }));
+}
+
 const hashKey = (key: string) => createHash("sha256").update(key, "utf8").digest("hex");
 const webhookPath = (campaignId: string) => `/public/journeys/${campaignId}/webhook`;
 
@@ -219,6 +246,42 @@ export interface FlowInsights {
   games?: Record<string, { plays: number; lost: number; prizes: Record<string, number> }>;
   /** Location checks (phase 12): nearby and not nearby. */
   locations?: Record<string, { near: number; far: number }>;
+  /**
+   * WhatsApp OTP steps (phase 13): codes asked for, delivered, numbers verified, journeys that
+   * used up their attempts, and codes only "sent" to the test log.
+   */
+  otp?: Record<
+    string,
+    { codes: number; sent: number; verified: number; failed: number; testOnly: number }
+  >;
+  /** Contest steps (phase 13): entries, shortlisted, placed, and whether results are out. */
+  contests?: Record<
+    string,
+    { entries: number; shortlisted: number; placed: number; announced: boolean }
+  >;
+  /** Referral steps (phase 13): invite links made and friends who joined through them. */
+  referrals?: Record<string, { links: number; friends: number }>;
+}
+
+/** A contest step and its entries, for judging (phase 13). */
+export interface ContestView {
+  nodeId: string;
+  title: string;
+  prompt: string;
+  closesAt: string | null;
+  closed: boolean;
+  placings: { id: string; label: string }[];
+  announced: { at: string; entries: number; placed: number } | null;
+  /** False without customers.read: entries are then hidden (row-level security). */
+  canSeeEntries: boolean;
+  entries: {
+    id: string;
+    participant: string;
+    text: string;
+    shortlisted: boolean;
+    place: string | null;
+    createdAt: string;
+  }[];
 }
 
 export interface SegmentStats {
@@ -277,7 +340,10 @@ const stepNotOpen = () =>
 
 @Injectable()
 export class FlowsService {
-  constructor(@Inject(DATABASE) private readonly database: DatabaseHandle) {}
+  constructor(
+    @Inject(DATABASE) private readonly database: DatabaseHandle,
+    @Inject(ENV) private readonly env: Env,
+  ) {}
 
   /** The node library and templates. Plain data: no handlers or schemas leave the server. */
   catalogue() {
@@ -501,6 +567,190 @@ export class FlowsService {
     }
   }
 
+  /** The step the participant's journey waits at, when it is `nodeId` of type `type`. */
+  private async waitingAt(user: AuthUser, campaignId: string, nodeId: string, type: string) {
+    const row = await this.myJourneyRow(user, campaignId);
+    if (!row) throw notJoined();
+    const node = row.graph.nodes.find((n) => n.id === nodeId);
+    if (!node || node.type !== type || row.status !== "waiting" || row.state.nodeId !== nodeId) {
+      throw stepNotOpen();
+    }
+    return { node, version: row.version };
+  }
+
+  /**
+   * WhatsApp OTP (phase 13): sends a new 6-digit code to the number the participant enters.
+   * The code is made here with server-side randomness; the database keeps only a salted hash
+   * and hands the code to the worker once. Neither the code nor the number is logged.
+   */
+  async sendOtp(
+    user: AuthUser,
+    campaignId: string,
+    body: { nodeId: string; phone: string },
+  ): Promise<{ status: "sent"; expiresAt: string; sendsLeft: number }> {
+    const phone = normalizePhone(body.phone);
+    if (!phone) {
+      throw new UnprocessableEntityException({
+        message: "Enter your mobile number with the country code, e.g. +91 98765 43210.",
+        errorCode: "OTP_PHONE_INVALID",
+      });
+    }
+    const { version } = await this.waitingAt(
+      user,
+      campaignId,
+      body.nodeId,
+      "customer.whatsapp_otp",
+    );
+    if (this.env.WHATSAPP_SENDER === "none") {
+      throw new HttpException(
+        {
+          message: "WhatsApp codes can't be sent right now. Please try again later.",
+          errorCode: "OTP_NOT_AVAILABLE",
+        },
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+    const code = String(randomInt(1_000_000)).padStart(6, "0");
+    const r = await withTenant(this.database.db, { userId: user.id }, async (tx) => {
+      const res = await tx.execute<{
+        r: { status: string; expiresAt?: string; sendsLeft?: number; retryAfter?: number };
+      }>(
+        sql`select public.engage_flow_otp_request(${campaignId}::uuid, ${body.nodeId},
+          ${version}::int, ${phone}, ${code}) as r`,
+      );
+      return res.rows[0]!.r;
+    });
+    switch (r.status) {
+      case "queued":
+        return {
+          status: "sent",
+          expiresAt: new Date(r.expiresAt!).toISOString(),
+          sendsLeft: r.sendsLeft ?? 0,
+        };
+      case "wait":
+        throw new HttpException(
+          {
+            message: `Wait ${r.retryAfter ?? 60} seconds before asking for another code.`,
+            errorCode: "OTP_WAIT",
+            details: { retryAfter: r.retryAfter ?? 60 },
+          },
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      case "too_many":
+        throw new ConflictException({
+          message: "You've asked for the most codes allowed for this step.",
+          errorCode: "OTP_TOO_MANY",
+        });
+      case "not_joined":
+        throw notJoined();
+      default:
+        throw stepNotOpen();
+    }
+  }
+
+  /**
+   * WhatsApp OTP (phase 13): checks a code. The right one verifies the number (saved as the
+   * customer's phone) and moves the journey on; using up the attempts takes "Wrong code".
+   */
+  async verifyOtp(
+    user: AuthUser,
+    campaignId: string,
+    body: { nodeId: string; code: string },
+  ): Promise<{
+    status: "verified" | "wrong" | "failed" | "expired" | "no_code";
+    attemptsLeft?: number;
+  }> {
+    const { version } = await this.waitingAt(
+      user,
+      campaignId,
+      body.nodeId,
+      "customer.whatsapp_otp",
+    );
+    const r = await withTenant(this.database.db, { userId: user.id }, async (tx) => {
+      const res = await tx.execute<{ r: { status: string; attemptsLeft?: number } }>(
+        sql`select public.engage_flow_otp_verify(${campaignId}::uuid, ${body.nodeId},
+          ${version}::int, ${body.code}) as r`,
+      );
+      return res.rows[0]!.r;
+    });
+    switch (r.status) {
+      case "verified":
+      case "failed":
+      case "expired":
+      case "no_code":
+        return { status: r.status };
+      case "wrong":
+        return { status: "wrong", attemptsLeft: r.attemptsLeft ?? 0 };
+      case "not_joined":
+        throw notJoined();
+      default:
+        throw stepNotOpen();
+    }
+  }
+
+  /** Contest (phase 13): the participant's written entry, once, before entries close. */
+  async enterContest(
+    user: AuthUser,
+    campaignId: string,
+    body: { nodeId: string; text: string },
+  ): Promise<{ status: "recorded" }> {
+    const { node, version } = await this.waitingAt(
+      user,
+      campaignId,
+      body.nodeId,
+      "engagement.contest",
+    );
+    const max = Number(node.config.maxLength) || 500;
+    if (body.text.length > max) {
+      throw new UnprocessableEntityException({
+        message: `Keep your entry to ${max} characters.`,
+        errorCode: "CONTEST_TOO_LONG",
+      });
+    }
+    const r = await withTenant(this.database.db, { userId: user.id }, async (tx) => {
+      const res = await tx.execute<{ r: { status: string } }>(
+        sql`select public.engage_flow_contest_enter(${campaignId}::uuid, ${body.nodeId},
+          ${version}::int, ${body.text}) as r`,
+      );
+      return res.rows[0]!.r;
+    });
+    switch (r.status) {
+      case "recorded":
+        return { status: "recorded" };
+      case "duplicate":
+        throw new ConflictException({
+          message: "You've already sent your entry.",
+          errorCode: "CONTEST_ALREADY_ENTERED",
+        });
+      case "not_joined":
+        throw notJoined();
+      default:
+        throw stepNotOpen();
+    }
+  }
+
+  /**
+   * Referral (phase 13): the participant's invite code for the step their journey waits at,
+   * and how many friends joined through it. The web app turns it into a link.
+   */
+  async referralLink(
+    user: AuthUser,
+    campaignId: string,
+    nodeId: string,
+  ): Promise<{ code: string; joined: number }> {
+    const { version } = await this.waitingAt(user, campaignId, nodeId, "engagement.referral");
+    const r = await withTenant(this.database.db, { userId: user.id }, async (tx) => {
+      const res = await tx.execute<{ r: { status: string; code?: string; joined?: number } }>(
+        sql`select public.engage_flow_referral_link(${campaignId}::uuid, ${nodeId},
+          ${version}::int) as r`,
+      );
+      return res.rows[0]!.r;
+    });
+    if (r.status === "ok") return { code: r.code!, joined: Number(r.joined) || 0 };
+    if (r.status === "not_joined") throw notJoined();
+    throw stepNotOpen();
+  }
+
   /**
    * The participant opened the campaign's tracked link (phase 11). Starts their journey when
    * it begins with "Link click"; `url` is where to send them (null: the campaign page).
@@ -610,7 +860,10 @@ export class FlowsService {
       }
       const result = validateFlow(flow.graph, { forPublish: true });
       if (!result.ok || !result.graph) throw invalidGraph(result.issues);
-      const secretIssues = await signingSecretIssues(tx, campaignId, result.graph);
+      const secretIssues = [
+        ...(await signingSecretIssues(tx, campaignId, result.graph)),
+        ...whatsappIssues(result.graph, this.env.WHATSAPP_SENDER),
+      ];
       if (secretIssues.length) throw invalidGraph(secretIssues);
 
       const [latest] = await tx
@@ -982,8 +1235,43 @@ export class FlowsService {
             eq(flowLocationChecks.participationId, run.participationId),
           ),
         );
+      // Contest entries and friends invited (phase 13), same rule.
+      const entries = await tx
+        .select({
+          nodeId: flowContestEntries.nodeId,
+          flowVersion: flowContestEntries.flowVersion,
+          body: flowContestEntries.body,
+          shortlisted: flowContestEntries.shortlisted,
+          place: flowContestEntries.place,
+          createdAt: flowContestEntries.createdAt,
+        })
+        .from(flowContestEntries)
+        .where(
+          and(
+            eq(flowContestEntries.organizationId, tenant.organizationId),
+            eq(flowContestEntries.participationId, run.participationId),
+          ),
+        );
+      const invited = await tx
+        .select({
+          nodeId: flowReferrals.nodeId,
+          friends: count(),
+          last: max(flowReferrals.createdAt),
+        })
+        .from(flowReferrals)
+        .where(
+          and(
+            eq(flowReferrals.organizationId, tenant.organizationId),
+            eq(flowReferrals.campaignId, campaignId),
+            eq(flowReferrals.referrerCustomerId, run.customerId),
+          ),
+        )
+        .groupBy(flowReferrals.nodeId);
       const graphs = new Map<number, FlowGraph>();
-      for (const v of new Set(responses.map((x) => x.flowVersion))) {
+      for (const v of new Set([
+        ...responses.map((x) => x.flowVersion),
+        ...entries.map((x) => x.flowVersion),
+      ])) {
         const [g] = await tx
           .select({ graph: campaignFlowVersions.graph })
           .from(campaignFlowVersions)
@@ -1066,8 +1354,212 @@ export class FlowsService {
               },
             ],
           })),
+          ...entries.map((x) => {
+            const node = graphs.get(x.flowVersion)?.nodes.find((n) => n.id === x.nodeId);
+            const placing = node && x.place ? placingForPort(node, x.place) : null;
+            return {
+              nodeId: x.nodeId,
+              nodeType: "engagement.contest",
+              port: x.place,
+              score: null,
+              total: null,
+              createdAt: x.createdAt.toISOString(),
+              items: [
+                { question: "Entry", value: x.body },
+                {
+                  question: "Judging",
+                  value: placing ?? (x.shortlisted ? "Shortlisted" : "Not placed yet"),
+                },
+              ],
+            };
+          }),
+          ...invited.map((x) => ({
+            nodeId: x.nodeId,
+            nodeType: "engagement.referral",
+            port: null,
+            score: null,
+            total: null,
+            createdAt: (x.last ?? run.startedAt).toISOString(),
+            items: [{ question: "Friends who joined", value: String(x.friends) }],
+          })),
         ].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
       };
+    });
+  }
+
+  /**
+   * A contest step and its entries for judging (phase 13), oldest first. The step comes from
+   * the newest published version that has it (the draft when none does). Entries need
+   * customers.read (row-level security).
+   */
+  async contest(
+    user: AuthUser,
+    tenant: TenantAccess,
+    campaignId: string,
+    nodeId: string,
+  ): Promise<ContestView> {
+    this.canSeeJourneys(tenant);
+    return this.tx(user, tenant, async (tx) => {
+      await this.campaign(tx, tenant, campaignId);
+      const node = await this.contestNode(tx, campaignId, nodeId);
+      const rows = await tx
+        .select({
+          id: flowContestEntries.id,
+          customerId: flowContestEntries.customerId,
+          name: customers.displayName,
+          body: flowContestEntries.body,
+          shortlisted: flowContestEntries.shortlisted,
+          place: flowContestEntries.place,
+          createdAt: flowContestEntries.createdAt,
+        })
+        .from(flowContestEntries)
+        .leftJoin(
+          customers,
+          and(
+            eq(customers.organizationId, flowContestEntries.organizationId),
+            eq(customers.id, flowContestEntries.customerId),
+          ),
+        )
+        .where(
+          and(
+            eq(flowContestEntries.organizationId, tenant.organizationId),
+            eq(flowContestEntries.campaignId, campaignId),
+            eq(flowContestEntries.nodeId, nodeId),
+          ),
+        )
+        .orderBy(flowContestEntries.createdAt)
+        .limit(2000);
+      const [result] = await tx
+        .select()
+        .from(flowContestResults)
+        .where(
+          and(
+            eq(flowContestResults.organizationId, tenant.organizationId),
+            eq(flowContestResults.campaignId, campaignId),
+            eq(flowContestResults.nodeId, nodeId),
+          ),
+        );
+      const closesAt = String(node.config.closesAt ?? "") || null;
+      return {
+        nodeId,
+        title: node.label || String(node.config.title ?? "") || "Contest",
+        prompt: String(node.config.prompt ?? ""),
+        closesAt,
+        closed: !!closesAt && new Date(closesAt).getTime() <= Date.now(),
+        placings: contestPorts(node.config).filter((p) => p.id.startsWith("place")),
+        announced: result
+          ? {
+              at: result.announcedAt.toISOString(),
+              entries: result.entries,
+              placed: result.placed,
+            }
+          : null,
+        canSeeEntries: hasPermission(tenant, "customers.read"),
+        entries: rows.map((e) => ({
+          id: e.id,
+          participant: participantLabel(e.name, e.customerId),
+          text: e.body,
+          shortlisted: e.shortlisted,
+          place: e.place,
+          createdAt: e.createdAt.toISOString(),
+        })),
+      };
+    });
+  }
+
+  /** Shortlists or places one contest entry (phase 13). Not after results are announced. */
+  async judgeEntry(
+    user: AuthUser,
+    tenant: TenantAccess,
+    meta: RequestMeta,
+    campaignId: string,
+    nodeId: string,
+    entryId: string,
+    body: { shortlisted: boolean; place: string | null },
+  ) {
+    return this.tx(user, tenant, async (tx) => {
+      await this.campaign(tx, tenant, campaignId);
+      const [entry] = await tx
+        .select({ id: flowContestEntries.id })
+        .from(flowContestEntries)
+        .where(
+          and(
+            eq(flowContestEntries.organizationId, tenant.organizationId),
+            eq(flowContestEntries.campaignId, campaignId),
+            eq(flowContestEntries.nodeId, nodeId),
+            eq(flowContestEntries.id, entryId),
+          ),
+        );
+      if (!entry) throw new NotFoundException("Entry not found.");
+      const r = await tx.execute<{
+        e: { id: string; shortlisted: boolean; placing: string | null } | null;
+      }>(
+        sql`select public.engage_flow_contest_judge(${entryId}::uuid, ${body.shortlisted},
+          ${body.place}::text) as e`,
+      );
+      const e = r.rows[0]?.e;
+      if (!e) throw new NotFoundException("Entry not found.");
+      await recordChange(tx, user, meta, {
+        organizationId: tenant.organizationId,
+        type: "campaign_flow.contest_judged",
+        targetType: "campaign",
+        targetId: campaignId,
+        eventMetadata: { nodeId, entryId, shortlisted: e.shortlisted, place: e.placing },
+      });
+      return { id: e.id, shortlisted: e.shortlisted, place: e.placing };
+    });
+  }
+
+  /**
+   * Announces a contest's results once entries have closed (phase 13): every entrant's journey
+   * takes their placing's path, or "Not placed". Only once per step.
+   */
+  async announceContest(
+    user: AuthUser,
+    tenant: TenantAccess,
+    meta: RequestMeta,
+    campaignId: string,
+    nodeId: string,
+  ): Promise<{ entries: number; placed: number }> {
+    return this.tx(user, tenant, async (tx) => {
+      await this.campaign(tx, tenant, campaignId, true);
+      const r = await tx.execute<{ a: { entries: number; placed: number } | null }>(
+        sql`select public.engage_flow_contest_announce(${campaignId}::uuid, ${nodeId}) as a`,
+      );
+      const a = r.rows[0]?.a;
+      if (!a) throw new NotFoundException("Campaign not found.");
+      await recordChange(tx, user, meta, {
+        organizationId: tenant.organizationId,
+        type: "campaign_flow.contest_announced",
+        targetType: "campaign",
+        targetId: campaignId,
+        eventMetadata: { nodeId, entries: a.entries, placed: a.placed },
+      });
+      return a;
+    });
+  }
+
+  /** The newest published version of a contest step, or the draft's. */
+  private async contestNode(tx: Transaction, campaignId: string, nodeId: string) {
+    const versions = await tx
+      .select({ graph: campaignFlowVersions.graph })
+      .from(campaignFlowVersions)
+      .where(eq(campaignFlowVersions.campaignId, campaignId))
+      .orderBy(desc(campaignFlowVersions.version))
+      .limit(50);
+    const [draft] = await tx
+      .select({ graph: campaignFlows.graph })
+      .from(campaignFlows)
+      .where(eq(campaignFlows.campaignId, campaignId));
+    for (const g of [...versions.map((v) => v.graph), draft?.graph]) {
+      const node = (g as FlowGraph | undefined)?.nodes.find(
+        (n: FlowNode) => n.id === nodeId && n.type === "engagement.contest",
+      );
+      if (node) return node;
+    }
+    throw new NotFoundException({
+      message: "No contest step with that id.",
+      errorCode: "CONTEST_NOT_FOUND",
     });
   }
 
@@ -1286,7 +1778,10 @@ export class FlowsService {
     const graph = (flow?.graph as FlowGraph | undefined) ?? starterFlow();
     const draft = validateFlow(graph);
     const publish = validateFlow(graph, { forPublish: true });
-    const secretIssues = await signingSecretIssues(tx, campaignId, graph);
+    const secretIssues = [
+      ...(await signingSecretIssues(tx, campaignId, graph)),
+      ...whatsappIssues(graph, this.env.WHATSAPP_SENDER),
+    ];
     let hasUnpublishedChanges = true;
     if (flow?.publishedVersion) {
       const [published] = await tx

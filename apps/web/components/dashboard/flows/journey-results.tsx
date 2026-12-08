@@ -215,11 +215,16 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
         </div>
       )}
       <FormResults
+        campaignId={campaignId}
         graph={graph}
         forms={s.forms ?? {}}
         linkClicks={s.linkClicks}
         games={s.games ?? {}}
         locations={s.locations ?? {}}
+        otp={s.otp ?? {}}
+        contests={s.contests ?? {}}
+        referrals={s.referrals ?? {}}
+        canJudge={seesJourneys}
       />
       {total > 0 && <AbTests graph={graph} variants={s.variants ?? {}} />}
       {total > 0 && <AiSteps graph={graph} ai={s.ai ?? {}} />}

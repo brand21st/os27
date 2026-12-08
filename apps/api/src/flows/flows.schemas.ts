@@ -139,6 +139,43 @@ export const CheckLocationBody = z
   .strict();
 export type CheckLocationBody = z.infer<typeof CheckLocationBody>;
 
+const NODE_ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+
+/** A step id in a route (phase 13 contests). */
+export const NodeIdParam = NODE_ID;
+
+/** Phase 13: the number to send a WhatsApp code to (normalised on the server). */
+export const SendOtpBody = z
+  .object({ nodeId: NODE_ID, phone: z.string().trim().min(6).max(24) })
+  .strict();
+export type SendOtpBody = z.infer<typeof SendOtpBody>;
+
+export const VerifyOtpBody = z
+  .object({
+    nodeId: NODE_ID,
+    code: z
+      .string()
+      .trim()
+      .regex(/^[0-9]{6}$/, "Enter the 6-digit code."),
+  })
+  .strict();
+export type VerifyOtpBody = z.infer<typeof VerifyOtpBody>;
+
+/** Phase 13: a written contest entry. The step's own limit is checked on the server. */
+export const ContestEntryBody = z
+  .object({ nodeId: NODE_ID, text: z.string().trim().min(1).max(2000) })
+  .strict();
+export type ContestEntryBody = z.infer<typeof ContestEntryBody>;
+
+/** Phase 13: an organiser's call on a contest entry. A placing also shortlists it. */
+export const JudgeEntryBody = z
+  .object({
+    shortlisted: z.boolean(),
+    place: z.union([z.null(), z.string().regex(/^place[1-5]$/)]),
+  })
+  .strict();
+export type JudgeEntryBody = z.infer<typeof JudgeEntryBody>;
+
 export const ListFlowRunsQuery = z.object({
   status: z.enum(["active", "waiting", "completed", "failed", "cancelled"]).optional(),
   /** Journeys updated before this time (from the previous page's `nextBefore`). */

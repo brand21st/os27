@@ -19,6 +19,7 @@ export {
 export * from "./net.js";
 export * from "./forms.js";
 export * from "./games.js";
+export * from "./community.js";
 export * from "./validate.js";
 export * from "./interpreter.js";
 export * from "./templates.js";

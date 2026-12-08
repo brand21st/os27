@@ -98,9 +98,8 @@ describe("phase 9: rewards and codes", () => {
     ]) {
       expect(defaultRegistry.live(type), type).toBeTruthy();
     }
-    const planned = defaultRegistry.all().filter((d) => d.availability === "planned");
-    expect(planned).toHaveLength(3);
-    expect(planned.every((d) => d.availability === "planned" && d.phase === 13)).toBe(true);
+    // Every planned step went live by phase 13.
+    expect(defaultRegistry.all().filter((d) => d.availability === "planned")).toEqual([]);
   });
 
   it("typed reward steps unlock a reward of their kind only", () => {

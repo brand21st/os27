@@ -65,6 +65,8 @@ import {
   Map as MapIcon,
   Medal,
   MapPin,
+  MessageSquareLock,
+  Share2,
 } from "lucide-react";
 
 /** Icons for live steps; everything else uses its category's icon. */
@@ -129,6 +131,9 @@ const BY_NAME: Record<string, LucideIcon> = {
   Map: MapIcon,
   Medal,
   MapPin,
+  MessageSquareLock,
+  Trophy,
+  Share2,
 };
 
 const BY_CATEGORY: Record<NodeCategory, LucideIcon> = {

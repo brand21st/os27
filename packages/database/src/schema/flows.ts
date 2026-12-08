@@ -420,3 +420,127 @@ export const flowLocationChecks = pgTable(
     index("flow_location_checks_run_idx").on(t.runId),
   ],
 );
+
+const ts = (name: string) => timestamp(name, { withTimezone: true });
+
+/**
+ * Phase 13 (20261217090000_flows-phase13.sql): WhatsApp codes for OTP steps. Only a salted hash
+ * is kept for checking; `pendingCode` holds the code until the worker claims it for delivery.
+ * Not readable by the app role.
+ */
+export const flowOtpCodes = pgTable(
+  "flow_otp_codes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    participationId: uuid("participation_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    runId: uuid("run_id"),
+    nodeId: text("node_id").notNull(),
+    flowVersion: integer("flow_version").notNull(),
+    phone: text("phone").notNull(),
+    template: text("template").notNull(),
+    language: text("language").notNull(),
+    salt: text("salt").notNull(),
+    codeHash: text("code_hash").notNull(),
+    pendingCode: text("pending_code"),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull(),
+    expiresAt: ts("expires_at").notNull(),
+    deliveryStatus: text("delivery_status").notNull().default("queued"),
+    provider: text("provider"),
+    providerMessageId: text("provider_message_id"),
+    lastError: text("last_error"),
+    createdAt,
+    sentAt: ts("sent_at"),
+    verifiedAt: ts("verified_at"),
+  },
+  (t) => [index("flow_otp_codes_campaign_idx").on(t.organizationId, t.campaignId, t.nodeId)],
+);
+
+/** Phase 13: one written contest entry per participation and step, with the organiser's call. */
+export const flowContestEntries = pgTable(
+  "flow_contest_entries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    participationId: uuid("participation_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    runId: uuid("run_id"),
+    nodeId: text("node_id").notNull(),
+    flowVersion: integer("flow_version").notNull(),
+    body: text("body").notNull(),
+    shortlisted: boolean("shortlisted").notNull().default(false),
+    place: text("place"),
+    judgedBy: uuid("judged_by"),
+    judgedAt: ts("judged_at"),
+    createdAt,
+  },
+  (t) => [
+    unique("flow_contest_entries_participation_node_key").on(t.participationId, t.nodeId),
+    index("flow_contest_entries_campaign_idx").on(
+      t.organizationId,
+      t.campaignId,
+      t.nodeId,
+      t.createdAt,
+    ),
+  ],
+);
+
+/** Phase 13: a contest step's announced results (once per campaign and step). */
+export const flowContestResults = pgTable(
+  "flow_contest_results",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    nodeId: text("node_id").notNull(),
+    entries: integer("entries").notNull(),
+    placed: integer("placed").notNull(),
+    announcedBy: uuid("announced_by"),
+    announcedAt: ts("announced_at").notNull().defaultNow(),
+  },
+  (t) => [unique("flow_contest_results_campaign_node_key").on(t.campaignId, t.nodeId)],
+);
+
+/** Phase 13: invite codes, one per participation and referral step. */
+export const flowReferralCodes = pgTable(
+  "flow_referral_codes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    participationId: uuid("participation_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    nodeId: text("node_id").notNull(),
+    code: text("code").notNull(),
+    createdAt,
+  },
+  (t) => [
+    unique("flow_referral_codes_participation_node_key").on(t.participationId, t.nodeId),
+    unique("flow_referral_codes_code_key").on(t.code),
+  ],
+);
+
+/** Phase 13: friends who joined a campaign through an invite code (each friend once). */
+export const flowReferrals = pgTable(
+  "flow_referrals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    codeId: uuid("code_id").notNull(),
+    nodeId: text("node_id").notNull(),
+    referrerCustomerId: uuid("referrer_customer_id").notNull(),
+    friendParticipationId: uuid("friend_participation_id").notNull(),
+    friendCustomerId: uuid("friend_customer_id").notNull(),
+    createdAt,
+  },
+  (t) => [
+    unique("flow_referrals_friend_key").on(t.friendParticipationId),
+    index("flow_referrals_code_idx").on(t.codeId),
+  ],
+);

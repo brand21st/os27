@@ -39,7 +39,8 @@ There are two consumers:
   phase 10 `flow.webhook_done` and `flow_run.completed`, which also moves the customer's
   journeys in other campaigns that wait at a "Campaign completed" step, and since phase 11
   `flow.form_answered`, `flow.form_submitted` and `flow.link_clicked`, and since phase 12
-  `flow.game_played` and `flow.location_checked`). A
+  `flow.game_played` and `flow.location_checked`, and since phase 13 `flow.otp_checked`,
+  `flow.contest_entered`, `flow.contest_result` and `flow.referral_joined`). A
   journey starts only when the live trigger accepts the event, and only for a participant
   without one. The TypeScript interpreter decides each step;
   `engage_flow_apply` writes it atomically, deduplicated per run by `flow_run_events` and per
@@ -52,7 +53,11 @@ There are two consumers:
   `engage_flow_link_click` (phase 11). `flow.game_played` (`{nodeId, port}`, the prize id or
   `lost`) is emitted once per participation and step by `engage_flow_play_game`, and
   `flow.location_checked` (`{nodeId, port}`: `near` or `far`, never a position) by
-  `engage_flow_check_location` (phase 12).
+  `engage_flow_check_location` (phase 12). Phase 13: `flow.otp_checked` (`{nodeId, port}`:
+  `verified` or `failed`) by `engage_flow_otp_verify`; `flow.contest_entered` (`{nodeId}`) by
+  `engage_flow_contest_enter`; `flow.contest_result` (`{nodeId, port}`: a placing or `not_placed`)
+  for every entry by `engage_flow_contest_announce`; and `flow.referral_joined` (`{nodeId, count}`,
+  for the referrer) by `engage_flow_referral_credit`. None carries a phone number, code or entry text.
 
 Journey timers (delays, check-in deadlines) don't need an event: the maintenance queue runs a
 `flow-timers` job every `FLOW_TIMER_MS` (default 15 s) that leases up to `FLOW_TIMER_BATCH` due
