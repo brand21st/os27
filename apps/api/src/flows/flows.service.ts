@@ -40,6 +40,24 @@ import {
   type TenantAccess,
 } from "../auth/auth.types.js";
 import { recordChange } from "../common/changes.js";
+
+/**
+ * What an AI step chose and why (phase 6), for the journey timeline. Only these keys leave the
+ * step detail; the reason was written by the AI from non-identifying facts.
+ */
+function aiChoice(nodeType: string, detail: unknown) {
+  if (!nodeType.startsWith("ai.") || !detail || typeof detail !== "object") return null;
+  const d = detail as Record<string, unknown>;
+  if (typeof d.option !== "string") return null;
+  const str = (v: unknown) => (typeof v === "string" ? v : null);
+  return {
+    option: d.option,
+    by: d.by === "ai" ? ("ai" as const) : ("fallback" as const),
+    reason: str(d.reason),
+    fallbackReason: str(d.fallbackReason),
+    model: str(d.model),
+  };
+}
 import { DATABASE } from "../database/database.tokens.js";
 import type { ListFlowRunsQuery } from "./flows.schemas.js";
 
@@ -92,6 +110,11 @@ export interface FlowInsights {
   rewards: Record<string, { unlocked: number; unavailable: number }>;
   /** A/B test steps: journeys assigned to each variant path and how many of them completed. */
   variants: Record<string, Record<string, { entered: number; completed: number }>>;
+  /**
+   * AI steps (phase 6): per option, journeys that took it, how many completed, and how many of
+   * those choices the AI made (the rest were fallbacks).
+   */
+  ai?: Record<string, Record<string, { entered: number; completed: number; byAi: number }>>;
 }
 
 export interface SegmentStats {
@@ -480,6 +503,7 @@ export class FlowsService {
           nodeType: flowRunSteps.nodeType,
           outcome: flowRunSteps.outcome,
           port: flowRunSteps.port,
+          detail: flowRunSteps.detail,
           at: flowRunSteps.createdAt,
         })
         .from(flowRunSteps)
@@ -541,7 +565,11 @@ export class FlowsService {
         startedAt: run.startedAt.toISOString(),
         updatedAt: run.updatedAt.toISOString(),
         endedAt: run.endedAt?.toISOString() ?? null,
-        steps: steps.map((st) => ({ ...st, at: st.at.toISOString() })),
+        steps: steps.map(({ detail, ...st }) => ({
+          ...st,
+          ai: aiChoice(st.nodeType, detail),
+          at: st.at.toISOString(),
+        })),
         messages: messages.map((m) => ({ ...m, sentAt: m.sentAt?.toISOString() ?? null })),
         rewards: grants.map((g) => ({
           nodeId: g.nodeId,

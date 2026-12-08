@@ -1,4 +1,9 @@
-import { type OutgoingMessage, type RenderedMessage, renderMessage } from "@engage/flows";
+import {
+  type MessageChannel,
+  type OutgoingMessage,
+  type RenderedMessage,
+  renderMessage,
+} from "@engage/flows";
 import type pg from "pg";
 import type { Logger } from "pino";
 import { z } from "zod";
@@ -18,7 +23,7 @@ export class SendError extends Error {
 }
 
 export interface MessageSender {
-  /** Stored with each message (e.g. "log", "vachat", "resend"). */
+  /** Stored with each message (e.g. "log", "vachat", "resend", "webpush"). */
   readonly name: string;
   /** Returns the provider's message id. Throws `SendError` on failure. */
   send(to: string, message: RenderedMessage): Promise<{ providerMessageId: string }>;
@@ -34,7 +39,11 @@ export class LogSender implements MessageSender {
   send(to: string, message: RenderedMessage) {
     const providerMessageId = `log-${crypto.randomUUID()}`;
     this.log.info(
-      { channel: message.channel, to: maskAddress(to), providerMessageId },
+      {
+        channel: message.channel,
+        to: message.channel === "push" ? pushDevices(to) : maskAddress(to),
+        providerMessageId,
+      },
       "message logged (test sender, not delivered)",
     );
     return Promise.resolve({ providerMessageId });
@@ -49,6 +58,12 @@ const Outgoing: z.ZodType<OutgoingMessage> = z.discriminatedUnion("channel", [
     template: z.string().min(1),
     language: z.string().min(1),
     variables: z.array(z.string()),
+  }),
+  z.object({
+    channel: z.literal("push"),
+    title: z.string().min(1),
+    body: z.string().min(1),
+    url: z.string().optional(),
   }),
 ]);
 
@@ -74,8 +89,17 @@ export class MessageDispatcher {
     private readonly db: pg.Pool,
     private readonly sender: MessageSender,
     private readonly log: Logger,
-    private readonly options: { publicWebUrl: string; leaseSeconds?: number },
+    private readonly options: {
+      publicWebUrl: string;
+      leaseSeconds?: number;
+      /** Senders for particular channels (e.g. web push); others use `sender`. */
+      channels?: Partial<Record<MessageChannel, MessageSender>>;
+    },
   ) {}
+
+  private senderFor(channel: string): MessageSender {
+    return this.options.channels?.[channel as MessageChannel] ?? this.sender;
+  }
 
   /** Sends one batch of due messages. Returns what happened to each. */
   async dispatch(limit = 50): Promise<DispatchResult> {
@@ -92,9 +116,10 @@ export class MessageDispatcher {
   }
 
   private async deliver(row: ClaimedMessage): Promise<string> {
+    const sender = this.senderFor(row.channel);
     const parsed = Outgoing.safeParse(row.content);
     if (!parsed.success || parsed.data.channel !== row.channel || !row.recipient) {
-      return this.record(row.id, false, "Message content or recipient is not valid.", true);
+      return this.record(sender, row.id, false, "Message content or recipient is not valid.", true);
     }
     const unsubscribeUrl = new URL(
       `/u/${row.unsubscribe_token}`,
@@ -106,8 +131,8 @@ export class MessageDispatcher {
       unsubscribeUrl,
     );
     try {
-      const { providerMessageId } = await this.sender.send(row.recipient, rendered);
-      return this.record(row.id, true, null, false, providerMessageId);
+      const { providerMessageId } = await sender.send(row.recipient, rendered);
+      return this.record(sender, row.id, true, null, false, providerMessageId);
     } catch (error) {
       const permanent = error instanceof SendError && error.permanent;
       const message = error instanceof Error ? error.message : "Send failed";
@@ -121,11 +146,12 @@ export class MessageDispatcher {
         },
         "message send failed",
       );
-      return this.record(row.id, false, message, permanent);
+      return this.record(sender, row.id, false, message, permanent);
     }
   }
 
   private async record(
+    sender: MessageSender,
     id: string,
     ok: boolean,
     error: string | null,
@@ -134,9 +160,20 @@ export class MessageDispatcher {
   ): Promise<string> {
     const { rows } = await this.db.query<{ r: string }>(
       "select public.engage_flow_message_result($1, $2, $3, $4, $5, $6) as r",
-      [id, ok, this.sender.name, providerMessageId, error, permanent],
+      [id, ok, sender.name, providerMessageId, error, permanent],
     );
     return rows[0]?.r ?? "stale";
+  }
+}
+
+/** A push recipient (JSON list of subscriptions) as "2 devices", never the endpoints. */
+function pushDevices(to: string): string {
+  try {
+    const list: unknown = JSON.parse(to);
+    const n = Array.isArray(list) ? list.length : 0;
+    return `${n} device${n === 1 ? "" : "s"}`;
+  } catch {
+    return "0 devices";
   }
 }
 

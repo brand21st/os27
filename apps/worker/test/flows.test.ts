@@ -18,11 +18,13 @@ import { sql } from "drizzle-orm";
 import pg from "pg";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { type AiChooser, AiStepRunner } from "../src/ai-steps.js";
 import { createWorkerApp, type WorkerApp } from "../src/app.js";
 import { analyticsConsumer, flowsConsumer } from "../src/consumers.js";
 import { loadEnv } from "../src/env.js";
 import { FlowEngine } from "../src/flow-engine.js";
 import { type MessageSender, MessageDispatcher, SendError } from "../src/messages.js";
+import { WebPushSender } from "../src/push.js";
 import type { RenderedMessage } from "@engage/flows";
 
 // Campaign flows end to end on the real migrations: journeys start on join, move on verified
@@ -1053,6 +1055,404 @@ describe("phase 5: segments and A/B tests", () => {
             sql`update public.flow_recommendations set title = 'Edited' where id = ${rec}::uuid`,
           ),
         ),
+      ),
+    ).toMatch(/permission denied/);
+  });
+});
+
+describe("phase 6: managed segments, push and AI steps", () => {
+  const step = (id: string, type: string, config: Record<string, unknown> = {}) => ({
+    id,
+    type,
+    typeVersion: 1,
+    position: { x: 0, y: 0 },
+    config,
+  });
+  const link = (source: string, target: string, sourcePort = "out") => ({
+    id: `${source}-${sourcePort}-${target}`,
+    source,
+    sourcePort,
+    target,
+  });
+  const managedSegment = (name: string) =>
+    inOrg(owner, async (tx) => {
+      const r = await tx.execute<{ id: string }>(
+        sql`insert into public.customer_segments (organization_id, name, kind, definition, created_by)
+            values (${org}::uuid, ${name}, 'managed', '{}'::jsonb, ${owner}::uuid) returning id`,
+      );
+      return r.rows[0]!.id;
+    });
+  async function joinFlow(name: string, campaignId: string) {
+    const visitor = await createUser(name);
+    const joined = await join(visitor, campaignId);
+    await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
+    return { visitor, ...joined };
+  }
+  const members = async (segmentId: string) =>
+    (
+      await admin.query<{ customer_id: string }>(
+        "select customer_id from public.customer_segment_members where segment_id = $1 order by customer_id",
+        [segmentId],
+      )
+    ).rows.map((r) => r.customer_id);
+
+  it("moves customers between managed segments and routes on the change", async () => {
+    const lapsed = await managedSegment(`Lapsed ${process.pid}`);
+    const vip = await managedSegment(`VIP managed ${process.pid}`);
+    const archived = await managedSegment(`Old ${process.pid}`);
+    await admin.query("update public.customer_segments set status = 'archived' where id = $1", [
+      archived,
+    ]);
+    const graph: FlowGraph = {
+      schemaVersion: 1,
+      nodes: [
+        step("join", "trigger.customer_registered"),
+        step("old", "customer.segment", { segmentId: archived }),
+        step("lapse", "customer.segment", { segmentId: lapsed }),
+        step("move", "automation.change_segment", { removeFrom: lapsed, addTo: vip }),
+        step("check", "condition.segment", { segmentId: vip }),
+        step("yes", "end.completed"),
+        step("no", "end.failed", { reason: "" }),
+      ],
+      edges: [
+        link("join", "old"),
+        link("old", "lapse"),
+        link("lapse", "move"),
+        link("move", "check"),
+        link("check", "yes", "yes"),
+        link("check", "no", "no"),
+      ],
+    };
+    const hunt = await createHunt("Segment moves", graph);
+    const ravi = await joinFlow("Ravi Managed", hunt.campaignId);
+    expect(await runOf(ravi.participation_id)).toMatchObject({ status: "completed", node: "yes" });
+    expect(await members(vip)).toEqual([ravi.customer_id]);
+    expect(await members(lapsed)).toEqual([]);
+    // Archived (and other organizations') segments are never written.
+    expect(await members(archived)).toEqual([]);
+
+    // The database sees the membership too: facts, sizes, results by segment.
+    const run = await runOf(ravi.participation_id);
+    const facts = await admin.query<{ s: string[] }>(
+      "select public.engage_flow_run_json($1::uuid) -> 'facts' -> 'segments' as s",
+      [run!.id],
+    );
+    expect(facts.rows[0]!.s).toContain(vip);
+    const sizes = await inOrg(owner, async (tx) => {
+      const r = await tx.execute<{ s: Record<string, number> }>(
+        sql`select public.engage_segment_sizes(${org}::uuid) as s`,
+      );
+      return r.rows[0]!.s;
+    });
+    expect(sizes[vip]).toBe(1);
+    expect(sizes[lapsed]).toBe(0);
+
+    // Members are customer data: readable in the organization only.
+    const seen = await inOrg(
+      otherOwner,
+      (tx) => tx.execute(sql`select * from public.customer_segment_members`),
+      otherOrg,
+    );
+    expect(seen.rows).toEqual([]);
+    expect(
+      await pgMessage(
+        inOrg(owner, (tx) =>
+          tx.execute(
+            sql`delete from public.customer_segment_members where segment_id = ${vip}::uuid`,
+          ),
+        ),
+      ),
+    ).toMatch(/permission denied/);
+    // A managed segment has no rules, and a rule segment needs them.
+    expect(
+      await pgMessage(
+        admin.query(
+          `insert into public.customer_segments (organization_id, name, kind, definition)
+           values ($1, 'Bad managed', 'managed', '{"match":"all","rules":[]}')`,
+          [org],
+        ),
+      ),
+    ).toMatch(/customer_segments_definition_check/);
+  });
+
+  const key = (n: number) => `B${String(n).padStart(2, "0")}${"x".repeat(84)}`;
+  const subscribe = (userId: string, endpoint: string, n = 1, organizationId = org) =>
+    asUser(userId, (tx) =>
+      tx.execute(sql`select public.engage_push_subscribe(${organizationId}::uuid, ${endpoint},
+        ${key(n)}, ${"auth" + "a".repeat(18)}, 'Test browser')`),
+    );
+
+  it("sends push only to subscribed customers, drops gone browsers and honours Turn off", async () => {
+    const pushFlow: FlowGraph = {
+      schemaVersion: 1,
+      nodes: [
+        step("join", "trigger.customer_registered"),
+        step("ping", "communication.push", { title: "{{campaign}}", body: "Hi {{name}}", url: "" }),
+        step("done", "end.completed"),
+      ],
+      edges: [link("join", "ping"), link("ping", "done")],
+    };
+    const warmup = await createHunt("Push warm-up");
+    const hunt = await createHunt("Push hunt", pushFlow);
+
+    // Only customers of the organization can subscribe.
+    const stranger = await createUser("Sam Stranger");
+    expect(await pgMessage(subscribe(stranger, "https://push.example/s"))).toMatch(
+      /PUSH_NOT_A_CUSTOMER/,
+    );
+
+    const priya = await createUser("Priya Push");
+    await join(priya, warmup.campaignId);
+    await subscribe(priya, "https://push.example/old", 1);
+    await subscribe(priya, "https://push.example/new", 2);
+    const mine = await asUser(priya, (tx) =>
+      tx.execute<{ organization_id: string }>(
+        sql`select * from public.engage_my_push_subscriptions('https://push.example/new')`,
+      ),
+    );
+    expect(mine.rows.map((r) => r.organization_id)).toEqual([org]);
+
+    const noPush = await joinFlow("Nina NoPush", hunt.campaignId);
+    const joined = await join(priya, hunt.campaignId);
+    await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
+    const status = async (customerId: string) =>
+      (
+        await admin.query<{ status: string; skip_reason: string | null; provider: string | null }>(
+          "select status, skip_reason, provider from public.flow_messages where customer_id = $1 and channel = 'push'",
+          [customerId],
+        )
+      ).rows[0];
+    expect(await status(noPush.customer_id)).toEqual({
+      status: "skipped",
+      skip_reason: "no_contact",
+      provider: null,
+    });
+    expect(await status(joined.customer_id)).toMatchObject({ status: "queued" });
+
+    await admin.query(
+      `update public.flow_messages set next_attempt_at = now() + interval '1 day'
+       where customer_id <> $1 and status = 'queued'`,
+      [joined.customer_id],
+    );
+    const calls: { endpoint: string; payload: Record<string, string> }[] = [];
+    const webPush = new WebPushSender(
+      { publicKey: "p".repeat(87), privateKey: "k".repeat(43), subject: "mailto:t@engage.test" },
+      async (id) => {
+        await workerDb.query("select public.engage_push_gone($1::uuid)", [id]);
+      },
+      log,
+      (sub, payload) => {
+        calls.push({ endpoint: sub.endpoint, payload: JSON.parse(payload) });
+        if (sub.endpoint.endsWith("/old")) {
+          return Promise.reject(Object.assign(new Error("Gone"), { statusCode: 410 }));
+        }
+        return Promise.resolve({});
+      },
+    );
+    const sent = await new MessageDispatcher(
+      workerDb,
+      { name: "test", send: () => Promise.reject(new SendError("not this channel", true)) },
+      log,
+      { publicWebUrl: "https://app.engage.test", channels: { push: webPush } },
+    ).dispatch(10);
+    expect(sent).toEqual({ sent: 1, retry: 0, failed: 0 });
+    expect(await status(joined.customer_id)).toMatchObject({ status: "sent", provider: "webpush" });
+    expect(calls.map((c) => c.endpoint).sort()).toEqual([
+      "https://push.example/new",
+      "https://push.example/old",
+    ]);
+    expect(calls[0]!.payload).toMatchObject({
+      title: "Push hunt",
+      body: "Hi Priya",
+      url: "https://app.engage.test/me",
+    });
+    const subs = await admin.query<{ endpoint: string; revoke_reason: string | null }>(
+      "select endpoint, revoke_reason from public.push_subscriptions where customer_id = $1 order by endpoint",
+      [joined.customer_id],
+    );
+    expect(subs.rows).toEqual([
+      { endpoint: "https://push.example/new", revoke_reason: null },
+      { endpoint: "https://push.example/old", revoke_reason: "gone" },
+    ]);
+    // Endpoints and keys stay out of the message log.
+    const stored = await admin.query("select * from public.flow_messages where customer_id = $1", [
+      joined.customer_id,
+    ]);
+    expect(JSON.stringify(stored.rows)).not.toContain("push.example");
+
+    // "Turn off" on the notification ends the subscriptions for that organization.
+    const token = calls[0]!.payload.unsubscribeUrl!.split("/u/")[1]!;
+    const off = await asUser(priya, (tx) =>
+      tx.execute<{ r: { channel: string; alreadyOptedOut: boolean } }>(
+        sql`select public.engage_unsubscribe(${token}) as r`,
+      ),
+    );
+    expect(off.rows[0]!.r).toMatchObject({ channel: "push", alreadyOptedOut: false });
+    const block = await admin.query<{ b: string | null }>(
+      "select public.engage_flow_message_block($1, $2, 'push') as b",
+      [org, joined.customer_id],
+    );
+    expect(block.rows[0]!.b).toBe("no_contact");
+
+    // Subscriptions are reachable through the functions only.
+    expect(
+      await pgMessage(
+        inOrg(owner, (tx) => tx.execute(sql`select * from public.push_subscriptions`)),
+      ),
+    ).toMatch(/permission denied/);
+  });
+
+  const aiFlow: FlowGraph = {
+    schemaVersion: 1,
+    nodes: [
+      step("join", "trigger.customer_registered"),
+      step("pick", "ai.decision", {
+        goal: "Bring the customer back for another visit.",
+        options: [
+          { label: "Bonus points", description: "Extra points on the next visit." },
+          { label: "Reminder", description: "" },
+        ],
+        fallback: "b",
+        waitMinutes: 5,
+      }),
+      step("bonus", "end.completed"),
+      step("remind", "end.failed", { reason: "" }),
+    ],
+    edges: [link("join", "pick"), link("pick", "bonus", "a"), link("pick", "remind", "b")],
+  };
+
+  class FakeChooser implements AiChooser {
+    readonly model = "test/model";
+    prompts: { system: string; user: string }[] = [];
+    constructor(private readonly answer: unknown) {}
+    choose(prompt: { system: string; user: string }) {
+      this.prompts.push(prompt);
+      return Promise.resolve({ input: this.answer, model: "test/model-1" });
+    }
+  }
+  const decision = async (customerId: string) =>
+    (
+      await admin.query<{
+        status: string;
+        choice: string | null;
+        reason: string | null;
+        fallback_reason: string | null;
+        facts: Record<string, unknown> | null;
+      }>(
+        "select status, choice, reason, fallback_reason, facts from public.flow_ai_decisions where customer_id = $1",
+        [customerId],
+      )
+    ).rows[0];
+  const resume = async (customerId: string) =>
+    engine().handleEvent(await lastEvent("flow.ai_decided", customerId));
+
+  it("lets AI steps choose only approved options, without customer details", async () => {
+    const hunt = await createHunt("AI decisions", aiFlow);
+    const anu = await joinFlow("Anu Decides", hunt.campaignId);
+    expect(await runOf(anu.participation_id)).toMatchObject({
+      status: "waiting",
+      node: "pick",
+      waiting_for: ["flow.ai_decided"],
+    });
+    expect(await decision(anu.customer_id)).toMatchObject({ status: "queued", choice: null });
+
+    const chooser = new FakeChooser({ choice: "a", reason: "Joined recently with no visits yet." });
+    const runner = (c: AiChooser | null, perOrgHour = 100) =>
+      new AiStepRunner(workerDb, c, log, { perOrgHour });
+    expect(await runner(chooser).run()).toEqual({ decided: 1, fallback: 0, stale: 0 });
+    const asked = chooser.prompts[0]!.user;
+    expect(asked).toContain("Bonus points");
+    expect(asked).toContain("Bring the customer back");
+    // Nothing that identifies the customer reaches the model.
+    for (const secret of ["Anu", "@flows.test", anu.customer_id, anu.participation_id]) {
+      expect(asked).not.toContain(secret);
+    }
+    const stored = await decision(anu.customer_id);
+    expect(stored).toMatchObject({
+      status: "decided",
+      choice: "a",
+      reason: "Joined recently with no visits yet.",
+    });
+    expect(Object.keys(stored!.facts!).sort()).toEqual([
+      "businessesVisited",
+      "campaignVisits",
+      "campaignsJoined",
+      "checkpointsVisited",
+      "daysSinceJoined",
+      "daysSinceLastVisit",
+      "pointsBalance",
+      "reachableBy",
+      "segments",
+      "tags",
+    ]);
+    await resume(anu.customer_id);
+    expect(await runOf(anu.participation_id)).toMatchObject({ status: "completed", node: "bonus" });
+    const logged = await admin.query<{ detail: Record<string, unknown> }>(
+      `select s.detail from public.flow_run_steps s join public.flow_runs r on r.id = s.run_id
+       where r.participation_id = $1 and s.node_id = 'pick' and s.outcome = 'passed'`,
+      [anu.participation_id],
+    );
+    expect(logged.rows[0]!.detail).toMatchObject({
+      by: "ai",
+      option: "a",
+      choice: "Bonus points",
+      model: "test/model-1",
+    });
+
+    // An answer outside the options is never used: the fallback path is.
+    const ben = await joinFlow("Ben Invalid", hunt.campaignId);
+    await runner(new FakeChooser({ choice: "d", reason: "Made up" })).run();
+    expect(await decision(ben.customer_id)).toMatchObject({
+      status: "fallback",
+      fallback_reason: "invalid_answer",
+    });
+    await resume(ben.customer_id);
+    expect(await runOf(ben.participation_id)).toMatchObject({ status: "failed", node: "remind" });
+
+    // Over the hourly budget, or with no AI configured, the fallback is used without a call.
+    const cara = await joinFlow("Cara Limited", hunt.campaignId);
+    const limited = new FakeChooser({ choice: "a", reason: "x" });
+    await runner(limited, 1).run();
+    expect(limited.prompts).toHaveLength(0);
+    expect(await decision(cara.customer_id)).toMatchObject({ fallback_reason: "rate_limited" });
+    const dev = await joinFlow("Dev Unset", hunt.campaignId);
+    await runner(null).run();
+    expect(await decision(dev.customer_id)).toMatchObject({ fallback_reason: "not_configured" });
+    for (const c of [cara, dev]) {
+      await resume(c.customer_id);
+      expect(await runOf(c.participation_id)).toMatchObject({ status: "failed", node: "remind" });
+    }
+
+    // When the step times out first, the late request is closed and changes nothing.
+    const eli = await joinFlow("Eli Late", hunt.campaignId);
+    await admin.query(
+      "update public.flow_runs set wait_until = now() - interval '1 second' where participation_id = $1",
+      [eli.participation_id],
+    );
+    const later = () => new Date(Date.now() + 10 * 60_000);
+    expect(await engine(later).processDue(500)).toBeGreaterThanOrEqual(1);
+    expect(await runOf(eli.participation_id)).toMatchObject({ status: "failed", node: "remind" });
+    const late = new FakeChooser({ choice: "a", reason: "x" });
+    await runner(late).run();
+    expect(late.prompts).toHaveLength(0);
+    expect(await decision(eli.customer_id)).toMatchObject({ status: "expired" });
+
+    // Results count each option, and how many of those choices the AI made.
+    const insights = await inOrg(owner, async (tx) => {
+      const r = await tx.execute<{ i: { ai: Record<string, Record<string, unknown>> } }>(
+        sql`select public.engage_flow_insights(${hunt.campaignId}::uuid) as i`,
+      );
+      return r.rows[0]!.i;
+    });
+    expect(insights.ai.pick).toEqual({
+      a: { entered: 1, completed: 1, byAi: 1 },
+      b: { entered: 4, completed: 0, byAi: 0 },
+    });
+
+    // The API role can't drive AI requests or forge answers.
+    expect(
+      await pgMessage(
+        inOrg(owner, (tx) => tx.execute(sql`select * from public.engage_flow_claim_ai(1, 60, 10)`)),
       ),
     ).toMatch(/permission denied/);
   });

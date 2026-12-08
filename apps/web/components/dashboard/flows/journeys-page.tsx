@@ -1,7 +1,16 @@
 "use client";
 
 import type { FlowGraph } from "@engage/flows";
-import { ArrowLeft, Gift, Mail, MessageCircle, MessageSquare, Route, Workflow } from "lucide-react";
+import {
+  ArrowLeft,
+  Bell,
+  Gift,
+  Mail,
+  MessageCircle,
+  MessageSquare,
+  Route,
+  Workflow,
+} from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
@@ -65,7 +74,7 @@ const OUTCOME: Record<string, string> = {
 const SKIP: Record<string, string> = {
   no_consent: "not sent: no consent for this channel",
   opted_out: "not sent: opted out",
-  no_contact: "not sent: no contact details",
+  no_contact: "not sent: no contact details (or notifications off)",
   customer_inactive: "not sent: customer inactive",
 };
 
@@ -73,7 +82,50 @@ const CHANNEL = {
   email: { label: "Email", icon: Mail },
   sms: { label: "SMS", icon: MessageSquare },
   whatsapp: { label: "WhatsApp", icon: MessageCircle },
+  push: { label: "Notification", icon: Bell },
 } as const;
+
+const FALLBACK_REASON: Record<string, string> = {
+  not_configured: "AI isn’t set up",
+  rate_limited: "the hourly AI limit was reached",
+  invalid_answer: "the AI’s answer couldn’t be used",
+  error: "the AI couldn’t be reached",
+  timeout: "the AI took too long",
+};
+
+/** The name the organiser gave an AI step's option ("a" is the first path or version). */
+function optionName(graph: FlowGraph | undefined, nodeId: string, option: string) {
+  const node = graph?.nodes.find((n) => n.id === nodeId);
+  const list = (node?.config.options ?? node?.config.variants) as { label?: string }[] | undefined;
+  const i = option.charCodeAt(0) - 97;
+  return list?.[i]?.label || option;
+}
+
+function AiChoiceLine({
+  graph,
+  nodeId,
+  ai,
+}: {
+  graph: FlowGraph | undefined;
+  nodeId: string;
+  ai: NonNullable<JourneyDetail["steps"][number]["ai"]>;
+}) {
+  const name = optionName(graph, nodeId, ai.option);
+  return (
+    <p className="mt-0.5 text-xs text-muted-foreground">
+      {ai.by === "ai" ? (
+        <>
+          AI chose “{name}”{ai.reason ? `: ${ai.reason}` : "."}
+        </>
+      ) : (
+        <>
+          Used the fallback “{name}”
+          {ai.fallbackReason ? `: ${FALLBACK_REASON[ai.fallbackReason] ?? ai.fallbackReason}` : ""}.
+        </>
+      )}
+    </p>
+  );
+}
 
 /** A step's label from the flow (the current draft), falling back to its type's title. */
 export function stepName(graph: FlowGraph | undefined, nodeId: string | null, nodeType?: string) {
@@ -330,16 +382,22 @@ function JourneyBody({ run, graph }: { run: JourneyDetail; graph: FlowGraph | un
         ) : (
           <ol className="space-y-1.5">
             {run.steps.map((s) => (
-              <li key={s.seq} className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="min-w-0 truncate">
-                  {stepName(graph, s.nodeId, s.nodeType)}
-                  {s.port && s.port !== "out" && (
-                    <span className="text-muted-foreground"> → {s.port}</span>
-                  )}
-                </span>
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {OUTCOME[s.outcome] ?? s.outcome} · {relativeTime(s.at)}
-                </span>
+              <li key={s.seq} className="text-sm">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="min-w-0 truncate">
+                    {stepName(graph, s.nodeId, s.nodeType)}
+                    {s.port && s.port !== "out" && (
+                      <span className="text-muted-foreground">
+                        {" "}
+                        → {s.ai ? optionName(graph, s.nodeId, s.port) : s.port}
+                      </span>
+                    )}
+                  </span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {OUTCOME[s.outcome] ?? s.outcome} · {relativeTime(s.at)}
+                  </span>
+                </div>
+                {s.ai ? <AiChoiceLine graph={graph} nodeId={s.nodeId} ai={s.ai} /> : null}
               </li>
             ))}
           </ol>

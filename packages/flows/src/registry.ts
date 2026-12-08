@@ -55,10 +55,26 @@ export type ConfigField =
   | { key: string; label: string; kind: "reward"; help?: string }
   /** Checkpoints of this campaign (the editor shows a multi-select). */
   | { key: string; label: string; kind: "checkpoints"; help?: string }
-  /** One of the organization's customer segments (the editor shows a picker). */
-  | { key: string; label: string; kind: "segment"; help?: string }
+  /**
+   * One of the organization's customer segments (the editor shows a picker). `managedOnly`:
+   * only segments filled by journeys; `optional`: "None" is allowed (stored as "").
+   */
+  | {
+      key: string;
+      label: string;
+      kind: "segment";
+      help?: string;
+      managedOnly?: boolean;
+      optional?: boolean;
+    }
   /** A/B test variants: 2–4 rows of label and weight. */
-  | { key: string; label: string; kind: "variants"; help?: string };
+  | { key: string; label: string; kind: "variants"; help?: string }
+  /** AI decision paths: 2–4 rows of name and description. */
+  | { key: string; label: string; kind: "ai_options"; help?: string }
+  /** AI message versions: 2–4 rows of name, subject or title, and text. */
+  | { key: string; label: string; kind: "message_variants"; help?: string }
+  /** The option or version an AI step falls back to (a select over them). */
+  | { key: string; label: string; kind: "ai_fallback"; help?: string };
 
 export interface PortDefinition {
   id: string;
@@ -98,7 +114,7 @@ export interface LiveNodeDefinition<S extends z.ZodType = z.ZodType> extends Bas
 export interface PlannedNodeDefinition extends BaseDefinition {
   availability: "planned";
   /** Delivery phase from docs/CAMPAIGN_FLOWS.md. */
-  phase: 2 | 3 | 4 | 5 | 6;
+  phase: 2 | 3 | 4 | 5 | 6 | 7;
 }
 
 export type NodeDefinition = LiveNodeDefinition | PlannedNodeDefinition;

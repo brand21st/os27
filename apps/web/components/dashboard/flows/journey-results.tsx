@@ -7,7 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/dashboard/api";
 import { useFlowSegmentStats, useFlowStats } from "@/lib/dashboard/flow-journeys";
-import { useCampaignFlow, type VariantCounts } from "@/lib/dashboard/flow-queries";
+import {
+  type AiOptionCounts,
+  useCampaignFlow,
+  type VariantCounts,
+} from "@/lib/dashboard/flow-queries";
 import { cn } from "@/lib/utils";
 import { formatNumber } from "@/lib/dashboard/format";
 import { Panel } from "../overview/panels";
@@ -154,6 +158,7 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
         </ul>
       )}
       {total > 0 && <AbTests graph={graph} variants={s.variants ?? {}} />}
+      {total > 0 && <AiSteps graph={graph} ai={s.ai ?? {}} />}
       {total > 0 && <BySegment campaignId={campaignId} />}
       <p className="mt-3 text-xs text-muted-foreground">
         {demo
@@ -252,6 +257,85 @@ function AbTests({
             </tbody>
           </table>
           <p className="mt-2 text-xs text-muted-foreground">{t.cmp.message}</p>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** Each AI step: how often each approved option was taken, and how often the fallback was used. */
+function AiSteps({
+  graph,
+  ai,
+}: {
+  graph: FlowGraph;
+  ai: Record<string, Record<string, AiOptionCounts>>;
+}) {
+  const steps = graph.nodes
+    .filter((n) => n.type === "ai.decision" || n.type === "ai.personalization")
+    .map((n) => {
+      const list =
+        ((n.type === "ai.decision" ? n.config.options : n.config.variants) as
+          { label: string }[] | undefined) ?? [];
+      const counts = ai[n.id] ?? {};
+      const rows = list.map((o, i) => {
+        const c = counts[VARIANT_IDS[i]!];
+        return {
+          id: VARIANT_IDS[i]!,
+          label: o.label,
+          entered: c?.entered ?? 0,
+          completed: c?.completed ?? 0,
+          byAi: c?.byAi ?? 0,
+        };
+      });
+      const entered = rows.reduce((a, r) => a + r.entered, 0);
+      const byAi = rows.reduce((a, r) => a + r.byAi, 0);
+      return { id: n.id, name: stepName(graph, n.id), rows, entered, fallbacks: entered - byAi };
+    });
+  if (steps.length === 0) return null;
+  return (
+    <section className="mt-5 space-y-3" aria-label="AI steps">
+      <h3 className="text-sm font-medium">AI steps</h3>
+      {steps.map((t) => (
+        <div key={t.id} className="rounded-lg border p-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate text-sm font-medium">{t.name}</p>
+            {t.entered > 0 ? (
+              <span className="shrink-0 text-[11px] text-muted-foreground">
+                Fallback used {formatNumber(t.fallbacks)} of {formatNumber(t.entered)}
+              </span>
+            ) : null}
+          </div>
+          {t.entered === 0 ? (
+            <p className="mt-2 text-xs text-muted-foreground">No journeys have reached it yet.</p>
+          ) : (
+            <table className="mt-2 w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-muted-foreground">
+                  <th className="font-normal">Option</th>
+                  <th className="text-right font-normal">Journeys</th>
+                  <th className="text-right font-normal">Completed</th>
+                </tr>
+              </thead>
+              <tbody className="tabular">
+                {t.rows.map((r) => (
+                  <tr key={r.id}>
+                    <td className="py-0.5">{r.label}</td>
+                    <td className="text-right">{formatNumber(r.entered)}</td>
+                    <td className="text-right">
+                      {formatNumber(r.completed)}{" "}
+                      <span className="text-xs text-muted-foreground">
+                        {pct(r.completed, r.entered)}%
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <p className="mt-2 text-xs text-muted-foreground">
+            The AI picks between the options you wrote; open a journey to see its reason.
+          </p>
         </div>
       ))}
     </section>

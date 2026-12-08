@@ -48,7 +48,11 @@ export interface FlowStats {
   rewards: Record<string, RewardCounts>;
   /** A/B test steps: journeys per variant path and how many of them completed. */
   variants?: Record<string, Record<string, VariantCounts>>;
+  /** AI steps: per option, journeys that took it, completions, and how many the AI chose. */
+  ai?: Record<string, Record<string, AiOptionCounts>>;
 }
+
+export type AiOptionCounts = { entered: number; completed: number; byAi: number };
 
 export type VariantCounts = { entered: number; completed: number };
 

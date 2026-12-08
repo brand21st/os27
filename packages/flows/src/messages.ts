@@ -2,20 +2,26 @@
 // sent (consent, opt-out, contact details) is decided in the database, and the worker renders
 // and delivers it through a provider.
 
-export const MESSAGE_CHANNELS = ["email", "sms", "whatsapp"] as const;
+export const MESSAGE_CHANNELS = ["email", "sms", "whatsapp", "push"] as const;
 export type MessageChannel = (typeof MESSAGE_CHANNELS)[number];
 
-/** The consent purpose each channel needs. */
-export const MESSAGE_CONSENT: Record<MessageChannel, string> = {
+/**
+ * The consent purpose each channel needs. Push has none: the customer's own browser
+ * subscription (turned on by them, revocable at any time) is the opt-in (phase 6).
+ */
+export const MESSAGE_CONSENT: Record<MessageChannel, string | null> = {
   email: "marketing_email",
   sms: "marketing_sms",
   whatsapp: "marketing_whatsapp",
+  push: null,
 };
 
 export type OutgoingMessage =
   | { channel: "email"; subject: string; body: string }
   | { channel: "sms"; body: string }
-  | { channel: "whatsapp"; template: string; language: string; variables: string[] };
+  | { channel: "whatsapp"; template: string; language: string; variables: string[] }
+  /** `url`: a path in the web app ("/me") or an https link opened when the notification is tapped. */
+  | { channel: "push"; title: string; body: string; url?: string };
 
 /** Placeholders organisers may use in message text. */
 export const MESSAGE_PLACEHOLDERS = ["name", "campaign"] as const;
@@ -40,7 +46,15 @@ export function fillPlaceholders(text: string, vars: MessageVariables): string {
 export type RenderedMessage =
   | { channel: "email"; subject: string; text: string; unsubscribeUrl: string }
   | { channel: "sms"; text: string }
-  | { channel: "whatsapp"; template: string; language: string; variables: string[] };
+  | { channel: "whatsapp"; template: string; language: string; variables: string[] }
+  | { channel: "push"; title: string; body: string; url: string; unsubscribeUrl: string };
+
+/** Where a push notification opens: an https link as is, a path on the web app, else `/me`. */
+export function pushTarget(url: string | undefined, webBase: string): string {
+  if (url && /^https:\/\//i.test(url)) return url;
+  const path = url && url.startsWith("/") && !url.startsWith("//") ? url : "/me";
+  return new URL(path, webBase).toString();
+}
 
 export function renderMessage(
   message: OutgoingMessage,
@@ -67,6 +81,15 @@ export function renderMessage(
         template: message.template,
         language: message.language,
         variables: message.variables.map((v) => fillPlaceholders(v, vars)),
+      };
+    case "push":
+      // The opt-out link becomes a "Turn off" action on the notification.
+      return {
+        channel: "push",
+        title: fillPlaceholders(message.title, vars),
+        body: fillPlaceholders(message.body, vars),
+        url: pushTarget(message.url, new URL(unsubscribeUrl).origin),
+        unsubscribeUrl,
       };
   }
 }

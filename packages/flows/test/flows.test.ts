@@ -41,7 +41,7 @@ const NOW = new Date("2027-01-15T10:00:00Z");
 describe("registry", () => {
   it("lists live and planned nodes, with every brief category covered", () => {
     const entries = catalogue(defaultRegistry);
-    expect(entries.filter((e) => e.availability === "live").length).toBe(21);
+    expect(entries.filter((e) => e.availability === "live").length).toBe(26);
     const categories = new Set(entries.map((e) => e.category));
     expect(categories.size).toBe(10);
     expect(entries.every((e) => e.availability === "live" || e.phase)).toBe(true);
@@ -49,6 +49,7 @@ describe("registry", () => {
 
   it("knows which events the engine has to route", () => {
     expect([...defaultRegistry.eventTypes()].sort()).toEqual([
+      "flow.ai_decided",
       "participation.created",
       "visit.verified",
     ]);
@@ -154,7 +155,7 @@ describe("validateFlow", () => {
     const g = starterFlow();
     g.nodes.push({
       id: "wa",
-      type: "communication.push",
+      type: "ai.segmentation",
       typeVersion: 1,
       position: { x: 0, y: 0 },
       config: {},
@@ -434,7 +435,7 @@ describe("advanceRun — other nodes", () => {
       schemaVersion: 1,
       nodes: [
         { id: "t", type: "trigger.customer_registered", typeVersion: 1, position: pos, config: {} },
-        { id: "wa", type: "communication.push", typeVersion: 1, position: pos, config: {} },
+        { id: "wa", type: "ai.segmentation", typeVersion: 1, position: pos, config: {} },
       ],
       edges: [{ id: "1", source: "t", sourcePort: "out", target: "wa" }],
     };

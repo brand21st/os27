@@ -67,6 +67,8 @@ export const DOMAIN_ERROR_STATUS: Record<string, number> = {
   ALREADY_REPLAYED: 409,
   EVENT_GONE: 410,
   INVALID_RANGE: 422,
+  // Campaign flows, phase 6
+  PUSH_NOT_A_CUSTOMER: 403,
 };
 
 /** Splits `CODE: message`. Returns null for other messages. */

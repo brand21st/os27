@@ -163,6 +163,8 @@ export const customerSegments = pgTable("customer_segments", {
   description: text("description"),
   definition: jsonb("definition").notNull(),
   status: text("status").notNull().default("active"),
+  /** Phase 6: "rules" (matched by `definition`) or "managed" (members added by journeys). */
+  kind: text("kind").notNull().default("rules"),
   createdBy: uuid("created_by"),
   createdAt,
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -194,4 +196,66 @@ export const flowRecommendations = pgTable(
     createdAt,
   },
   (t) => [index("flow_recommendations_campaign_idx").on(t.organizationId, t.campaignId)],
+);
+
+// Phase 6 (20261210090000_flows-phase6.sql): members of managed segments, browser push
+// subscriptions, and the choices AI steps made.
+export const customerSegmentMembers = pgTable(
+  "customer_segment_members",
+  {
+    organizationId: uuid("organization_id").notNull(),
+    segmentId: uuid("segment_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    runId: uuid("run_id"),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.segmentId, t.customerId] }),
+    index("customer_segment_members_customer_idx").on(t.organizationId, t.customerId),
+  ],
+);
+
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    endpoint: text("endpoint").notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    userAgent: text("user_agent"),
+    createdAt,
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSentAt: timestamp("last_sent_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokeReason: text("revoke_reason"),
+  },
+  (t) => [unique("push_subscriptions_endpoint_key").on(t.organizationId, t.endpoint)],
+);
+
+export const flowAiDecisions = pgTable(
+  "flow_ai_decisions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    runId: uuid("run_id").notNull(),
+    nodeId: text("node_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    step: text("step").notNull(),
+    options: text("options").array().notNull(),
+    status: text("status").notNull().default("queued"),
+    choice: text("choice"),
+    reason: text("reason"),
+    fallbackReason: text("fallback_reason"),
+    model: text("model"),
+    /** What the AI was shown: counts, tags, segment names and reachable channels only. */
+    facts: jsonb("facts"),
+    attempts: integer("attempts").notNull().default(0),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    createdAt,
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+  },
+  (t) => [unique("flow_ai_decisions_run_node_key").on(t.runId, t.nodeId)],
 );

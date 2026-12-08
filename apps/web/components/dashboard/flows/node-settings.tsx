@@ -9,6 +9,12 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { StepIcon } from "./flow-icons";
 import { CATEGORY_STYLE, def, portsOf, type StepNode } from "./flow-model";
+import {
+  AiFallbackPicker,
+  AiOptionsEditor,
+  MessageVariantsEditor,
+  withFallback,
+} from "./ai-step-editors";
 import { CheckpointPicker, RewardPicker, SegmentPicker, VariantsEditor } from "./step-pickers";
 
 const selectClass =
@@ -99,9 +105,11 @@ export function NodeSettings({
               campaignId={campaignId}
               field={f}
               value={node.data.config[f.key]}
+              config={node.data.config}
               issue={fieldIssue(f.key)}
               disabled={readOnly}
               onChange={(v) => set(f.key, v)}
+              onConfig={(config) => onChange({ config })}
             />
           ))}
 
@@ -165,16 +173,21 @@ function Field({
   campaignId,
   field,
   value,
+  config,
   issue,
   disabled,
   onChange,
+  onConfig,
 }: {
   campaignId: string;
   field: ConfigField;
   value: unknown;
+  /** The whole step config, for fields that depend on others (the AI fallback). */
+  config: Record<string, unknown>;
   issue?: FlowIssue;
   disabled: boolean;
   onChange: (v: unknown) => void;
+  onConfig: (config: Record<string, unknown>) => void;
 }) {
   const id = `field-${field.key}`;
   const invalid = issue?.level === "error";
@@ -303,12 +316,44 @@ function Field({
           value={value}
           invalid={invalid}
           disabled={disabled}
+          managedOnly={field.managedOnly}
+          optional={field.optional}
           onChange={onChange}
         />
       );
       break;
     case "variants":
       control = <VariantsEditor value={value} disabled={disabled} onChange={onChange} />;
+      break;
+    case "ai_options":
+      control = (
+        <AiOptionsEditor
+          value={value}
+          disabled={disabled}
+          onChange={(list) => onConfig(withFallback(config, "options", list))}
+        />
+      );
+      break;
+    case "message_variants":
+      control = (
+        <MessageVariantsEditor
+          value={value}
+          channel={config.channel === "email" || config.channel === "push" ? config.channel : "sms"}
+          disabled={disabled}
+          onChange={(list) => onConfig(withFallback(config, "variants", list))}
+        />
+      );
+      break;
+    case "ai_fallback":
+      control = (
+        <AiFallbackPicker
+          id={id}
+          config={config}
+          invalid={invalid}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      );
       break;
     case "rules":
       control = (

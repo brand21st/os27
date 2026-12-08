@@ -165,22 +165,33 @@ export function CheckpointPicker({
   );
 }
 
-/** One of the organization's active segments, for the segment condition. */
+/**
+ * One of the organization's active segments. `managedOnly`: only segments journeys fill (for
+ * steps that add or remove customers); `optional`: "None" is a valid choice.
+ */
 export function SegmentPicker({
   id,
   value,
   invalid,
   disabled,
+  managedOnly = false,
+  optional = false,
   onChange,
 }: {
   id: string;
   value: unknown;
   invalid: boolean;
   disabled: boolean;
+  managedOnly?: boolean;
+  optional?: boolean;
   onChange: (v: string) => void;
 }) {
   const { canRead } = useSegmentAccess();
-  const segments = useSegments("active");
+  const all = useSegments("active");
+  const segments = {
+    ...all,
+    data: managedOnly ? all.data?.filter((s) => s.kind === "managed") : all.data,
+  };
   const current = typeof value === "string" ? value : "";
   const known = segments.data?.find((s) => s.id === current);
 
@@ -197,12 +208,12 @@ export function SegmentPicker({
   if (!segments.isPending && segments.data?.length === 0) {
     return (
       <p className="rounded-lg bg-muted p-2.5 text-xs text-muted-foreground">
-        No segments yet.{" "}
+        {managedOnly ? "No segments filled by journeys yet." : "No segments yet."}{" "}
         <Link
           href="/dashboard/customers/segments"
           className="font-medium text-foreground underline"
         >
-          Create a segment
+          Create {managedOnly ? "one (“Customers journeys add”)" : "a segment"}
         </Link>{" "}
         first, then pick it here.
       </p>
@@ -218,7 +229,9 @@ export function SegmentPicker({
         aria-invalid={invalid || undefined}
         onChange={(e) => onChange(e.target.value)}
       >
-        <option value="">{segments.isPending ? "Loading segments…" : "Choose a segment"}</option>
+        <option value="">
+          {segments.isPending ? "Loading segments…" : optional ? "None" : "Choose a segment"}
+        </option>
         {current && !known && !segments.isPending ? (
           <option value={current}>Archived or deleted segment</option>
         ) : null}
@@ -233,7 +246,9 @@ export function SegmentPicker({
         <p className="text-[11px] text-muted-foreground">{known.summary}.</p>
       ) : current && !segments.isPending ? (
         <p className="text-[11px] text-amber-700">
-          This segment is no longer active, so nobody matches it and journeys take the “No” path.
+          {managedOnly
+            ? "This segment is no longer active (or isn’t filled by journeys), so this step changes nothing."
+            : "This segment is no longer active, so nobody matches it and journeys take the “No” path."}
         </p>
       ) : null}
     </>

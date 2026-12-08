@@ -245,7 +245,7 @@ describe("AI flow design", () => {
     const sent = fake.calls.at(-1)!;
     expect(sent.tool.name).toBe("submit_flow");
     expect(sent.system).toContain("engagement.shop_checkin");
-    expect(sent.system).not.toContain("communication.push");
+    expect(sent.system).not.toContain("ai.segmentation");
     expect(sent.messages[0]!.content).toContain('"name":"AI hunt"');
     expect(sent.messages[0]!.content).toContain("three shops");
     expect(sent.messages[0]!.content).not.toContain(location);
@@ -685,6 +685,156 @@ describe("segments and AI recommendations", () => {
     expect(res.json.error.code).toBe("AI_RATE_LIMITED");
     expect(fake.calls.length).toBe(calls);
     fake.queue = [];
+  });
+});
+
+describe("phase 6: managed segments and push", () => {
+  let pushOrg: string;
+  let pushLocation: string;
+  const as = (
+    method: "GET" | "POST" | "PUT" | "PATCH",
+    path: string,
+    who = "steward",
+    body?: unknown,
+    o: string | undefined = pushOrg,
+  ) => call(method, path, { as: who, ...(o && { org: o }), ...(body !== undefined && { body }) });
+  const subscription = (endpoint = "https://push.example/sub/1") => ({
+    endpoint,
+    keys: { p256dh: `B${"x".repeat(86)}`, auth: "a".repeat(22) },
+  });
+
+  beforeAll(async () => {
+    await createUser("steward");
+    await createUser("dina", "Dina Push");
+    await createUser("outsider");
+    pushOrg = (
+      await call("POST", "/organizations", {
+        as: "steward",
+        body: { name: "River Fest", slug: "push-fest" },
+      })
+    ).json.id;
+    const business = await as("POST", "/businesses", "steward", { name: "Ferry", slug: "ferry" });
+    pushLocation = (
+      await as("POST", "/locations", "steward", {
+        businessId: business.json.id,
+        name: "Ferry, Pier",
+        timezone: "UTC",
+      })
+    ).json.id;
+    // Dina is a customer of River Fest (she joined one of its campaigns earlier).
+    await admin.query(
+      "insert into public.customers (organization_id, user_id, display_name) values ($1, $2, 'Dina')",
+      [pushOrg, users.dina!.id],
+    );
+  });
+
+  it("creates managed segments that journeys fill, without rules", async () => {
+    const created = await as("POST", "/segments", "steward", { name: "VIP list", kind: "managed" });
+    expect(created.status).toBe(201);
+    expect(created.json).toMatchObject({
+      kind: "managed",
+      definition: null,
+      summary: "Customers added by journey steps",
+      size: 0,
+    });
+    // Managed segments take no rules; rule segments need them.
+    const withRules = await as("POST", "/segments", "steward", {
+      name: "Mixed",
+      kind: "managed",
+      definition: { match: "all", rules: [{ field: "verified_visits", op: "gte", value: 1 }] },
+    });
+    expect(withRules.status).toBe(400);
+    expect((await as("POST", "/segments", "steward", { name: "Empty" })).status).toBe(400);
+    const patch = await as("PATCH", `/segments/${created.json.id}`, "steward", {
+      definition: { match: "all", rules: [{ field: "verified_visits", op: "gte", value: 1 }] },
+    });
+    expect(patch.status).toBe(400);
+    expect(patch.json.error.code).toBe("SEGMENT_MANAGED");
+    expect(
+      (await as("PATCH", `/segments/${created.json.id}`, "steward", { name: "VIPs" })).json,
+    ).toMatchObject({ name: "VIPs", kind: "managed" });
+  });
+
+  it("lets customers turn notifications on and off per organization", async () => {
+    // Without VAPID keys the web app hides the option.
+    const cfg = await call("GET", "/public/push/config");
+    expect(cfg.json).toEqual({ available: false, publicKey: null });
+
+    expect(
+      (
+        await call("POST", "/me/push/subscriptions", {
+          body: { organizationId: pushOrg, subscription: subscription() },
+        })
+      ).status,
+    ).toBe(401);
+    const stranger = await as(
+      "POST",
+      "/me/push/subscriptions",
+      "outsider",
+      {
+        organizationId: pushOrg,
+        subscription: subscription(),
+      },
+      undefined,
+    );
+    expect(stranger.status).toBe(403);
+    expect(stranger.json.error.code).toBe("PUSH_NOT_A_CUSTOMER");
+    const insecure = await as(
+      "POST",
+      "/me/push/subscriptions",
+      "dina",
+      {
+        organizationId: pushOrg,
+        subscription: subscription("http://push.example/sub/1"),
+      },
+      undefined,
+    );
+    expect(insecure.status).toBe(400);
+
+    const on = await as(
+      "POST",
+      "/me/push/subscriptions",
+      "dina",
+      {
+        organizationId: pushOrg,
+        subscription: subscription(),
+      },
+      undefined,
+    );
+    expect(on.json).toEqual({ subscribed: true });
+    const status = (who: string) =>
+      as("POST", "/me/push/status", who, { endpoint: "https://push.example/sub/1" }, undefined);
+    expect((await status("dina")).json).toEqual({ organizationIds: [pushOrg] });
+    // Another user never sees someone else's subscriptions.
+    expect((await status("outsider")).json).toEqual({ organizationIds: [] });
+
+    const off = await as(
+      "POST",
+      "/me/push/subscriptions/remove",
+      "dina",
+      {
+        endpoint: "https://push.example/sub/1",
+      },
+      undefined,
+    );
+    expect(off.json).toEqual({ removed: 1 });
+    expect((await status("dina")).json).toEqual({ organizationIds: [] });
+  });
+
+  it("tells the flow-design AI which segments journeys can change", async () => {
+    const campaign = (
+      await as("POST", "/campaigns", "steward", {
+        config: config({ name: "River hunt", locationIds: [pushLocation] }),
+      })
+    ).json.id;
+    fake.queue.push(huntDraft);
+    const res = await as("POST", `/campaigns/${campaign}/flow/ai/generate`, "steward", {
+      brief: "Add regulars to the VIP list.",
+    });
+    expect(res.status).toBe(200);
+    const prompt = fake.calls.at(-1)!.messages[0]!.content;
+    expect(prompt).toContain('"managed":true');
+    expect(fake.calls.at(-1)!.system).toContain("ai.decision lets an AI pick one of");
   });
 });
 

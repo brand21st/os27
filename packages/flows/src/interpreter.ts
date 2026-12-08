@@ -72,7 +72,11 @@ export function advanceRun(
   if (!inputApplies(current, input, now)) return unchanged(current);
 
   const state: RunState = structuredClone(current);
-  const localFacts: ParticipantFacts = { ...facts, tags: [...facts.tags] };
+  const localFacts: ParticipantFacts = {
+    ...facts,
+    tags: [...facts.tags],
+    ...(facts.segments && { segments: [...facts.segments] }),
+  };
   const steps: FlowStep[] = [];
   const effects: FlowEffect[] = [];
   const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
@@ -95,6 +99,17 @@ export function advanceRun(
     state.nodeId = id;
     state.wait = null;
     steps.push({ nodeId: id, nodeType: type, outcome: "failed", detail: { reason, ...extra } });
+  };
+
+  // Effects also update the facts later steps see in this same pass.
+  const applyEffect = (e: FlowEffect) => {
+    effects.push(e);
+    if (e.kind === "award_points") localFacts.pointsBalance += e.points;
+    if (e.kind === "add_tag" && !localFacts.tags.includes(e.tag)) localFacts.tags.push(e.tag);
+    if (e.kind === "change_segment") {
+      const current = (localFacts.segments ?? []).filter((id) => id !== e.segmentId);
+      localFacts.segments = e.action === "add" ? [...current, e.segmentId] : current;
+    }
   };
 
   for (let executed = 0; ; executed++) {
@@ -139,6 +154,7 @@ export function advanceRun(
     state.stepCount += 1;
 
     if (result.kind === "wait") {
+      for (const e of result.effects ?? []) applyEffect(e);
       state.status = "waiting";
       state.nodeId = node.id;
       state.wait = result.wait;
@@ -166,11 +182,7 @@ export function advanceRun(
       break;
     }
 
-    for (const e of result.effects ?? []) {
-      effects.push(e);
-      if (e.kind === "award_points") localFacts.pointsBalance += e.points;
-      if (e.kind === "add_tag" && !localFacts.tags.includes(e.tag)) localFacts.tags.push(e.tag);
-    }
+    for (const e of result.effects ?? []) applyEffect(e);
     steps.push({
       nodeId: node.id,
       nodeType: node.type,

@@ -12,8 +12,10 @@ import {
   MAINTENANCE_QUEUE,
 } from "./consumers.js";
 import type { Env } from "./env.js";
+import { AiStepRunner, OpenRouterChooser } from "./ai-steps.js";
 import { FlowEngine } from "./flow-engine.js";
 import { LogSender, MessageDispatcher } from "./messages.js";
+import { WebPushSender } from "./push.js";
 import { OutboxRelay } from "./relay.js";
 
 export interface WorkerApp {
@@ -97,12 +99,41 @@ export function createWorkerApp(
 
   const flowEngine = new FlowEngine(db, log.child({ component: "flows" }));
   const messageLog = log.child({ component: "messages" });
+  const webPush =
+    env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY
+      ? new WebPushSender(
+          {
+            publicKey: env.VAPID_PUBLIC_KEY,
+            privateKey: env.VAPID_PRIVATE_KEY,
+            subject: env.VAPID_SUBJECT,
+          },
+          async (id) => {
+            await db.query("select public.engage_push_gone($1::uuid)", [id]);
+          },
+          messageLog,
+        )
+      : null;
   const messages =
     env.MESSAGE_SENDER === "off"
       ? null
       : new MessageDispatcher(db, new LogSender(messageLog), messageLog, {
           publicWebUrl: env.PUBLIC_WEB_URL,
+          ...(webPush && { channels: { push: webPush } }),
         });
+  const aiLog = log.child({ component: "ai-steps" });
+  const aiSteps = new AiStepRunner(
+    db,
+    env.OPENROUTER_API_KEY
+      ? new OpenRouterChooser(
+          env.OPENROUTER_API_KEY,
+          env.AI_STEP_MODEL,
+          env.AI_STEP_TIMEOUT_MS,
+          env.PUBLIC_WEB_URL,
+        )
+      : null,
+    aiLog,
+    { perOrgHour: env.AI_STEP_PER_ORG_HOUR },
+  );
   const workers: Worker[] = [];
   let server: Server | null = null;
 
@@ -159,6 +190,7 @@ export function createWorkerApp(
         if (job.name === "flow-messages") {
           return messages ? await messages.dispatch(env.MESSAGE_BATCH) : null;
         }
+        if (job.name === "flow-ai-steps") return await aiSteps.run(env.AI_STEP_BATCH);
         if (job.name === "flow-timers") {
           const moved = await flowEngine.processDue(env.FLOW_TIMER_BATCH);
           return { moved };
@@ -240,6 +272,11 @@ export function createWorkerApp(
         { every: env.FLOW_TIMER_MS },
         { name: "flow-timers", data: {} },
       );
+      await maintenance.upsertJobScheduler(
+        "flow-ai-steps",
+        { every: env.AI_STEP_INTERVAL_MS },
+        { name: "flow-ai-steps", data: {} },
+      );
       if (messages) {
         await maintenance.upsertJobScheduler(
           "flow-messages",
@@ -257,6 +294,8 @@ export function createWorkerApp(
           prefix,
           healthPort: env.HEALTH_PORT || null,
           messageSender: env.MESSAGE_SENDER,
+          webPush: !!webPush,
+          aiSteps: !!env.OPENROUTER_API_KEY,
         },
         "worker started",
       );

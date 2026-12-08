@@ -218,7 +218,7 @@ export function useRotateClaimToken() {
 }
 
 export interface UnsubscribeResult {
-  channel: "email" | "sms" | "whatsapp";
+  channel: "email" | "sms" | "whatsapp" | "push";
   organization: string;
   alreadyOptedOut: boolean;
 }

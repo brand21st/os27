@@ -29,6 +29,7 @@ export interface FlowInsightsData {
   >;
   rewards: Record<string, { unlocked: number; unavailable: number }>;
   variants?: Record<string, Record<string, { entered: number; completed: number }>>;
+  ai?: Record<string, Record<string, { entered: number; completed: number; byAi: number }>>;
 }
 
 export interface SegmentInsight {
@@ -164,6 +165,40 @@ export function buildMetrics(
     }
     add(`ab.${node.id}.confidence`, `A/B "${test}": confidence in the difference`, cmp.confidence);
     add(`ab.${node.id}.finding`, `A/B "${test}": comparison`, cmp.message);
+  }
+
+  // AI steps: how each approved option performs, and how often the fallback was used.
+  for (const node of graph.nodes) {
+    if (node.type !== "ai.decision" && node.type !== "ai.personalization") continue;
+    const counts = insights.ai?.[node.id] ?? {};
+    const list =
+      ((node.type === "ai.decision" ? node.config.options : node.config.variants) as
+        { label: string }[] | undefined) ?? [];
+    const step = stepLabel(graph, node.id);
+    let fallbacks = 0;
+    list.forEach((o, i) => {
+      const id = VARIANT_IDS[i]!;
+      const c = counts[id];
+      if (!c) return;
+      fallbacks += c.entered - c.byAi;
+      add(
+        `ai.${node.id}.${id}.journeys`,
+        `AI step "${step}", option "${o.label}": journeys`,
+        c.entered,
+      );
+      add(
+        `ai.${node.id}.${id}.completion_rate`,
+        `AI step "${step}", option "${o.label}": completion rate (%)`,
+        pct(c.completed, c.entered),
+      );
+    });
+    if (Object.keys(counts).length) {
+      add(
+        `ai.${node.id}.fallbacks`,
+        `AI step "${step}": fallback used instead of the AI`,
+        fallbacks,
+      );
+    }
   }
 
   for (const s of segments) {

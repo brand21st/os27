@@ -8,11 +8,21 @@ const Name = z
   .max(60, "Keep the name under 60 characters.");
 const Description = z.string().trim().max(300, "Keep it under 300 characters.");
 
-export const CreateSegmentBody = z.object({
-  name: Name,
-  description: Description.optional(),
-  definition: SegmentDefinition,
-});
+/**
+ * `rules`: customers matching the definition (checked when used). `managed`: no rules;
+ * journey steps add and remove customers (phase 6).
+ */
+export const CreateSegmentBody = z
+  .object({
+    name: Name,
+    description: Description.optional(),
+    kind: z.enum(["rules", "managed"]).default("rules"),
+    definition: SegmentDefinition.optional(),
+  })
+  .refine((b) => (b.kind === "rules") === (b.definition !== undefined), {
+    message: "Rule segments need rules; managed segments have none.",
+    path: ["definition"],
+  });
 export type CreateSegmentBody = z.infer<typeof CreateSegmentBody>;
 
 export const UpdateSegmentBody = z

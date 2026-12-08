@@ -1,6 +1,7 @@
 import type { NodeCategory } from "@engage/flows";
 import {
   Activity,
+  BellRing,
   BrainCircuit,
   CalendarClock,
   CircleCheck,
@@ -21,12 +22,15 @@ import {
   ShieldCheck,
   Sparkles,
   Split,
+  Shuffle,
   Store,
   Tag,
   Target,
   Trophy,
   UserPlus,
+  UserRoundPlus,
   Users,
+  Wand2,
   Workflow,
   Zap,
   Gift,
@@ -56,6 +60,11 @@ const BY_NAME: Record<string, LucideIcon> = {
   MessageCircle,
   Users,
   Split,
+  BellRing,
+  UserRoundPlus,
+  Shuffle,
+  BrainCircuit,
+  Wand2,
 };
 
 const BY_CATEGORY: Record<NodeCategory, LucideIcon> = {

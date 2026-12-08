@@ -83,3 +83,54 @@ describe("recommendation metrics", () => {
     expect(cappedConfidence({ ...rec, evidence: ["journeys.total"] }, tiny)).toBe("low");
   });
 });
+
+describe("AI step metrics", () => {
+  it("reports each approved option and how often the fallback was used", () => {
+    const g: FlowGraph = {
+      schemaVersion: 1,
+      nodes: [
+        node("join", "trigger.customer_registered"),
+        node(
+          "pick",
+          "ai.decision",
+          {
+            goal: "Bring them back.",
+            options: [
+              { label: "Bonus", description: "" },
+              { label: "Reminder", description: "" },
+            ],
+            fallback: "b",
+            waitMinutes: 5,
+          },
+          "Next offer",
+        ),
+      ],
+      edges: [],
+    };
+    const set = buildMetrics(
+      g,
+      {
+        journeys: { total: 40, active: 0, completed: 20, failed: 20 },
+        nodes: {},
+        messages: {},
+        rewards: {},
+        ai: {
+          pick: {
+            a: { entered: 30, completed: 18, byAi: 30 },
+            b: { entered: 10, completed: 2, byAi: 4 },
+          },
+        },
+      },
+      [],
+      [],
+    );
+    const byKey = Object.fromEntries(set.metrics.map((m) => [m.key, m]));
+    expect(byKey["ai.pick.a.journeys"]).toMatchObject({
+      label: 'AI step "Next offer", option "Bonus": journeys',
+      value: 30,
+    });
+    expect(byKey["ai.pick.a.completion_rate"]!.value).toBe(60);
+    expect(byKey["ai.pick.b.completion_rate"]!.value).toBe(20);
+    expect(byKey["ai.pick.fallbacks"]!.value).toBe(6);
+  });
+});

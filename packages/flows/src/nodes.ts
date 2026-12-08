@@ -6,8 +6,9 @@ import {
   type PortDefinition,
 } from "./registry.js";
 import { assignVariant, VARIANT_IDS } from "./experiments.js";
-import { MESSAGE_PLACEHOLDERS, unknownPlaceholders } from "./messages.js";
-import type { ExecContext, NodeResult, ParticipantFacts } from "./runtime.js";
+import { AI_DECIDED_EVENT } from "./ai-steps.js";
+import { MESSAGE_PLACEHOLDERS, type OutgoingMessage, unknownPlaceholders } from "./messages.js";
+import type { ExecContext, FlowEffect, NodeResult, ParticipantFacts } from "./runtime.js";
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -878,6 +879,431 @@ const abTest = live({
   },
 });
 
+/* ------------------------------------------------------------------ phase 6 */
+
+const PushConfig = z.object({
+  title: messageText(60),
+  body: messageText(200),
+  url: z
+    .string()
+    .trim()
+    .max(300)
+    .refine((u) => u === "" || /^https:\/\/\S+$/i.test(u) || /^\/(?!\/)\S*$/.test(u), {
+      message: "Use a page of this app (starting with /) or an https:// link.",
+    }),
+});
+
+const sendPush = live({
+  type: "communication.push",
+  category: "communication",
+  title: "Push notification",
+  description:
+    "Sends a browser notification to customers who turned notifications on for your organization (on their My rewards page). Everyone else carries on without it.",
+  icon: "BellRing",
+  version: 1,
+  schema: PushConfig,
+  defaults: {
+    title: "{{campaign}}",
+    body: "Hi {{name}}, your next reward is waiting.",
+    url: "",
+  },
+  fields: [
+    { key: "title", label: "Title", kind: "text", help: PLACEHOLDER_HELP },
+    { key: "body", label: "Message", kind: "text", multiline: true },
+    {
+      key: "url",
+      label: "Opens (optional)",
+      kind: "text",
+      placeholder: "/me",
+      help: "A page of this app such as /me, or an https:// link. Empty opens My rewards.",
+    },
+  ],
+  ports: () => OUT,
+  execute: (ctx: ExecContext<z.infer<typeof PushConfig>>) => ({
+    kind: "next",
+    port: "out",
+    detail: { channel: "push" },
+    effects: [
+      {
+        kind: "send_message",
+        nodeId: ctx.nodeId,
+        message: {
+          channel: "push",
+          title: ctx.config.title,
+          body: ctx.config.body,
+          ...(ctx.config.url && { url: ctx.config.url }),
+        },
+      },
+    ],
+  }),
+});
+
+const AddToSegmentConfig = z.object({
+  segmentId: z.uuid({ error: "Choose a managed segment." }).toLowerCase(),
+});
+
+const addToSegment = live({
+  type: "customer.segment",
+  category: "customer",
+  title: "Add to segment",
+  description:
+    "Adds the customer to one of your managed segments. Other steps and campaigns can then check it.",
+  icon: "UserRoundPlus",
+  version: 1,
+  schema: AddToSegmentConfig,
+  defaults: { segmentId: "" },
+  fields: [
+    {
+      key: "segmentId",
+      label: "Managed segment",
+      kind: "segment",
+      managedOnly: true,
+      help: "Managed segments are filled by journeys. Create them under Customers → Segments.",
+    },
+  ],
+  ports: () => OUT,
+  execute: (ctx: ExecContext<z.infer<typeof AddToSegmentConfig>>) => ({
+    kind: "next",
+    port: "out",
+    detail: { segmentId: ctx.config.segmentId, action: "add" },
+    effects: [
+      {
+        kind: "change_segment",
+        nodeId: ctx.nodeId,
+        segmentId: ctx.config.segmentId,
+        action: "add",
+      },
+    ],
+  }),
+});
+
+const optionalSegment = z.union([z.literal(""), z.uuid().toLowerCase()]);
+
+const ChangeSegmentConfig = z.object({
+  removeFrom: optionalSegment,
+  addTo: optionalSegment,
+});
+
+const changeSegment = live({
+  type: "automation.change_segment",
+  category: "automation",
+  title: "Change segment",
+  description:
+    "Moves the customer between managed segments: removes them from one, adds them to another, or both.",
+  icon: "Shuffle",
+  version: 1,
+  schema: ChangeSegmentConfig,
+  defaults: { removeFrom: "", addTo: "" },
+  fields: [
+    { key: "removeFrom", label: "Remove from", kind: "segment", managedOnly: true, optional: true },
+    { key: "addTo", label: "Add to", kind: "segment", managedOnly: true, optional: true },
+  ],
+  ports: () => OUT,
+  check: (c) => {
+    if (!c.removeFrom && !c.addTo) {
+      return [{ level: "error", message: "Choose a segment to remove from, add to, or both." }];
+    }
+    if (c.removeFrom && c.removeFrom === c.addTo) {
+      return [{ level: "error", message: "Remove from and Add to are the same segment." }];
+    }
+    return [];
+  },
+  execute: (ctx: ExecContext<z.infer<typeof ChangeSegmentConfig>>) => {
+    const effects: FlowEffect[] = [];
+    if (ctx.config.removeFrom) {
+      effects.push({
+        kind: "change_segment",
+        nodeId: ctx.nodeId,
+        segmentId: ctx.config.removeFrom,
+        action: "remove",
+      });
+    }
+    if (ctx.config.addTo) {
+      effects.push({
+        kind: "change_segment",
+        nodeId: ctx.nodeId,
+        segmentId: ctx.config.addTo,
+        action: "add",
+      });
+    }
+    return {
+      kind: "next",
+      port: "out",
+      detail: { removeFrom: ctx.config.removeFrom || null, addTo: ctx.config.addTo || null },
+      effects,
+    };
+  },
+});
+
+const aiGoal = z.string().trim().min(10, "Describe the goal in a sentence.").max(300);
+const aiFallback = z.enum(VARIANT_IDS);
+const aiWaitMinutes = z.number().int().min(1).max(60);
+
+const AiOption = z.object({
+  label: z.string().trim().min(1, "Name the option.").max(40),
+  description: z.string().trim().max(200),
+});
+
+const AiDecisionConfig = z.object({
+  goal: aiGoal,
+  options: z.array(AiOption).min(2, "Give the AI at least two options.").max(VARIANT_IDS.length),
+  fallback: aiFallback,
+  waitMinutes: aiWaitMinutes,
+});
+
+type Issue = { level: "error" | "warning"; message: string };
+
+/** Shared checks: distinct option names and a fallback that exists. */
+function aiOptionIssues(labels: string[], fallback: string): Issue[] {
+  const issues: Issue[] = [];
+  const lower = labels.map((l) => l.toLowerCase());
+  if (new Set(lower).size !== lower.length) {
+    issues.push({ level: "error", message: "Give each option a different name." });
+  }
+  if (VARIANT_IDS.indexOf(fallback as (typeof VARIANT_IDS)[number]) >= labels.length) {
+    issues.push({ level: "error", message: "The fallback must be one of the options." });
+  }
+  return issues;
+}
+
+const optionIndex = (id: string) => VARIANT_IDS.indexOf(id as (typeof VARIANT_IDS)[number]);
+
+/**
+ * The request/answer cycle both AI steps share: on entry ask and wait; on the answer use the
+ * choice; on an unusable answer, or when time runs out, use the organiser's fallback.
+ */
+function aiStep(
+  ctx: ExecContext<{ waitMinutes: number; fallback: string }>,
+  step: "decision" | "personalization",
+  optionCount: number,
+  choose: (id: string, detail: Record<string, unknown>) => NodeResult,
+): NodeResult {
+  const ids: string[] = VARIANT_IDS.slice(0, optionCount);
+  if (ctx.input.kind === "enter") {
+    return {
+      kind: "wait",
+      wait: {
+        kind: "event",
+        eventTypes: [AI_DECIDED_EVENT],
+        timeoutAt: new Date(ctx.now.getTime() + ctx.config.waitMinutes * 60_000).toISOString(),
+      },
+      effects: [{ kind: "request_ai", nodeId: ctx.nodeId, step, options: ids }],
+      detail: { asked: "ai" },
+    };
+  }
+  if (ctx.input.kind === "timer") {
+    return choose(ctx.config.fallback, {
+      option: ctx.config.fallback,
+      by: "fallback",
+      fallbackReason: "timeout",
+    });
+  }
+  const m = ctx.input.event.metadata;
+  if (m.nodeId !== ctx.nodeId) {
+    return { kind: "wait", wait: ctx.wait!, detail: { ignored: ctx.input.event.id } };
+  }
+  const choice = typeof m.choice === "string" ? m.choice : null;
+  if (choice && ids.includes(choice)) {
+    return choose(choice, {
+      option: choice,
+      by: "ai",
+      ...(typeof m.reason === "string" && { reason: m.reason }),
+      ...(typeof m.model === "string" && { model: m.model }),
+    });
+  }
+  return choose(ctx.config.fallback, {
+    option: ctx.config.fallback,
+    by: "fallback",
+    fallbackReason: typeof m.fallbackReason === "string" ? m.fallbackReason : "invalid_answer",
+  });
+}
+
+const aiDecision = live({
+  type: "ai.decision",
+  category: "ai",
+  title: "AI decision",
+  description:
+    "The AI picks one of the paths you wrote for each customer, from counts, tags and segments only (never names or contact details). If it can't answer in time, the fallback path is used.",
+  icon: "BrainCircuit",
+  version: 1,
+  schema: AiDecisionConfig,
+  defaults: {
+    goal: "Bring the customer back for another visit.",
+    options: [
+      { label: "Bonus points", description: "Offer extra points for the next visit." },
+      { label: "Reminder", description: "A friendly reminder without an offer." },
+    ],
+    fallback: "a",
+    waitMinutes: 5,
+  },
+  fields: [
+    {
+      key: "goal",
+      label: "Goal",
+      kind: "text",
+      multiline: true,
+      help: "What the AI should aim for when it chooses.",
+    },
+    {
+      key: "options",
+      label: "Paths the AI can choose",
+      kind: "ai_options",
+      help: "2–4 paths; each becomes an output to connect. The AI sees their names and descriptions.",
+    },
+    {
+      key: "fallback",
+      label: "Fallback path",
+      kind: "ai_fallback",
+      help: "Used when AI isn't set up, is busy, gives an unusable answer or takes too long.",
+    },
+    { key: "waitMinutes", label: "Wait for the AI (minutes)", kind: "number", min: 1, max: 60 },
+  ],
+  ports: (c) => c.options.map((o, i) => ({ id: VARIANT_IDS[i]!, label: o.label })),
+  listensTo: [AI_DECIDED_EVENT],
+  check: (c) =>
+    aiOptionIssues(
+      c.options.map((o) => o.label),
+      c.fallback,
+    ),
+  execute: (ctx: ExecContext<z.infer<typeof AiDecisionConfig>>) =>
+    aiStep(ctx, "decision", ctx.config.options.length, (id, detail) => ({
+      kind: "next",
+      port: id,
+      detail: { ...detail, choice: ctx.config.options[optionIndex(id)]?.label },
+    })),
+});
+
+const AiVariant = z.object({
+  label: z.string().trim().min(1, "Name the version.").max(40),
+  /** Email subject or push title; unused for SMS. */
+  subject: z.string().trim().max(120),
+  body: z.string().trim().min(1, "Write the message.").max(2000),
+});
+
+export const personalisedChannels = ["sms", "email", "push"] as const;
+
+const AiPersonalizationConfig = z.object({
+  goal: aiGoal,
+  channel: z.enum(personalisedChannels),
+  variants: z.array(AiVariant).min(2, "Write at least two versions.").max(VARIANT_IDS.length),
+  fallback: aiFallback,
+  waitMinutes: aiWaitMinutes,
+});
+type AiPersonalizationConfig = z.infer<typeof AiPersonalizationConfig>;
+
+/** Per-channel limits: email needs a subject, push a title (both in `subject`). */
+function variantIssues(c: AiPersonalizationConfig): Issue[] {
+  const issues: Issue[] = [];
+  const max = { email: 2000, sms: 300, push: 200 }[c.channel];
+  const allowed = MESSAGE_PLACEHOLDERS.map((p) => `{{${p}}}`).join(" and ");
+  c.variants.forEach((v, i) => {
+    const name = v.label || `Version ${i + 1}`;
+    if (v.body.length > max) {
+      issues.push({
+        level: "error",
+        message: `${name}: keep the message under ${max} characters.`,
+      });
+    }
+    if (c.channel !== "sms" && !v.subject) {
+      issues.push({
+        level: "error",
+        message: `${name}: add a ${c.channel === "email" ? "subject" : "title"}.`,
+      });
+    }
+    if (c.channel === "push" && v.subject.length > 60) {
+      issues.push({ level: "error", message: `${name}: keep the title under 60 characters.` });
+    }
+    if (unknownPlaceholders(`${v.subject} ${v.body}`).length) {
+      issues.push({ level: "error", message: `${name}: only ${allowed} can be used.` });
+    }
+  });
+  return issues;
+}
+
+function variantMessage(c: AiPersonalizationConfig, id: string): OutgoingMessage {
+  const v = c.variants[optionIndex(id)] ?? c.variants[0]!;
+  if (c.channel === "email") return { channel: "email", subject: v.subject, body: v.body };
+  if (c.channel === "push") return { channel: "push", title: v.subject, body: v.body };
+  return { channel: "sms", body: v.body };
+}
+
+const aiPersonalization = live({
+  type: "ai.personalization",
+  category: "ai",
+  title: "AI personalised message",
+  description:
+    "You write 2–4 versions of a message; the AI picks the one that suits each customer, from counts, tags and segments only. It never writes or changes the text. Consent rules apply as for any message.",
+  icon: "Wand2",
+  version: 1,
+  schema: AiPersonalizationConfig,
+  defaults: {
+    goal: "Get the customer to visit one more shop.",
+    channel: "sms",
+    variants: [
+      {
+        label: "Points",
+        subject: "",
+        body: "Hi {{name}}, earn bonus points at {{campaign}} today.",
+      },
+      {
+        label: "Reward",
+        subject: "",
+        body: "Hi {{name}}, one more visit unlocks your {{campaign}} reward.",
+      },
+    ],
+    fallback: "a",
+    waitMinutes: 5,
+  },
+  fields: [
+    { key: "goal", label: "Goal", kind: "text", multiline: true },
+    {
+      key: "channel",
+      label: "Send as",
+      kind: "select",
+      options: [
+        { value: "sms", label: "SMS" },
+        { value: "email", label: "Email" },
+        { value: "push", label: "Push notification" },
+      ],
+    },
+    {
+      key: "variants",
+      label: "Message versions",
+      kind: "message_variants",
+      help: `The AI chooses one; it never edits them. ${PLACEHOLDER_HELP}`,
+    },
+    {
+      key: "fallback",
+      label: "Fallback version",
+      kind: "ai_fallback",
+      help: "Sent when AI isn't set up, is busy, gives an unusable answer or takes too long.",
+    },
+    { key: "waitMinutes", label: "Wait for the AI (minutes)", kind: "number", min: 1, max: 60 },
+  ],
+  ports: () => OUT,
+  listensTo: [AI_DECIDED_EVENT],
+  check: (c) => [
+    ...aiOptionIssues(
+      c.variants.map((v) => v.label),
+      c.fallback,
+    ),
+    ...variantIssues(c),
+  ],
+  execute: (ctx: ExecContext<AiPersonalizationConfig>) =>
+    aiStep(ctx, "personalization", ctx.config.variants.length, (id, detail) => ({
+      kind: "next",
+      port: "out",
+      detail: {
+        ...detail,
+        channel: ctx.config.channel,
+        version: ctx.config.variants[optionIndex(id)]?.label,
+      },
+      effects: [
+        { kind: "send_message", nodeId: ctx.nodeId, message: variantMessage(ctx.config, id) },
+      ],
+    })),
+});
+
 /* ------------------------------------------------------------------ roadmap */
 
 type Planned = Omit<PlannedNodeDefinition, "availability">;
@@ -979,14 +1405,6 @@ const planned: Planned[] = [
     description: "Updates profile fields.",
     icon: "IdCard",
     phase: 3,
-  },
-  {
-    type: "customer.segment",
-    category: "customer",
-    title: "Customer segment",
-    description: "Adds the customer to a segment.",
-    icon: "Users",
-    phase: 6,
   },
   // Engagement
   {
@@ -1128,14 +1546,6 @@ const planned: Planned[] = [
     phase: 3,
   },
   // Messages
-  {
-    type: "communication.push",
-    category: "communication",
-    title: "Push notification",
-    description: "Sends a web push notification.",
-    icon: "Bell",
-    phase: 6,
-  },
   // Automation
   {
     type: "automation.schedule",
@@ -1162,14 +1572,6 @@ const planned: Planned[] = [
     phase: 4,
   },
   {
-    type: "automation.change_segment",
-    category: "automation",
-    title: "Change segment",
-    description: "Moves the customer to another segment.",
-    icon: "Shuffle",
-    phase: 6,
-  },
-  {
     type: "automation.unique_code",
     category: "automation",
     title: "Generate code",
@@ -1184,23 +1586,7 @@ const planned: Planned[] = [
     title: "AI segmentation",
     description: "Groups customers by behaviour.",
     icon: "Sparkles",
-    phase: 6,
-  },
-  {
-    type: "ai.personalization",
-    category: "ai",
-    title: "AI personalisation",
-    description: "Tailors a message to the customer.",
-    icon: "Wand2",
-    phase: 6,
-  },
-  {
-    type: "ai.decision",
-    category: "ai",
-    title: "AI decision",
-    description: "Chooses a path from approved options.",
-    icon: "BrainCircuit",
-    phase: 6,
+    phase: 7,
   },
   {
     type: "ai.content",
@@ -1216,7 +1602,7 @@ const planned: Planned[] = [
     title: "AI recommendation",
     description: "Suggests the next best offer.",
     icon: "Lightbulb",
-    phase: 6,
+    phase: 7,
   },
   // Analytics
   {
@@ -1270,6 +1656,11 @@ export function createDefaultRegistry(): NodeRegistry {
     sendWhatsapp,
     segmentCondition,
     abTest,
+    sendPush,
+    addToSegment,
+    changeSegment,
+    aiDecision,
+    aiPersonalization,
   ]) {
     registry.register(def);
   }

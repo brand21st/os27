@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Inject,
@@ -32,11 +33,13 @@ export interface SegmentView {
   id: string;
   name: string;
   description: string | null;
-  definition: SegmentDefinition;
+  /** `managed`: filled by journey steps; `definition` is null. */
+  kind: "rules" | "managed";
+  definition: SegmentDefinition | null;
   /** The rules in one plain sentence. */
   summary: string;
   status: "active" | "archived";
-  /** Customers matching now (active segments only). */
+  /** Customers matching now, or members of a managed segment (active segments only). */
   size: number | null;
   createdAt: string;
   updatedAt: string;
@@ -102,7 +105,8 @@ export class SegmentsService {
             organizationId: tenant.organizationId,
             name: body.name,
             description: body.description || null,
-            definition: body.definition,
+            kind: body.kind,
+            definition: body.definition ?? {},
             createdBy: user.id,
           })
           .returning();
@@ -111,7 +115,7 @@ export class SegmentsService {
           type: "segment.created",
           targetType: "customer_segment",
           targetId: row!.id,
-          eventMetadata: { rules: body.definition.rules.length },
+          eventMetadata: { kind: body.kind, rules: body.definition?.rules.length ?? 0 },
         });
         const sizes = await this.sizes(tx, tenant);
         return toView(row!, sizes[row!.id] ?? null);
@@ -130,7 +134,13 @@ export class SegmentsService {
   ) {
     try {
       return await this.tx(user, tenant, async (tx) => {
-        await this.row(tx, tenant, id);
+        const current = await this.row(tx, tenant, id);
+        if (current.kind === "managed" && body.definition !== undefined) {
+          throw new BadRequestException({
+            message: "Managed segments have no rules: journey steps add and remove customers.",
+            errorCode: "SEGMENT_MANAGED",
+          });
+        }
         const changes: Partial<typeof customerSegments.$inferInsert> = {};
         if (body.name !== undefined) changes.name = body.name;
         if (body.description !== undefined) changes.description = body.description || null;
@@ -206,20 +216,27 @@ export class SegmentsService {
 }
 
 function toView(row: SegmentRow, size: number | null): SegmentView {
+  const managed = row.kind === "managed";
   const parsed = SegmentDefinition.safeParse(row.definition);
-  const definition = parsed.success ? parsed.data : (row.definition as SegmentDefinition);
   return {
     id: row.id,
     name: row.name,
     description: row.description,
-    definition,
-    summary: parsed.success ? describeSegment(parsed.data) : "",
+    kind: managed ? "managed" : "rules",
+    definition: managed
+      ? null
+      : parsed.success
+        ? parsed.data
+        : (row.definition as SegmentDefinition),
+    summary: managed ? MANAGED_SUMMARY : parsed.success ? describeSegment(parsed.data) : "",
     status: row.status as SegmentView["status"],
     size,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
+
+export const MANAGED_SUMMARY = "Customers added by journey steps";
 
 const forbidden = () =>
   new ForbiddenException({

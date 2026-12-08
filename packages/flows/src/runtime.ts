@@ -76,7 +76,17 @@ export type FlowEffect =
   /** Issues an existing reward at no points cost, if it is available (checked in the database). */
   | { kind: "unlock_reward"; nodeId: string; rewardId: string }
   /** Queues a message; the database checks consent, opt-out and contact details first. */
-  | { kind: "send_message"; nodeId: string; message: OutgoingMessage };
+  | { kind: "send_message"; nodeId: string; message: OutgoingMessage }
+  /**
+   * Adds the customer to, or removes them from, a managed segment (phase 6). The database
+   * ignores segments that aren't the organization's active managed segments.
+   */
+  | { kind: "change_segment"; nodeId: string; segmentId: string; action: "add" | "remove" }
+  /**
+   * Asks the worker for an AI choice between the step's approved options (phase 6). The answer
+   * comes back as a `flow.ai_decided` event the step is waiting for.
+   */
+  | { kind: "request_ai"; nodeId: string; step: "decision" | "personalization"; options: string[] };
 
 export type StepOutcome = "entered" | "passed" | "waiting" | "resumed" | "completed" | "failed";
 
@@ -115,6 +125,8 @@ export type NodeResult =
       kind: "wait";
       wait: WaitState;
       memory?: Record<string, unknown>;
+      /** Effects applied with the wait (e.g. the AI request a step then waits for). */
+      effects?: FlowEffect[];
       detail?: Record<string, unknown>;
     }
   | { kind: "end"; status: "completed" | "failed"; detail?: Record<string, unknown> };

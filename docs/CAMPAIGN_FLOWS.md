@@ -1,6 +1,6 @@
 # Campaign Flow Builder — plan and design
 
-Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5) and Phase 3 (rewards, consent and the participant's journey, §6, 2026-12-08) implemented on the same branch. Phases 4–5 not started.
+Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5), Phase 3 (rewards, consent and the participant's journey, §6), Phase 4 (messages, §7), Phase 5 (segments, A/B tests and AI recommendations, §8) and Phase 6 (push, managed segments and AI steps, §9, 2026-12-08) implemented on the same branch. `ai.segmentation` and `ai.recommendation` remain planned (phase 7).
 
 This plan is based on the code as it is today (M0–M8). It extends what exists instead of rebuilding it.
 
@@ -306,3 +306,68 @@ workspace with AI configured, so the panel is hidden in demo mode.
 **Not in this phase.** Push notifications, automatic segment changes (`automation.change_segment`)
 and the `ai.*` steps are phase 6. Segment membership isn't stored or tracked over time; results by
 segment use membership as of now. Recommendations are generated on request, not on a schedule.
+
+## 9. Phase 6: push notifications, managed segments and AI steps
+
+Migration `20261210090000_flows-phase6.sql` (additive; widens two check constraints). New live
+steps:
+
+| Step                    | Type                        | What it does                                                                                                                                       |
+| ----------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Notification            | `communication.push`        | Browser notification: title (≤ 60), text (≤ 200) and an optional link (https, or a path on the web app; default My rewards).                       |
+| Add to segment          | `customer.segment`          | Adds the customer to a managed segment.                                                                                                            |
+| Move between segments   | `automation.change_segment` | Removes the customer from one managed segment and/or adds them to another. Both empty, or the same segment twice, is an error.                     |
+| AI decision             | `ai.decision`               | The AI picks one of 2–4 paths the organiser wrote (name and description each). Paths are `a`–`d`; the fallback path is used whenever the AI can't. |
+| AI personalised message | `ai.personalization`        | The organiser writes 2–4 versions of an SMS, email or notification; the AI picks one. It never writes or edits text. Consent rules apply as usual. |
+
+**Managed segments.** A segment now has a `kind`: `rules` (as in phase 5) or `managed`, which has
+no rules (`definition = '{}'`). Only journey steps change a managed segment's members, stored in
+`customer_segment_members` with the run that added them. `change_segment` effects only touch active
+managed segments of the same organization; anything else is ignored. The run's `segments` fact
+combines rule matches and managed memberships (`engage_customer_segment_ids`), so a later
+`condition.segment` step sees the change, also within the same advance (the interpreter updates its
+local facts). Sizes and results by segment count managed members. The Segments page asks for the
+kind on creation and shows managed segments with a "Filled by journeys" badge and no rule builder;
+a managed segment's rules can't be set (400 `SEGMENT_MANAGED`).
+
+**Web push.** Customers turn notifications on per organization on **My rewards** (`/me`): the
+browser asks for permission, registers `/push-sw.js` and subscribes with the platform's VAPID public
+key; the API stores the subscription (`push_subscriptions`, endpoint and keys only, no user agent).
+The subscription is the opt-in, so push has no consent purpose; only customers of that organization
+can subscribe (403 `PUSH_NOT_A_CUSTOMER`). Turning the switch off, the notification's **Turn off**
+action (the one-click unsubscribe link) or the push service answering 404/410 revokes it. A push
+step sends to up to five active subscriptions of the customer; without one it is skipped as
+`no_contact`. The worker's `WebPushSender` signs with VAPID; delivery to any device counts as sent.
+Without VAPID keys push messages go to the default sender (`MESSAGE_SENDER=log` only logs them) and the web app hides the
+switch. Generate keys with `pnpm --filter @engage/worker vapid-keys`.
+
+**AI steps: the AI only chooses.** When a journey reaches an AI step, the step waits for the
+`flow.ai_decided` event and the database queues a `flow_ai_decisions` row with the option ids. The
+worker's `flow-ai-steps` job claims rows (lease, up to three attempts, per-organization hourly cap),
+builds the facts with `engage_flow_ai_facts` — counts, tags, segment names, consents and the step's
+goal and options; never names, contact details or ids — and asks OpenRouter to call
+`choose_option` with one of the given ids and a short reason. `parseAiChoice` rejects anything
+else. `engage_flow_ai_result` stores the outcome and emits `flow.ai_decided`; the journey resumes
+on that event. Every outcome is recorded with the model and reason, or a fallback reason:
+`not_configured`, `rate_limited`, `invalid_answer`, `error` or `timeout` (the step's own wait, 1–60
+minutes, also falls back). Requests for journeys that moved on are expired. The step's detail keeps
+`{option, by: ai|fallback, reason?, model?, fallbackReason?}`.
+
+**Results.** `engage_flow_insights` adds `ai`: per AI step and option, journeys that took it, how
+many completed and how many the AI chose (the rest were fallbacks). **Journey results** shows an
+"AI steps" table, the journey timeline shows "AI chose “Bonus”: <reason>" or the fallback and why,
+and AI recommendations get `ai.<node>.<option>.journeys`, `….completion_rate` and
+`ai.<node>.fallbacks` metrics. The flow-design assistant knows the new steps and only uses managed
+segments for segment changes.
+
+**Demo mode.** Demo journeys answer AI requests at once with a fixed pick per customer and step
+(reason "Demo: picked without AI…", model `demo`), every other demo customer has notifications on,
+and managed-segment members added by demo flows are kept in the browser so segment sizes update.
+
+**Configuration (worker).** `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`;
+`OPENROUTER_API_KEY`, `AI_STEP_MODEL` (default `anthropic/claude-haiku-5.5`),
+`AI_STEP_TIMEOUT_MS` (20000), `AI_STEP_PER_ORG_HOUR` (500), `AI_STEP_INTERVAL_MS` (5000),
+`AI_STEP_BATCH` (10). The API needs only `VAPID_PUBLIC_KEY` to offer push.
+
+**Not in this phase.** `ai.segmentation` and `ai.recommendation` (phase 7). No native mobile push.
+Quiet hours and per-customer frequency caps are still not built.

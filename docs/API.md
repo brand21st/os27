@@ -283,6 +283,19 @@ No sign-in.
 | Method and path            | Who    | Notes                                                                                                                                   |
 | -------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /public/unsubscribe` | Anyone | `{ token }` (64 hex) from a message link → `{ channel, organization, alreadyOptedOut }`. Unknown token: 404 `UNSUBSCRIBE_LINK_INVALID`. |
+| `GET /public/push/config`  | Anyone | `{ available, publicKey }`: whether web push is set up (`VAPID_PUBLIC_KEY`) and the key to subscribe with.                              |
+
+A push unsubscribe (`channel: "push"`) turns off notifications from that organization on every device.
+
+### Web push (phase 6)
+
+Signed in, no organization header. Endpoints travel in request bodies, never in URLs.
+
+| Method and path                      | Notes                                                                                                                                                       |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /me/push/subscriptions`        | `{ organizationId, subscription: { endpoint (https), keys: { p256dh, auth } } }` → `{ subscribed: true }`. Not a customer of it: 403 `PUSH_NOT_A_CUSTOMER`. |
+| `POST /me/push/subscriptions/remove` | `{ organizationId?, endpoint }` → `{ removed }`. Without `organizationId`, turns off every organization for that browser.                                   |
+| `POST /me/push/status`               | `{ endpoint }` → `{ organizationIds }`: organizations this browser gets notifications from.                                                                 |
 
 ### Participant's journey
 
@@ -312,13 +325,13 @@ Errors: 503 `AI_NOT_CONFIGURED` (no `OPENROUTER_API_KEY`), 503 `AI_UNAVAILABLE` 
 
 Organization header required. See [CAMPAIGN_FLOWS.md §8](CAMPAIGN_FLOWS.md). Responses never list who is in a segment.
 
-| Method and path          | Who                | Notes                                                                                                                                                                                |
-| ------------------------ | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /segments`          | Members            | Also needs `customers.read` or `campaigns.manage` (403 `SEGMENTS_FORBIDDEN`). `?status=active\|archived` → `{ segments }`: id, name, description, definition, summary, status, size. |
-| `GET /segments/:id`      | Members            | Same permission. One segment.                                                                                                                                                        |
-| `POST /segments/preview` | Members            | Same permission. `{ definition }` → `{ matching, total, summary }`. Saves nothing.                                                                                                   |
-| `POST /segments`         | `customers.manage` | `{ name, description?, definition }`. Rules outside the closed list: 400. Name taken (case-insensitive, active segments): 409 `SEGMENT_NAME_TAKEN`.                                  |
-| `PATCH /segments/:id`    | `customers.manage` | Any of `name`, `description`, `definition`, `status` (`active` \| `archived`).                                                                                                       |
+| Method and path          | Who                | Notes                                                                                                                                                                                                                                                                                 |
+| ------------------------ | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /segments`          | Members            | Also needs `customers.read` or `campaigns.manage` (403 `SEGMENTS_FORBIDDEN`). `?status=active\|archived` → `{ segments }`: id, name, description, definition, summary, status, size.                                                                                                  |
+| `GET /segments/:id`      | Members            | Same permission. One segment.                                                                                                                                                                                                                                                         |
+| `POST /segments/preview` | Members            | Same permission. `{ definition }` → `{ matching, total, summary }`. Saves nothing.                                                                                                                                                                                                    |
+| `POST /segments`         | `customers.manage` | `{ name, description?, kind?, definition? }`. `kind` is `rules` (default; needs `definition`) or `managed` (filled by journey steps; no `definition`, shown as `null`). Rules outside the closed list: 400. Name taken (case-insensitive, active segments): 409 `SEGMENT_NAME_TAKEN`. |
+| `PATCH /segments/:id`    | `customers.manage` | Any of `name`, `description`, `definition`, `status` (`active` \| `archived`). A definition for a managed segment: 400 `SEGMENT_MANAGED`.                                                                                                                                             |
 
 ### Segment results and AI recommendations
 

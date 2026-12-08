@@ -63,6 +63,14 @@ export const envSchema = z
     AI_REQUESTS_PER_HOUR: z.coerce.number().int().min(1).max(10_000).default(30),
     /** Abort a model call after this long. */
     AI_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(300_000).default(90_000),
+    /**
+     * Web push public key (VAPID), the same as the worker's. Served to browsers so customers
+     * can turn notifications on; without it the web app hides the option.
+     */
+    VAPID_PUBLIC_KEY: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{80,100}$/)
+      .optional(),
   })
   .transform((env) => ({
     ...env,

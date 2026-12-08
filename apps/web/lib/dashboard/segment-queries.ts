@@ -20,11 +20,13 @@ export interface Segment {
   id: string;
   name: string;
   description: string | null;
-  definition: SegmentDefinition;
+  /** `managed`: no rules; journey steps add and remove customers (`definition` is null). */
+  kind: "rules" | "managed";
+  definition: SegmentDefinition | null;
   /** The rules in one plain sentence. */
   summary: string;
   status: "active" | "archived";
-  /** Customers matching now (active segments only). */
+  /** Customers matching now, or members of a managed segment (active segments only). */
   size: number | null;
   createdAt: string;
   updatedAt: string;
@@ -39,8 +41,13 @@ export interface SegmentPreview {
 export interface SegmentInput {
   name: string;
   description?: string | null;
-  definition: SegmentDefinition;
+  kind?: "rules" | "managed";
+  /** Rule segments only. */
+  definition?: SegmentDefinition;
 }
+
+/** Matches `MANAGED_SUMMARY` in apps/api/src/segments/segments.service.ts. */
+export const MANAGED_SUMMARY = "Customers added by journey steps";
 
 /* ---------- demo mode: segments live in this browser, matched against demo customers ---------- */
 
@@ -48,7 +55,9 @@ interface DemoSegment {
   id: string;
   name: string;
   description: string | null;
-  definition: SegmentDefinition;
+  /** Missing in segments saved before phase 6: those are rule segments. */
+  kind?: "rules" | "managed";
+  definition: SegmentDefinition | null;
   status: "active" | "archived";
   createdAt: string;
   updatedAt: string;
@@ -87,7 +96,16 @@ const SEED: Omit<DemoSegment, "id" | "createdAt" | "updatedAt">[] = [
     },
     status: "active",
   },
+  {
+    name: "VIP list",
+    description: "Filled by journey steps.",
+    kind: "managed",
+    definition: null,
+    status: "active",
+  },
 ];
+
+const isManaged = (s: DemoSegment) => s.kind === "managed" || !s.definition;
 
 function readDemo(orgId: string): DemoSegment[] {
   try {
@@ -131,6 +149,41 @@ export function demoProfile(c: CustomerSummary): CustomerProfile {
 
 const demoNow = () => new Date(DEMO_NOW);
 
+const managedKey = (orgId: string) => `engage-demo-managed-members:${orgId}`;
+
+/** Demo managed segments: members per campaign, as each demo flow's journeys left them. */
+export function saveDemoManagedMembers(
+  orgId: string,
+  campaignId: string,
+  added: Map<string, Set<string>>,
+) {
+  try {
+    const all = readDemoManagedMembers(orgId);
+    all[campaignId] = Object.fromEntries([...added].map(([id, set]) => [id, [...set]]));
+    window.localStorage.setItem(managedKey(orgId), JSON.stringify(all));
+  } catch {
+    // Storage full or unavailable: sizes just stay as they were.
+  }
+}
+
+function readDemoManagedMembers(orgId: string): Record<string, Record<string, string[]>> {
+  try {
+    const raw = window.localStorage.getItem(managedKey(orgId));
+    return raw ? (JSON.parse(raw) as Record<string, Record<string, string[]>>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Members of a demo managed segment: whoever any published demo flow added. */
+function managedMembers(orgId: string, segmentId: string) {
+  const ids = new Set<string>();
+  for (const bySegment of Object.values(readDemoManagedMembers(orgId))) {
+    for (const id of bySegment[segmentId] ?? []) ids.add(id);
+  }
+  return ids;
+}
+
 /** Active demo segments with each one's members (demo customer ids, as UUIDs). */
 export function demoSegmentMembers(orgId: string) {
   const customers = demoCustomers(orgId);
@@ -139,21 +192,34 @@ export function demoSegmentMembers(orgId: string) {
     .map((s) => ({
       id: s.id,
       name: s.name,
-      members: new Set(
-        customers
-          .filter((c) => segmentMatches(s.definition, demoProfile(c), demoNow()))
-          .map((c) => demoUuid(c.id)),
-      ),
+      managed: isManaged(s),
+      members: isManaged(s)
+        ? managedMembers(orgId, s.id)
+        : new Set(
+            customers
+              .filter((c) => segmentMatches(s.definition!, demoProfile(c), demoNow()))
+              .map((c) => demoUuid(c.id)),
+          ),
     }));
 }
 
 function demoView(orgId: string, s: DemoSegment): Segment {
+  const managed = isManaged(s);
   const size =
-    s.status === "active"
-      ? demoCustomers(orgId).filter((c) => segmentMatches(s.definition, demoProfile(c), demoNow()))
-          .length
-      : null;
-  return { ...s, summary: describeSegment(s.definition), size };
+    s.status !== "active"
+      ? null
+      : managed
+        ? managedMembers(orgId, s.id).size
+        : demoCustomers(orgId).filter((c) =>
+            segmentMatches(s.definition!, demoProfile(c), demoNow()),
+          ).length;
+  return {
+    ...s,
+    kind: managed ? "managed" : "rules",
+    definition: managed ? null : s.definition,
+    summary: managed ? MANAGED_SUMMARY : describeSegment(s.definition!),
+    size,
+  };
 }
 
 function demoPreview(orgId: string, definition: SegmentDefinition): SegmentPreview {
@@ -243,6 +309,11 @@ export function useSaveSegment() {
         if (input.id) {
           const i = list.findIndex((s) => s.id === input.id);
           if (i < 0) throw new Error("Segment not found.");
+          if (isManaged(list[i]!) && input.definition) {
+            throw new Error(
+              "Managed segments have no rules: journey steps add and remove customers.",
+            );
+          }
           const next: DemoSegment = {
             ...list[i]!,
             ...(input.name !== undefined && { name: input.name.trim() }),
@@ -259,7 +330,8 @@ export function useSaveSegment() {
           id: demoUuid(`segment-${orgId}-${now}-${Math.random()}`),
           name: input.name!.trim(),
           description: input.description || null,
-          definition: input.definition!,
+          kind: input.kind ?? "rules",
+          definition: input.kind === "managed" ? null : input.definition!,
           status: "active",
           createdAt: now,
           updatedAt: now,

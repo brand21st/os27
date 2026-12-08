@@ -172,12 +172,12 @@ describe("campaign flows", () => {
     const res = await call("GET", "/flow-nodes", { as: "organizer" });
     expect(res.status).toBe(200);
     const live = res.json.nodes.filter((n: { availability: string }) => n.availability === "live");
-    expect(live.length).toBe(21);
+    expect(live.length).toBe(26);
     expect(
-      res.json.nodes.find((n: { type: string }) => n.type === "communication.push"),
+      res.json.nodes.find((n: { type: string }) => n.type === "ai.segmentation"),
     ).toMatchObject({
       availability: "planned",
-      phase: 6,
+      phase: 7,
     });
     expect(res.json.templates.map((t: { id: string }) => t.id)).toEqual(["blank", "treasure_hunt"]);
     expect((await call("GET", "/flow-nodes")).status).toBe(401);
@@ -233,7 +233,7 @@ describe("campaign flows", () => {
     const graph = treasureHuntFlow();
     graph.nodes.push({
       id: "wa",
-      type: "communication.push",
+      type: "ai.segmentation",
       typeVersion: 1,
       position: { x: 0, y: 0 },
       config: {},

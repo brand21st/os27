@@ -1,8 +1,10 @@
 "use client";
 
 import {
+  AI_DECIDED_EVENT,
   advanceRun,
   type AdvanceInput,
+  assignVariant,
   type FlowEvent,
   type FlowGraph,
   initialRunState,
@@ -19,7 +21,7 @@ import type { CustomerSummary } from "./contracts";
 import { demoCustomers } from "./demo-customers";
 import { demoState as demoRewards } from "./reward-queries";
 import { demoUuid, type FlowStats, type MessageCounts, type SegmentStats } from "./flow-queries";
-import { demoSegmentMembers } from "./segment-queries";
+import { demoSegmentMembers, saveDemoManagedMembers } from "./segment-queries";
 
 /* ---------- API shapes (apps/api/src/flows/flows.service.ts: runs, run) ---------- */
 
@@ -50,12 +52,20 @@ export interface JourneyDetail extends JourneySummary {
     nodeType: string;
     outcome: string;
     port: string | null;
+    /** AI steps: the option taken, who chose it, and the AI's short reason. */
+    ai?: {
+      option: string;
+      by: "ai" | "fallback";
+      reason: string | null;
+      fallbackReason: string | null;
+      model: string | null;
+    } | null;
     at: string;
   }[];
   /** No addresses and no message text: only what happened. */
   messages: {
     nodeId: string;
-    channel: "email" | "sms" | "whatsapp";
+    channel: "email" | "sms" | "whatsapp" | "push";
     status: "queued" | "sending" | "sent" | "failed" | "skipped";
     skipReason: "no_consent" | "opted_out" | "no_contact" | "customer_inactive" | null;
     provider: string | null;
@@ -83,11 +93,19 @@ interface DemoJourneys {
 
 type Membership = ReturnType<typeof demoSegmentMembers>;
 
-function factsFor(c: CustomerSummary, visits: number, segments: Membership): ParticipantFacts {
+function factsFor(
+  c: CustomerSummary,
+  visits: number,
+  segments: Membership,
+  managed: Set<string>,
+): ParticipantFacts {
   const customerId = demoUuid(c.id);
   return {
     customerId,
-    segments: segments.filter((s) => s.members.has(customerId)).map((s) => s.id),
+    segments: [
+      ...segments.filter((s) => !s.managed && s.members.has(customerId)).map((s) => s.id),
+      ...managed,
+    ],
     pointsBalance: c.loyalty?.balance ?? 0,
     verifiedVisits: visits,
     uniqueCheckpoints: visits,
@@ -95,8 +113,21 @@ function factsFor(c: CustomerSummary, visits: number, segments: Membership): Par
     tags: [],
     consents: (["email", "sms", "whatsapp"] as const)
       .filter((ch) => c.consent[ch])
-      .map((ch) => MESSAGE_CONSENT[ch]),
+      .map((ch) => MESSAGE_CONSENT[ch]!),
   };
+}
+
+/** Demo: every other customer turned notifications on. */
+const demoPushOn = (index: number) => index % 2 === 0;
+
+/** Demo AI: a fixed choice per customer and step, so results stay put between reloads. */
+function demoAiChoice(customerId: string, nodeId: string, options: string[]) {
+  const { index } = assignVariant(
+    customerId,
+    `demo-ai:${nodeId}`,
+    options.map(() => 1),
+  );
+  return options[index]!;
 }
 
 function event(type: string, at: number, campaignId: string, c: CustomerSummary, i: number) {
@@ -138,9 +169,14 @@ export function simulateDemoJourneys(
     .slice(0, MAX_DEMO_JOURNEYS);
   const now = Date.now();
   const runs: JourneyDetail[] = [];
+  const managedIds = new Set(segments.filter((s) => s.managed).map((s) => s.id));
+  /** Managed segment members this flow added (segment id -> customer ids). */
+  const added = new Map<string, Set<string>>();
 
-  for (const c of customers) {
+  for (const [index, c] of customers.entries()) {
     let state = initialRunState();
+    const managed = new Set<string>();
+    let aiEvents = 0;
     let t = Date.parse(c.firstSeenAt);
     const startedAt = new Date(t).toISOString();
     const detail: JourneyDetail = {
@@ -159,7 +195,7 @@ export function simulateDemoJourneys(
     };
     let visits = 0;
     const apply = (input: AdvanceInput, at: number) => {
-      const r = advanceRun(g, state, input, factsFor(c, visits, segments), new Date(at));
+      const r = advanceRun(g, state, input, factsFor(c, visits, segments, managed), new Date(at));
       if (!r.changed) return false;
       state = r.state;
       const iso = new Date(at).toISOString();
@@ -170,19 +206,27 @@ export function simulateDemoJourneys(
           nodeType: s.nodeType,
           outcome: s.outcome,
           port: s.port ?? null,
+          ai: aiDetail(s.nodeType, s.detail),
           at: iso,
         });
       }
+      const pendingAi: { nodeId: string; options: string[] }[] = [];
       for (const e of r.effects) {
+        if (e.kind === "request_ai") pendingAi.push(e);
+        if (e.kind === "change_segment" && managedIds.has(e.segmentId)) {
+          if (e.action === "add") managed.add(e.segmentId);
+          else managed.delete(e.segmentId);
+        }
         if (e.kind === "send_message") {
-          const ok = factsFor(c, visits, segments).consents.includes(
-            MESSAGE_CONSENT[e.message.channel],
-          );
+          const consent = MESSAGE_CONSENT[e.message.channel];
+          const ok = consent
+            ? factsFor(c, visits, segments, managed).consents.includes(consent)
+            : demoPushOn(index);
           detail.messages.push({
             nodeId: e.nodeId,
             channel: e.message.channel,
             status: ok ? "sent" : "skipped",
-            skipReason: ok ? null : "no_consent",
+            skipReason: ok ? null : consent ? "no_consent" : "no_contact",
             provider: ok ? "demo" : null,
             attempts: ok ? 1 : 0,
             lastError: null,
@@ -198,6 +242,19 @@ export function simulateDemoJourneys(
         }
       }
       detail.updatedAt = iso;
+      // The demo has no AI: each request is answered at once with a fixed pick, so the
+      // journey and results show how the step behaves.
+      for (const req of pendingAi) {
+        aiEvents++;
+        const ev: FlowEvent = event(AI_DECIDED_EVENT, at, campaignId, c, 1000 + aiEvents);
+        ev.metadata = {
+          nodeId: req.nodeId,
+          choice: demoAiChoice(demoUuid(c.id), req.nodeId, req.options),
+          reason: "Demo: picked without AI. Set up AI to get real choices.",
+          model: "demo",
+        };
+        apply({ kind: "event", event: ev }, at);
+      }
       return true;
     };
 
@@ -222,6 +279,11 @@ export function simulateDemoJourneys(
       apply({ kind: "timer" }, Math.max(t, due));
     }
 
+    for (const id of managed) {
+      let set = added.get(id);
+      if (!set) added.set(id, (set = new Set()));
+      set.add(detail.customer.id);
+    }
     detail.status = state.status;
     detail.nodeId = state.nodeId;
     if (state.status === "completed" || state.status === "failed")
@@ -230,6 +292,7 @@ export function simulateDemoJourneys(
   }
 
   runs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  saveDemoManagedMembers(orgId, campaignId, added);
 
   const stats: FlowStats = {
     measured: true,
@@ -243,8 +306,20 @@ export function simulateDemoJourneys(
     messages: {},
     rewards: {},
     variants: {},
+    ai: {},
   };
   for (const r of runs) {
+    for (const s of r.steps) {
+      if (!s.ai) continue;
+      const v = ((stats.ai![s.nodeId] ??= {})[s.ai.option] ??= {
+        entered: 0,
+        completed: 0,
+        byAi: 0,
+      });
+      v.entered++;
+      if (s.ai.by === "ai") v.byAi++;
+      if (r.status === "completed") v.completed++;
+    }
     for (const s of r.steps) {
       if (s.nodeType !== "analytics.ab_test" || s.outcome !== "passed" || !s.port) continue;
       const v = ((stats.variants![s.nodeId] ??= {})[s.port] ??= { entered: 0, completed: 0 });
@@ -281,6 +356,18 @@ export function simulateDemoJourneys(
     }
   }
   return { runs, stats };
+}
+
+function aiDetail(nodeType: string, detail: Record<string, unknown> | undefined) {
+  if (!nodeType.startsWith("ai.") || typeof detail?.option !== "string") return null;
+  const str = (v: unknown) => (typeof v === "string" ? v : null);
+  return {
+    option: detail.option,
+    by: detail.by === "ai" ? ("ai" as const) : ("fallback" as const),
+    reason: str(detail.reason),
+    fallbackReason: str(detail.fallbackReason),
+    model: str(detail.model),
+  };
 }
 
 /* ---------- hooks ---------- */
@@ -332,6 +419,7 @@ const EMPTY_STATS: FlowStats = {
   messages: {},
   rewards: {},
   variants: {},
+  ai: {},
 };
 
 const MIN_SEGMENT_GROUP = 5;

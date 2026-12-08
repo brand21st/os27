@@ -5,7 +5,12 @@ import { useUnsubscribe } from "@/lib/fest/queries";
 import { festError } from "./errors";
 import { FestButton, FestNotice, FestShell } from "./shell";
 
-const CHANNEL = { email: "emails", sms: "text messages", whatsapp: "WhatsApp messages" } as const;
+const CHANNEL = {
+  email: "emails",
+  sms: "text messages",
+  whatsapp: "WhatsApp messages",
+  push: "notifications",
+} as const;
 
 /**
  * `/u/[token]`: opt out of a channel from a message link. It asks first, so link scanners that

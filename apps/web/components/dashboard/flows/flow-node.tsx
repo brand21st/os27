@@ -50,8 +50,10 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
               d?.title
             ) : data.type === "reward.unlock" ? (
               <RewardSummary rewardId={data.config.rewardId} />
-            ) : data.type === "condition.segment" ? (
+            ) : data.type === "condition.segment" || data.type === "customer.segment" ? (
               <SegmentSummary segmentId={data.config.segmentId} />
+            ) : data.type === "automation.change_segment" ? (
+              <MoveSummary from={data.config.removeFrom} to={data.config.addTo} />
             ) : (
               summary(data)
             )}
@@ -165,11 +167,34 @@ function SegmentSummary({ segmentId }: { segmentId: unknown }) {
   return <>{segments.data?.find((s) => s.id === segmentId)?.name ?? "Segment not active"}</>;
 }
 
+/** "Lapsed → VIP list" for a segment move, from the (cached) segments list. */
+function MoveSummary({ from, to }: { from: unknown; to: unknown }) {
+  const segments = useSegments("active");
+  const name = (id: unknown) =>
+    typeof id === "string" && id
+      ? (segments.data?.find((s) => s.id === id)?.name ?? "inactive segment")
+      : null;
+  const a = name(from);
+  const b = name(to);
+  if (!a && !b) return <>Choose segments</>;
+  if (!a) return <>Add to {b}</>;
+  if (!b) return <>Remove from {a}</>;
+  return (
+    <>
+      {a} → {b}
+    </>
+  );
+}
+
 /** The chosen reward's name, from the (cached) rewards list. */
 function RewardSummary({ rewardId }: { rewardId: unknown }) {
   const { options } = useRewardOptions();
   if (typeof rewardId !== "string" || !rewardId) return <>Choose a reward</>;
   return <>{options?.find((o) => o.id === rewardId)?.name ?? "Unlock a reward"}</>;
+}
+
+function labels(list: unknown) {
+  return Array.isArray(list) ? list.map((o: { label?: string }) => o.label ?? "").join(" / ") : "";
 }
 
 function summary(data: StepNode["data"]): string {
@@ -189,6 +214,12 @@ function summary(data: StepNode["data"]): string {
       return String(c.body ?? "");
     case "communication.whatsapp":
       return `Template: ${String(c.template ?? "")}`;
+    case "communication.push":
+      return String(c.title ?? "");
+    case "ai.decision":
+      return `AI picks: ${labels(c.options)}`;
+    case "ai.personalization":
+      return `AI picks ${String(c.channel ?? "sms").toUpperCase()}: ${labels(c.variants)}`;
     case "end.thank_you":
       return `“${String(c.title ?? "")}”`;
     case "engagement.shop_checkin":

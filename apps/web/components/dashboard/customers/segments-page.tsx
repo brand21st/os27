@@ -7,7 +7,17 @@ import {
   type SegmentRule,
   segmentConsentPurposes,
 } from "@engage/flows";
-import { ArrowLeft, Archive, Loader2, Pencil, Plus, RotateCcw, Trash2, Users } from "lucide-react";
+import {
+  ArrowLeft,
+  Archive,
+  ListPlus,
+  Loader2,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Users,
+} from "lucide-react";
 import Link from "next/link";
 import { useDeferredValue, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -122,7 +132,7 @@ export function SegmentsPage() {
       </Link>
       <PageHeader
         title={<span className="flex items-center gap-2">Segments {demo && <DemoBadge />}</span>}
-        description="Saved groups of customers, defined by rules. Use them in journey flows to treat groups differently. Only counts are shown here, never who is in a segment."
+        description="Saved groups of customers, defined by rules or filled by journey steps. Use them in journey flows to treat groups differently. Only counts are shown here, never who is in a segment."
         actions={
           canManage ? (
             <Button size="sm" onClick={() => setEditing("new")}>
@@ -191,8 +201,9 @@ export function SegmentsPage() {
           <DialogHeader>
             <DialogTitle>{editing === "new" ? "New segment" : "Edit segment"}</DialogTitle>
             <DialogDescription>
-              Customers are matched on their activity across all of this organization’s campaigns,
-              at the moment a journey checks.
+              {editing !== "new" && editing?.kind === "managed"
+                ? "Journey steps add customers to this segment and remove them."
+                : "Rule segments match customers on their activity across all of this organization’s campaigns, at the moment a journey checks."}
             </DialogDescription>
           </DialogHeader>
           {editing !== null && (
@@ -222,10 +233,17 @@ function SegmentCard({
     <li className="flex flex-col gap-3 rounded-xl border bg-card p-4">
       <div className="flex items-start gap-3">
         <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-violet-soft text-violet">
-          <Users className="size-4" />
+          {s.kind === "managed" ? <ListPlus className="size-4" /> : <Users className="size-4" />}
         </span>
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium">{s.name}</p>
+          <p className="flex items-center gap-2 font-medium">
+            <span className="truncate">{s.name}</span>
+            {s.kind === "managed" ? (
+              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                Filled by journeys
+              </span>
+            ) : null}
+          </p>
           <p className="text-xs text-muted-foreground">{s.summary}</p>
           {s.description ? <p className="mt-1 text-xs">{s.description}</p> : null}
         </div>
@@ -279,27 +297,32 @@ function SegmentForm({ segment, onDone }: { segment: Segment | null; onDone: () 
   const save = useSaveSegment();
   const [name, setName] = useState(segment?.name ?? "");
   const [description, setDescription] = useState(segment?.description ?? "");
-  const [match, setMatch] = useState<"all" | "any">(segment?.definition.match ?? "all");
+  const [kind, setKind] = useState<"rules" | "managed">(segment?.kind ?? "rules");
+  const managed = kind === "managed";
+  const [match, setMatch] = useState<"all" | "any">(segment?.definition?.match ?? "all");
   const [rules, setRules] = useState<SegmentRule[]>(
-    segment?.definition.rules ?? [defaultRule("verified_visits")],
+    segment?.definition?.rules ?? [defaultRule("verified_visits")],
   );
   const definition = { match, rules };
   const parsed = SegmentDefinition.safeParse(definition);
-  const deferred = useDeferredValue(definition);
+  const deferred = useDeferredValue(managed ? null : definition);
   const preview = useSegmentPreview(deferred);
   const nameOk = name.trim().length >= 2 && name.trim().length <= 60;
+  const ready = nameOk && (managed || parsed.success);
 
   const setRule = (i: number, rule: SegmentRule) =>
     setRules((rs) => rs.map((r, j) => (j === i ? rule : r)));
 
   const submit = () => {
-    if (!nameOk || !parsed.success) return;
+    if (!ready) return;
     save.mutate(
       {
         ...(segment && { id: segment.id }),
         name: name.trim(),
         description: description.trim() || null,
-        definition: parsed.data,
+        // The kind is fixed once created; managed segments never send rules.
+        ...(!segment && { kind }),
+        ...(!managed && parsed.success && { definition: parsed.data }),
       },
       { onSuccess: onDone },
     );
@@ -313,7 +336,42 @@ function SegmentForm({ segment, onDone }: { segment: Segment | null; onDone: () 
         submit();
       }}
     >
-      <div className="grid gap-3 sm:grid-cols-2">
+      {!segment ? (
+        <fieldset className="space-y-1.5">
+          <legend className="text-sm font-medium">Who is in it</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {(
+              [
+                ["rules", "Customers matching rules", "Checked when a journey looks."],
+                ["managed", "Customers journeys add", "“Add to segment” steps fill it."],
+              ] as const
+            ).map(([value, title, hint]) => (
+              <label
+                key={value}
+                className={cn(
+                  "flex cursor-pointer gap-2 rounded-lg border p-2.5 text-sm",
+                  kind === value && "border-primary bg-primary/5",
+                )}
+              >
+                <input
+                  type="radio"
+                  name="segment-kind"
+                  value={value}
+                  checked={kind === value}
+                  onChange={() => setKind(value)}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="block font-medium">{title}</span>
+                  <span className="block text-xs text-muted-foreground">{hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      ) : null}
+
+      <div className={cn("grid gap-3", !managed && "sm:grid-cols-2")}>
         <div className="space-y-1.5">
           <Label htmlFor="segment-name">Name</Label>
           <Input
@@ -325,70 +383,82 @@ function SegmentForm({ segment, onDone }: { segment: Segment | null; onDone: () 
             onChange={(e) => setName(e.target.value)}
           />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="segment-match">Customers who match</Label>
-          <select
-            id="segment-match"
-            className={cn(selectClass, "w-full")}
-            value={match}
-            onChange={(e) => setMatch(e.target.value as "all" | "any")}
-          >
-            <option value="all">All of the rules</option>
-            <option value="any">Any of the rules</option>
-          </select>
-        </div>
-      </div>
-
-      <div className="space-y-2">
-        <Label>Rules</Label>
-        <ul className="space-y-2">
-          {rules.map((r, i) => (
-            <RuleRow
-              key={i}
-              rule={r}
-              canRemove={rules.length > 1}
-              onChange={(next) => setRule(i, next)}
-              onRemove={() => setRules((rs) => rs.filter((_, j) => j !== i))}
-            />
-          ))}
-        </ul>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={rules.length >= SEGMENT_MAX_RULES}
-          onClick={() => setRules((rs) => [...rs, defaultRule("points_balance")])}
-        >
-          <Plus /> Add rule
-        </Button>
-      </div>
-
-      <div className="rounded-lg bg-muted/60 p-3 text-sm" aria-live="polite">
-        {parsed.success ? (
-          <>
-            <p className="text-xs text-muted-foreground">{describeSegment(parsed.data)}.</p>
-            <p className="mt-1 flex items-center gap-2">
-              {preview.isFetching && !preview.data ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : null}
-              {preview.data ? (
-                <>
-                  <span className="font-semibold tabular-nums">
-                    {formatNumber(preview.data.matching)}
-                  </span>{" "}
-                  of {formatNumber(preview.data.total)} customers match right now
-                </>
-              ) : preview.isError ? (
-                <span className="text-destructive">The count couldn’t be loaded.</span>
-              ) : null}
-            </p>
-          </>
-        ) : (
-          <p className="text-xs text-amber-700">
-            {parsed.error.issues[0]?.message ?? "Finish the rules to see how many customers match."}
-          </p>
+        {managed ? null : (
+          <div className="space-y-1.5">
+            <Label htmlFor="segment-match">Customers who match</Label>
+            <select
+              id="segment-match"
+              className={cn(selectClass, "w-full")}
+              value={match}
+              onChange={(e) => setMatch(e.target.value as "all" | "any")}
+            >
+              <option value="all">All of the rules</option>
+              <option value="any">Any of the rules</option>
+            </select>
+          </div>
         )}
       </div>
+
+      {managed ? (
+        <p className="rounded-lg bg-muted/60 p-3 text-xs text-muted-foreground">
+          This segment has no rules. Use “Add to segment” or “Move between segments” steps in a
+          journey flow to add customers and remove them.
+        </p>
+      ) : (
+        <>
+          <div className="space-y-2">
+            <Label>Rules</Label>
+            <ul className="space-y-2">
+              {rules.map((r, i) => (
+                <RuleRow
+                  key={i}
+                  rule={r}
+                  canRemove={rules.length > 1}
+                  onChange={(next) => setRule(i, next)}
+                  onRemove={() => setRules((rs) => rs.filter((_, j) => j !== i))}
+                />
+              ))}
+            </ul>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={rules.length >= SEGMENT_MAX_RULES}
+              onClick={() => setRules((rs) => [...rs, defaultRule("points_balance")])}
+            >
+              <Plus /> Add rule
+            </Button>
+          </div>
+
+          <div className="rounded-lg bg-muted/60 p-3 text-sm" aria-live="polite">
+            {parsed.success ? (
+              <>
+                <p className="text-xs text-muted-foreground">{describeSegment(parsed.data)}.</p>
+                <p className="mt-1 flex items-center gap-2">
+                  {preview.isFetching && !preview.data ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : null}
+                  {preview.data ? (
+                    <>
+                      <span className="font-semibold tabular-nums">
+                        {formatNumber(preview.data.matching)}
+                      </span>{" "}
+                      of {formatNumber(preview.data.total)} customers match right now
+                    </>
+                  ) : preview.isError ? (
+                    <span className="text-destructive">The count couldn’t be loaded.</span>
+                  ) : null}
+                </p>
+              </>
+            ) : (
+              <p className="text-xs text-amber-700">
+                {parsed.error.issues[0]?.message ??
+                  "Finish the rules to see how many customers match."}
+              </p>
+            )}
+          </div>
+        </>
+      )}
 
       <div className="space-y-1.5">
         <Label htmlFor="segment-description">Description (optional)</Label>
@@ -409,7 +479,7 @@ function SegmentForm({ segment, onDone }: { segment: Segment | null; onDone: () 
 
       <DialogFooter>
         <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
-        <Button type="submit" disabled={!nameOk || !parsed.success || save.isPending}>
+        <Button type="submit" disabled={!ready || save.isPending}>
           {save.isPending ? <Loader2 className="animate-spin" /> : null}
           {segment ? "Save segment" : "Create segment"}
         </Button>
