@@ -35,7 +35,7 @@ export function ModuleRoute() {
     );
   }
   if (viewer.permissions && !viewer.permissions.includes(mod.permission)) {
-    return <PermissionDenied className="py-16" />;
+    return <PermissionDenied page className="py-16" />;
   }
   if (mod.orgTypes && !mod.orgTypes.includes(viewer.orgType)) {
     return (

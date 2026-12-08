@@ -74,7 +74,7 @@ function Schematic({
           <g
             key={p.locationId}
             transform={`translate(${x},${y})`}
-            className={cn("cursor-pointer outline-none", dim && "opacity-35")}
+            className={cn("group/pin cursor-pointer outline-none", dim && "opacity-35")}
             role="button"
             tabIndex={0}
             aria-pressed={on}
@@ -88,6 +88,12 @@ function Schematic({
             }}
           >
             {on && <circle r={20} className="fill-primary/15" />}
+            {/* SVG groups can't show an outline, so draw the keyboard focus ring. */}
+            <circle
+              r={cps ? 15 : 12}
+              className="fill-none stroke-ring opacity-0 group-focus-visible/pin:opacity-100"
+              strokeWidth={2}
+            />
             <circle
               r={cps ? 11 : 8}
               className={cn("stroke-background", cps ? "fill-primary" : "fill-muted-foreground")}

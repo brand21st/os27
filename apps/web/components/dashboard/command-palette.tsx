@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { useCommandState } from "cmdk";
 import { FlaskConical, Moon, Plus, Sun, Monitor, LayoutTemplate, ListChecks } from "lucide-react";
 import {
   CommandDialog,
@@ -16,6 +17,17 @@ import {
 import { visibleGroups } from "@/lib/dashboard/modules";
 import { PREF, usePreference, type ThemePreference } from "@/lib/dashboard/preferences";
 import { useWorkspace } from "./workspace-context";
+
+/** Tells screen readers how many matches there are as the search changes. */
+function ResultCount() {
+  const search = useCommandState((s) => s.search);
+  const count = useCommandState((s) => s.filtered.count);
+  return (
+    <p role="status" className="sr-only">
+      {search ? (count === 0 ? "No results" : `${count} result${count === 1 ? "" : "s"}`) : ""}
+    </p>
+  );
+}
 
 export function CommandPalette({
   open,
@@ -43,6 +55,7 @@ export function CommandPalette({
     >
       <Command>
         <CommandInput placeholder="Search pages and commands…" />
+        <ResultCount />
         <CommandList>
           <CommandEmpty>No results.</CommandEmpty>
           <CommandGroup heading="Actions">

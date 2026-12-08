@@ -353,7 +353,7 @@ export function QrPage() {
                   <TableCell>
                     <Link
                       href={`/dashboard/qr/${c.id}`}
-                      className="group flex items-center gap-3 outline-none"
+                      className="group flex items-center gap-3 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                     >
                       <QrImage
                         value={c.shortUrl}

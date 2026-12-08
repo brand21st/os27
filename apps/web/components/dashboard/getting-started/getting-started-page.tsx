@@ -92,6 +92,7 @@ export function GettingStartedPage() {
       <StatePanel
         icon={<Lock />}
         title="Set-up is done by owners and admins"
+        heading="h1"
         className="py-16"
         actions={
           <Button

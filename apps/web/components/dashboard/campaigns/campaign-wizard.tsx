@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Controller, useForm, useWatch, type FieldPath } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowLeft, ArrowRight, Check, Construction, MapPin, Rocket, Save } from "lucide-react";
@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/select";
 import { CAMPAIGN_TYPES, CAMPAIGN_TYPE_BY_ID } from "@/lib/dashboard/campaign-types";
 import { useCanWrite } from "@/lib/dashboard/capabilities";
+import { FieldError } from "../network/shared";
 import {
   CAMPAIGN_OBJECTIVES,
   CampaignConfig,
@@ -71,15 +72,6 @@ const AUDIENCE = [
     disabled: true,
   },
 ] as const;
-
-function FieldError({ message }: { message?: string }) {
-  if (!message) return null;
-  return (
-    <p role="alert" className="text-xs text-destructive">
-      {message}
-    </p>
-  );
-}
 
 function ChoiceCard({
   selected,
@@ -200,8 +192,20 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
   const errors = formState.errors;
   const last = step === STEPS.length - 1;
 
+  const panelRef = useRef<HTMLDivElement>(null);
   const next = async () => {
     const ok = await trigger(STEPS[step].fields, { shouldFocus: true });
+    // Choice cards have no ref for react-hook-form to focus, so move focus to the step's first
+    // invalid field or choice, otherwise it stays on Continue and the error is easy to miss.
+    if (!ok) {
+      const panel = panelRef.current;
+      if (panel && !panel.contains(document.activeElement))
+        panel
+          .querySelector<HTMLElement>(
+            '[aria-invalid="true"], [role="radio"][aria-checked="true"], [role="radio"]:not([disabled])',
+          )
+          ?.focus();
+    }
     const type = form.getValues("type");
     if (ok && step === 1 && type && !usableType(CAMPAIGN_TYPE_BY_ID[type])) {
       form.setError("type", {
@@ -312,7 +316,7 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
             <h2 className="text-base font-semibold">{STEPS[step].title}</h2>
           </div>
 
-          <div className="space-y-4 p-5">
+          <div ref={panelRef} className="space-y-4 p-5">
             {step === 0 && (
               <Controller
                 control={control}

@@ -29,8 +29,15 @@ import { useWorkspace } from "./workspace-context";
 
 export function Logo({ collapsed }: { collapsed?: boolean }) {
   return (
-    <Link href="/dashboard" className="flex items-center gap-2 font-semibold tracking-tight">
-      <span className="grid size-6 place-items-center rounded-md bg-primary text-[11px] font-bold text-primary-foreground">
+    <Link
+      href="/dashboard"
+      className="flex items-center gap-2 font-semibold tracking-tight"
+      aria-label={collapsed ? "Engage OS home" : undefined}
+    >
+      <span
+        aria-hidden
+        className="grid size-6 place-items-center rounded-md bg-primary text-[11px] font-bold text-primary-foreground"
+      >
         E
       </span>
       {!collapsed && <span className="text-sm">Engage OS</span>}
@@ -121,6 +128,10 @@ function NavItem({
       href={mod.href}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
+      // Collapsed items show only an icon; the tooltip isn't an accessible name.
+      aria-label={
+        collapsed ? `${mod.label}${mod.status === "planned" ? " (coming soon)" : ""}` : undefined
+      }
       className={cn(
         "group/nav flex h-8 items-center gap-2.5 rounded-md px-2 text-sm text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
         active && "bg-muted font-medium text-foreground",

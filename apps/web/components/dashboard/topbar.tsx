@@ -236,6 +236,9 @@ function ProfileMenu({ onShowShortcuts }: { onShowShortcuts: () => void }) {
         <DropdownMenuItem
           closeOnClick={false}
           onClick={() => setDemo(!demo)}
+          // The switch is decorative, so expose the on/off state on the item itself.
+          role="menuitemcheckbox"
+          aria-checked={demo}
           className="justify-between"
         >
           <span className="flex items-center gap-1.5">

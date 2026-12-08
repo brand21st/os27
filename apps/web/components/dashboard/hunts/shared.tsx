@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { Globe, MapPin } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type {
@@ -100,6 +101,8 @@ export function JourneyMap({
     (p) => p.kind === "physical" && (p.latitude === null || p.longitude === null),
   );
 
+  // Several maps can be on one page (editor and preview), so the pattern id must be unique.
+  const gridId = `hunt-grid-${useId().replace(/:/g, "")}`;
   const W = 320;
   const H = 200;
   const PAD = 28;
@@ -140,11 +143,11 @@ export function JourneyMap({
             aria-label={`Map of ${placed.length} checkpoints${routeKm ? `, route about ${routeKm.toFixed(1)} km` : ""}`}
           >
             <defs>
-              <pattern id="hunt-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+              <pattern id={gridId} width="20" height="20" patternUnits="userSpaceOnUse">
                 <path d="M20 0H0V20" fill="none" stroke="var(--border)" strokeWidth="0.5" />
               </pattern>
             </defs>
-            <rect width={W} height={H} fill="url(#hunt-grid)" />
+            <rect width={W} height={H} fill={`url(#${gridId})`} />
             {coords.length > 1 && (
               <polyline
                 points={coords.map((c) => `${c.x},${c.y}`).join(" ")}
