@@ -1,3 +1,4 @@
+import type { OutgoingMessage } from "./messages.js";
 /**
  * Types shared by node handlers and the interpreter. Everything here is plain data so run state
  * can be stored as JSON and replayed.
@@ -69,7 +70,9 @@ export type FlowEffect =
   | { kind: "track_conversion"; nodeId: string; name: string; value: number | null }
   | { kind: "goal_reached"; nodeId: string; name: string }
   /** Issues an existing reward at no points cost, if it is available (checked in the database). */
-  | { kind: "unlock_reward"; nodeId: string; rewardId: string };
+  | { kind: "unlock_reward"; nodeId: string; rewardId: string }
+  /** Queues a message; the database checks consent, opt-out and contact details first. */
+  | { kind: "send_message"; nodeId: string; message: OutgoingMessage };
 
 export type StepOutcome = "entered" | "passed" | "waiting" | "resumed" | "completed" | "failed";
 

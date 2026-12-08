@@ -272,7 +272,17 @@ Organization header required. Graph format, node catalogue and runtime: [CAMPAIG
 | `POST /campaigns/:id/flow/publish`          | `campaigns.manage` | `{ revision }`. Validates for publishing (422 `FLOW_INVALID`), then freezes the draft as the next immutable version. 409 `FLOW_ALREADY_PUBLISHED` when nothing changed.                        |
 | `GET /campaigns/:id/flow/versions`          | `campaigns.read`   | Published versions, newest first.                                                                                                                                                              |
 | `GET /campaigns/:id/flow/versions/:version` | `campaigns.read`   | One version with its graph.                                                                                                                                                                    |
-| `GET /campaigns/:id/flow/stats`             | `campaigns.read`   | Journeys by status and, per node, how many are waiting there or passed through.                                                                                                                |
+| `GET /campaigns/:id/flow/stats`             | `campaigns.read`   | Counts only: journeys by status; per step waiting/passed/completed/failed, messages and rewards. Sponsors may read it; others without analytics rights get 403 `FLOW_INSIGHTS_FORBIDDEN`.      |
+| `GET /campaigns/:id/flow/runs`              | `campaigns.read`   | Also needs `campaigns.manage` or `analytics.read` (403 `FLOW_JOURNEYS_FORBIDDEN`). `?status=&before=&limit=` → `{ items, nextBefore }`, latest activity first.                                 |
+| `GET /campaigns/:id/flow/runs/:runId`       | `campaigns.read`   | Same permission. One journey: step log, messages (status and skip reason; no address or text) and rewards.                                                                                     |
+
+### Unsubscribe
+
+No sign-in.
+
+| Method and path            | Who    | Notes                                                                                                                                   |
+| -------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /public/unsubscribe` | Anyone | `{ token }` (64 hex) from a message link → `{ channel, organization, alreadyOptedOut }`. Unknown token: 404 `UNSUBSCRIBE_LINK_INVALID`. |
 
 ### Participant's journey
 

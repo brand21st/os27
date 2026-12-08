@@ -1,11 +1,16 @@
 import {
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
 } from "@nestjs/common";
 import {
+  customers,
+  flowMessages,
+  flowRewardGrants,
+  rewards,
   campaignFlows,
   campaignFlowVersions,
   campaigns,
@@ -27,10 +32,16 @@ import {
   starterFlow,
   validateFlow,
 } from "@engage/flows";
-import { and, count, desc, eq, sql } from "drizzle-orm";
-import type { AuthUser, RequestMeta, TenantAccess } from "../auth/auth.types.js";
+import { and, desc, eq, lt, sql } from "drizzle-orm";
+import {
+  type AuthUser,
+  hasPermission,
+  type RequestMeta,
+  type TenantAccess,
+} from "../auth/auth.types.js";
 import { recordChange } from "../common/changes.js";
 import { DATABASE } from "../database/database.tokens.js";
+import type { ListFlowRunsQuery } from "./flows.schemas.js";
 
 export interface FlowView {
   campaignId: string;
@@ -59,6 +70,32 @@ const invalidGraph = (issues: FlowIssue[]) =>
     errorCode: "FLOW_INVALID",
     details: { issues },
   });
+
+type StepCounts = { waiting: number; passed: number; completed: number; failed: number };
+
+/** What `engage_flow_insights` returns, plus `measured`. */
+export interface FlowInsights {
+  measured: true;
+  journeys: { total: number; active: number; completed: number; failed: number };
+  nodes: Record<string, StepCounts>;
+  messages: Record<
+    string,
+    {
+      queued: number;
+      sent: number;
+      failed: number;
+      skipped: number;
+      optedOut: number;
+      testOnly: number;
+    }
+  >;
+  rewards: Record<string, { unlocked: number; unavailable: number }>;
+}
+
+/** A participant's name, or a stable short label when they didn't give one. */
+function participantLabel(name: string | null, customerId: string) {
+  return name?.trim() || `Participant ${customerId.slice(0, 4).toUpperCase()}`;
+}
 
 /** What `engage_my_flow_journey` returns. */
 interface JourneyRow {
@@ -294,76 +331,215 @@ export class FlowsService {
    * passed or ended there. Row-level security limits this to managers and analysts; others
    * see zeros.
    */
-  async stats(user: AuthUser, tenant: TenantAccess, campaignId: string) {
+  /**
+   * Aggregate journey results: journeys by status and, per step, how many passed, are waiting,
+   * finished or failed, plus messages and rewards per step. Counts only; sponsors may read it.
+   */
+  async stats(user: AuthUser, tenant: TenantAccess, campaignId: string): Promise<FlowInsights> {
     return this.tx(user, tenant, async (tx) => {
       await this.campaign(tx, tenant, campaignId);
-      const byStatus = await tx
-        .select({ status: flowRuns.status, n: count() })
-        .from(flowRuns)
-        .where(
-          and(
-            eq(flowRuns.organizationId, tenant.organizationId),
-            eq(flowRuns.campaignId, campaignId),
-          ),
-        )
-        .groupBy(flowRuns.status);
-      const waiting = await tx
-        .select({ nodeId: sql<string>`${flowRuns.state} ->> 'nodeId'`, n: count() })
-        .from(flowRuns)
-        .where(
-          and(
-            eq(flowRuns.organizationId, tenant.organizationId),
-            eq(flowRuns.campaignId, campaignId),
-            eq(flowRuns.status, "waiting"),
-          ),
-        )
-        .groupBy(sql`${flowRuns.state} ->> 'nodeId'`);
-      const steps = await tx
-        .select({
-          nodeId: flowRunSteps.nodeId,
-          outcome: flowRunSteps.outcome,
-          runs: sql<number>`count(distinct ${flowRunSteps.runId})::int`,
-        })
-        .from(flowRunSteps)
-        .innerJoin(
-          flowRuns,
-          and(
-            eq(flowRuns.organizationId, flowRunSteps.organizationId),
-            eq(flowRuns.id, flowRunSteps.runId),
-          ),
-        )
-        .where(
-          and(
-            eq(flowRuns.organizationId, tenant.organizationId),
-            eq(flowRuns.campaignId, campaignId),
-          ),
-        )
-        .groupBy(flowRunSteps.nodeId, flowRunSteps.outcome);
-
-      const nodes: Record<
-        string,
-        { waiting: number; passed: number; completed: number; failed: number }
-      > = {};
-      const node = (id: string) =>
-        (nodes[id] ??= { waiting: 0, passed: 0, completed: 0, failed: 0 });
-      for (const w of waiting) if (w.nodeId) node(w.nodeId).waiting = w.n;
-      for (const s of steps) {
-        if (s.outcome === "passed" || s.outcome === "completed" || s.outcome === "failed") {
-          node(s.nodeId)[s.outcome] = Number(s.runs);
-        }
+      const r = await tx.execute<{ i: Omit<FlowInsights, "measured"> | null }>(
+        sql`select public.engage_flow_insights(${campaignId}::uuid) as i`,
+      );
+      const insights = r.rows[0]?.i;
+      if (!insights) {
+        throw new ForbiddenException({
+          message: "You can't see this campaign's journey results.",
+          errorCode: "FLOW_INSIGHTS_FORBIDDEN",
+        });
       }
-      const status = Object.fromEntries(byStatus.map((r) => [r.status, r.n]));
+      return { measured: true, ...insights };
+    });
+  }
+
+  /** Individual journeys, most recent activity first. Campaign managers and analysts only. */
+  async runs(user: AuthUser, tenant: TenantAccess, campaignId: string, query: ListFlowRunsQuery) {
+    this.canSeeJourneys(tenant);
+    return this.tx(user, tenant, async (tx) => {
+      await this.campaign(tx, tenant, campaignId);
+      const rows = await tx
+        .select({
+          id: flowRuns.id,
+          status: flowRuns.status,
+          nodeId: sql<string | null>`${flowRuns.state} ->> 'nodeId'`,
+          flowVersion: flowRuns.flowVersion,
+          customerId: flowRuns.customerId,
+          customerName: customers.displayName,
+          startedAt: flowRuns.startedAt,
+          updatedAt: flowRuns.updatedAt,
+          endedAt: flowRuns.endedAt,
+        })
+        .from(flowRuns)
+        .leftJoin(
+          customers,
+          and(
+            eq(customers.organizationId, flowRuns.organizationId),
+            eq(customers.id, flowRuns.customerId),
+          ),
+        )
+        .where(
+          and(
+            eq(flowRuns.organizationId, tenant.organizationId),
+            eq(flowRuns.campaignId, campaignId),
+            query.status ? eq(flowRuns.status, query.status) : undefined,
+            query.before ? lt(flowRuns.updatedAt, new Date(query.before)) : undefined,
+          ),
+        )
+        .orderBy(desc(flowRuns.updatedAt), desc(flowRuns.id))
+        .limit(query.limit + 1);
+      const page = rows.slice(0, query.limit);
       return {
-        measured: true,
-        journeys: {
-          total: byStatus.reduce((a, r) => a + r.n, 0),
-          active: (status.active ?? 0) + (status.waiting ?? 0),
-          completed: status.completed ?? 0,
-          failed: status.failed ?? 0,
-        },
-        nodes,
+        items: page.map((r) => ({
+          id: r.id,
+          status: r.status,
+          nodeId: r.nodeId,
+          flowVersion: r.flowVersion,
+          customer: { id: r.customerId, label: participantLabel(r.customerName, r.customerId) },
+          startedAt: r.startedAt.toISOString(),
+          updatedAt: r.updatedAt.toISOString(),
+          endedAt: r.endedAt?.toISOString() ?? null,
+        })),
+        nextBefore: rows.length > query.limit ? page.at(-1)!.updatedAt.toISOString() : null,
       };
     });
+  }
+
+  /** One journey: its step log, messages (without addresses or text) and rewards. */
+  async run(user: AuthUser, tenant: TenantAccess, campaignId: string, runId: string) {
+    this.canSeeJourneys(tenant);
+    return this.tx(user, tenant, async (tx) => {
+      await this.campaign(tx, tenant, campaignId);
+      const [run] = await tx
+        .select({
+          id: flowRuns.id,
+          status: flowRuns.status,
+          nodeId: sql<string | null>`${flowRuns.state} ->> 'nodeId'`,
+          flowVersion: flowRuns.flowVersion,
+          customerId: flowRuns.customerId,
+          customerName: customers.displayName,
+          lastError: flowRuns.lastError,
+          startedAt: flowRuns.startedAt,
+          updatedAt: flowRuns.updatedAt,
+          endedAt: flowRuns.endedAt,
+        })
+        .from(flowRuns)
+        .leftJoin(
+          customers,
+          and(
+            eq(customers.organizationId, flowRuns.organizationId),
+            eq(customers.id, flowRuns.customerId),
+          ),
+        )
+        .where(
+          and(
+            eq(flowRuns.organizationId, tenant.organizationId),
+            eq(flowRuns.campaignId, campaignId),
+            eq(flowRuns.id, runId),
+          ),
+        );
+      if (!run) throw new NotFoundException("Journey not found.");
+      const steps = await tx
+        .select({
+          seq: flowRunSteps.seq,
+          nodeId: flowRunSteps.nodeId,
+          nodeType: flowRunSteps.nodeType,
+          outcome: flowRunSteps.outcome,
+          port: flowRunSteps.port,
+          at: flowRunSteps.createdAt,
+        })
+        .from(flowRunSteps)
+        .where(
+          and(
+            eq(flowRunSteps.organizationId, tenant.organizationId),
+            eq(flowRunSteps.runId, runId),
+          ),
+        )
+        .orderBy(flowRunSteps.seq)
+        .limit(500);
+      const messages = await tx
+        .select({
+          nodeId: flowMessages.nodeId,
+          channel: flowMessages.channel,
+          status: flowMessages.status,
+          skipReason: flowMessages.skipReason,
+          provider: flowMessages.provider,
+          attempts: flowMessages.attempts,
+          lastError: flowMessages.lastError,
+          sentAt: flowMessages.sentAt,
+        })
+        .from(flowMessages)
+        .where(
+          and(
+            eq(flowMessages.organizationId, tenant.organizationId),
+            eq(flowMessages.runId, runId),
+          ),
+        );
+      const grants = await tx
+        .select({
+          nodeId: flowRewardGrants.nodeId,
+          status: flowRewardGrants.status,
+          reason: flowRewardGrants.reason,
+          rewardId: flowRewardGrants.rewardId,
+          rewardName: rewards.name,
+        })
+        .from(flowRewardGrants)
+        .leftJoin(
+          rewards,
+          and(
+            eq(rewards.organizationId, flowRewardGrants.organizationId),
+            eq(rewards.id, flowRewardGrants.rewardId),
+          ),
+        )
+        .where(
+          and(
+            eq(flowRewardGrants.organizationId, tenant.organizationId),
+            eq(flowRewardGrants.runId, runId),
+          ),
+        );
+      return {
+        id: run.id,
+        status: run.status,
+        nodeId: run.nodeId,
+        flowVersion: run.flowVersion,
+        customer: { id: run.customerId, label: participantLabel(run.customerName, run.customerId) },
+        lastError: run.lastError,
+        startedAt: run.startedAt.toISOString(),
+        updatedAt: run.updatedAt.toISOString(),
+        endedAt: run.endedAt?.toISOString() ?? null,
+        steps: steps.map((st) => ({ ...st, at: st.at.toISOString() })),
+        messages: messages.map((m) => ({ ...m, sentAt: m.sentAt?.toISOString() ?? null })),
+        rewards: grants.map((g) => ({
+          nodeId: g.nodeId,
+          status: g.status,
+          reason: g.reason,
+          reward: { id: g.rewardId, name: g.rewardName ?? "Deleted reward" },
+        })),
+      };
+    });
+  }
+
+  /** One-click opt-out from a message link. No sign-in; the token is the proof. */
+  async unsubscribe(token: string) {
+    const r = await this.database.db.execute<{
+      r: { channel: string; organization: string; alreadyOptedOut: boolean } | null;
+    }>(sql`select public.engage_unsubscribe(${token}) as r`);
+    const result = r.rows[0]?.r;
+    if (!result) {
+      throw new NotFoundException({
+        message: "This unsubscribe link isn't valid.",
+        errorCode: "UNSUBSCRIBE_LINK_INVALID",
+      });
+    }
+    return result;
+  }
+
+  private canSeeJourneys(tenant: TenantAccess) {
+    if (!hasPermission(tenant, "campaigns.manage") && !hasPermission(tenant, "analytics.read")) {
+      throw new ForbiddenException({
+        message: "Only campaign managers and analysts can see individual journeys.",
+        errorCode: "FLOW_JOURNEYS_FORBIDDEN",
+      });
+    }
   }
 
   /* ---------- helpers ---------- */

@@ -133,7 +133,10 @@ beforeAll(async () => {
     })
   ).json.id;
   otherOrg = (
-    await call("POST", "/organizations", { as: "rival", body: { name: "Rival", slug: "rival-flows" } })
+    await call("POST", "/organizations", {
+      as: "rival",
+      body: { name: "Rival", slug: "rival-flows" },
+    })
   ).json.id;
   const business = await call("POST", "/businesses", {
     as: "organizer",
@@ -169,10 +172,12 @@ describe("campaign flows", () => {
     const res = await call("GET", "/flow-nodes", { as: "organizer" });
     expect(res.status).toBe(200);
     const live = res.json.nodes.filter((n: { availability: string }) => n.availability === "live");
-    expect(live.length).toBe(16);
-    expect(res.json.nodes.find((n: { type: string }) => n.type === "communication.whatsapp")).toMatchObject({
+    expect(live.length).toBe(19);
+    expect(
+      res.json.nodes.find((n: { type: string }) => n.type === "communication.push"),
+    ).toMatchObject({
       availability: "planned",
-      phase: 4,
+      phase: 5,
     });
     expect(res.json.templates.map((t: { id: string }) => t.id)).toEqual(["blank", "treasure_hunt"]);
     expect((await call("GET", "/flow-nodes")).status).toBe(401);
@@ -200,7 +205,11 @@ describe("campaign flows", () => {
       body: { revision: 0, graph },
     });
     expect(first.status).toBe(200);
-    expect(first.json).toMatchObject({ revision: 1, publishable: true, hasUnpublishedChanges: true });
+    expect(first.json).toMatchObject({
+      revision: 1,
+      publishable: true,
+      hasUnpublishedChanges: true,
+    });
 
     const stale = await call("PUT", `/campaigns/${campaignId}/flow`, {
       as: "organizer",
@@ -222,7 +231,13 @@ describe("campaign flows", () => {
 
   it("keeps work in progress but refuses to publish steps that can't run", async () => {
     const graph = treasureHuntFlow();
-    graph.nodes.push({ id: "wa", type: "communication.whatsapp", typeVersion: 1, position: { x: 0, y: 0 }, config: {} });
+    graph.nodes.push({
+      id: "wa",
+      type: "communication.push",
+      typeVersion: 1,
+      position: { x: 0, y: 0 },
+      config: {},
+    });
     graph.edges = graph.edges.map((e) => (e.id === "e9" ? { ...e, target: "wa" } : e));
     const saved = await call("PUT", `/campaigns/${campaignId}/flow`, {
       as: "organizer",
@@ -238,7 +253,9 @@ describe("campaign flows", () => {
     });
     expect(publish.status).toBe(422);
     expect(publish.json.error.details.issues).toEqual(
-      expect.arrayContaining([expect.objectContaining({ code: "NODE_NOT_AVAILABLE", nodeId: "wa" })]),
+      expect.arrayContaining([
+        expect.objectContaining({ code: "NODE_NOT_AVAILABLE", nodeId: "wa" }),
+      ]),
     );
   });
 
@@ -255,7 +272,11 @@ describe("campaign flows", () => {
       body: { revision: 3 },
     });
     expect(published.status).toBe(200);
-    expect(published.json).toMatchObject({ version: 1, publishedVersion: 1, hasUnpublishedChanges: false });
+    expect(published.json).toMatchObject({
+      version: 1,
+      publishedVersion: 1,
+      hasUnpublishedChanges: false,
+    });
 
     const again = await call("POST", `/campaigns/${campaignId}/flow/publish`, {
       as: "organizer",
@@ -264,11 +285,20 @@ describe("campaign flows", () => {
     });
     expect(again.json.error.code).toBe("FLOW_ALREADY_PUBLISHED");
 
-    const versions = await call("GET", `/campaigns/${campaignId}/flow/versions`, { as: "organizer", org });
+    const versions = await call("GET", `/campaigns/${campaignId}/flow/versions`, {
+      as: "organizer",
+      org,
+    });
     expect(versions.json).toEqual([expect.objectContaining({ version: 1, draftRevision: 3 })]);
-    const v1 = await call("GET", `/campaigns/${campaignId}/flow/versions/1`, { as: "organizer", org });
+    const v1 = await call("GET", `/campaigns/${campaignId}/flow/versions/1`, {
+      as: "organizer",
+      org,
+    });
     expect(v1.json.graph.nodes).toHaveLength(treasureHuntFlow().nodes.length);
-    expect((await call("GET", `/campaigns/${campaignId}/flow/versions/9`, { as: "organizer", org })).status).toBe(404);
+    expect(
+      (await call("GET", `/campaigns/${campaignId}/flow/versions/9`, { as: "organizer", org }))
+        .status,
+    ).toBe(404);
 
     const events = await admin.query<{ type: string }>(
       "select type from public.domain_events where organization_id = $1 and type like 'campaign_flow.%' order by recorded_at",
@@ -283,7 +313,9 @@ describe("campaign flows", () => {
     expect(mine.status).toBe(200);
     expect(mine.json).toEqual({ journey: null });
     expect((await call("GET", `/me/campaigns/${campaignId}/journey`)).status).toBe(401);
-    expect((await call("GET", "/me/campaigns/not-a-uuid/journey", { as: "organizer" })).status).toBe(404);
+    expect(
+      (await call("GET", "/me/campaigns/not-a-uuid/journey", { as: "organizer" })).status,
+    ).toBe(404);
   });
 
   it("validates without saving", async () => {
@@ -304,20 +336,167 @@ describe("campaign flows", () => {
   });
 
   it("lets sponsors read but not edit, and hides flows from other organizations", async () => {
-    expect((await call("GET", `/campaigns/${campaignId}/flow`, { as: "sponsor", org })).status).toBe(200);
+    expect(
+      (await call("GET", `/campaigns/${campaignId}/flow`, { as: "sponsor", org })).status,
+    ).toBe(200);
     const edit = await call("PUT", `/campaigns/${campaignId}/flow`, {
       as: "sponsor",
       org,
       body: { revision: 3, graph: treasureHuntFlow() },
     });
     expect(edit.status).toBe(403);
-    expect((await call("GET", `/campaigns/${campaignId}/flow`, { as: "rival", org: otherOrg })).status).toBe(404);
-    expect((await call("GET", `/campaigns/${campaignId}/flow`, { as: "rival", org })).status).toBe(404);
+    expect(
+      (await call("GET", `/campaigns/${campaignId}/flow`, { as: "rival", org: otherOrg })).status,
+    ).toBe(404);
+    expect((await call("GET", `/campaigns/${campaignId}/flow`, { as: "rival", org })).status).toBe(
+      404,
+    );
     const write = await call("PUT", `/campaigns/${campaignId}/flow`, {
       as: "rival",
       org: otherOrg,
       body: { revision: 3, graph: treasureHuntFlow() },
     });
     expect(write.status).toBe(404);
+  });
+
+  it("shows journeys to managers, aggregate results to sponsors", async () => {
+    const launched = await call("POST", `/campaigns/${campaignId}/publish`, {
+      as: "organizer",
+      org,
+    });
+    expect(launched.status).toBeLessThan(300);
+    expect(
+      (await call("POST", `/campaigns/${campaignId}/join`, { as: "priya", body: {} })).status,
+    ).toBeLessThan(300);
+    const { rows } = await admin.query<{ id: string; customer_id: string }>(
+      "select id, customer_id from public.participations where campaign_id = $1",
+      [campaignId],
+    );
+    const participation = rows[0]!;
+    const run = await admin.query<{ id: string }>(
+      `insert into public.flow_runs (organization_id, campaign_id, flow_version, participation_id, customer_id, status, state)
+       values ($1, $2, 1, $3, $4, 'waiting', '{"nodeId":"welcome"}') returning id`,
+      [org, campaignId, participation.id, participation.customer_id],
+    );
+    const runId = run.rows[0]!.id;
+    await admin.query(
+      `insert into public.flow_run_steps (organization_id, run_id, seq, node_id, node_type, outcome, port)
+       values ($1, $2, 1, 'start', 'trigger.campaign_joined', 'passed', 'out')`,
+      [org, runId],
+    );
+    await admin.query(
+      `insert into public.flow_messages (organization_id, campaign_id, run_id, node_id, customer_id, channel, status, content, provider, sent_at, unsubscribe_token_hash)
+       values ($1, $2, $3, 'welcome', $4, 'email', 'sent', '{"channel":"email","subject":"Hi","body":"Hello"}', 'log', now(),
+               encode(sha256(convert_to($5, 'UTF8')), 'hex'))`,
+      [org, campaignId, runId, participation.customer_id, "a".repeat(64)],
+    );
+
+    // Managers see each journey, without contact details or message text.
+    const list = await call("GET", `/campaigns/${campaignId}/flow/runs?limit=10`, {
+      as: "organizer",
+      org,
+    });
+    expect(list.status).toBe(200);
+    expect(list.json.items).toEqual([
+      expect.objectContaining({
+        id: runId,
+        status: "waiting",
+        nodeId: "welcome",
+        customer: expect.objectContaining({ label: expect.any(String) }),
+      }),
+    ]);
+    expect(list.json.nextBefore).toBeNull();
+    const filtered = await call("GET", `/campaigns/${campaignId}/flow/runs?status=completed`, {
+      as: "organizer",
+      org,
+    });
+    expect(filtered.json.items).toEqual([]);
+    expect(
+      (
+        await call("GET", `/campaigns/${campaignId}/flow/runs?status=nope`, {
+          as: "organizer",
+          org,
+        })
+      ).status,
+    ).toBe(400);
+
+    const detail = await call("GET", `/campaigns/${campaignId}/flow/runs/${runId}`, {
+      as: "organizer",
+      org,
+    });
+    expect(detail.status).toBe(200);
+    expect(detail.json.steps).toEqual([
+      expect.objectContaining({ nodeId: "start", outcome: "passed" }),
+    ]);
+    expect(detail.json.messages).toEqual([
+      expect.objectContaining({ nodeId: "welcome", channel: "email", status: "sent" }),
+    ]);
+    expect(JSON.stringify(detail.json)).not.toContain("Hello");
+    expect(JSON.stringify(detail.json)).not.toContain("@");
+    expect(
+      (
+        await call(
+          "GET",
+          `/campaigns/${campaignId}/flow/runs/00000000-0000-4000-8000-000000000000`,
+          { as: "organizer", org },
+        )
+      ).status,
+    ).toBe(404);
+
+    // Sponsors get counts only.
+    const sponsorStats = await call("GET", `/campaigns/${campaignId}/flow/stats`, {
+      as: "sponsor",
+      org,
+    });
+    expect(sponsorStats.status).toBe(200);
+    expect(sponsorStats.json).toMatchObject({
+      measured: true,
+      journeys: { total: 1, active: 1 },
+      messages: { welcome: { sent: 1, testOnly: 1 } },
+    });
+    const sponsorRuns = await call("GET", `/campaigns/${campaignId}/flow/runs`, {
+      as: "sponsor",
+      org,
+    });
+    expect(sponsorRuns.status).toBe(403);
+    expect(sponsorRuns.json.error.code).toBe("FLOW_JOURNEYS_FORBIDDEN");
+    expect(
+      (await call("GET", `/campaigns/${campaignId}/flow/runs/${runId}`, { as: "sponsor", org }))
+        .status,
+    ).toBe(403);
+    expect(
+      (await call("GET", `/campaigns/${campaignId}/flow/runs`, { as: "rival", org: otherOrg }))
+        .status,
+    ).toBe(404);
+  });
+
+  it("unsubscribes from a message link without signing in", async () => {
+    const bad = await call("POST", "/public/unsubscribe", { body: { token: "b".repeat(64) } });
+    expect(bad.status).toBe(404);
+    expect(bad.json.error.code).toBe("UNSUBSCRIBE_LINK_INVALID");
+    expect((await call("POST", "/public/unsubscribe", { body: { token: "short" } })).status).toBe(
+      400,
+    );
+
+    // She had opted in to marketing email when the message went out.
+    await admin.query(
+      `insert into public.consents (organization_id, customer_id, purpose, status, source)
+       select organization_id, customer_id, 'marketing_email', 'granted', 'join'
+       from public.flow_messages where node_id = 'welcome' and organization_id = $1`,
+      [org],
+    );
+    const ok = await call("POST", "/public/unsubscribe", { body: { token: "a".repeat(64) } });
+    expect(ok.status).toBe(200);
+    expect(ok.json).toMatchObject({
+      channel: "email",
+      organization: "Hill Fest",
+      alreadyOptedOut: false,
+    });
+    const again = await call("POST", "/public/unsubscribe", { body: { token: "a".repeat(64) } });
+    expect(again.json.alreadyOptedOut).toBe(true);
+    const consent = await admin.query<{ status: string; source: string }>(
+      `select status, source from public.consents where purpose = 'marketing_email' order by recorded_at desc limit 1`,
+    );
+    expect(consent.rows[0]).toMatchObject({ status: "withdrawn", source: "unsubscribe" });
   });
 });

@@ -5,6 +5,7 @@ import {
   type PlannedNodeDefinition,
   type PortDefinition,
 } from "./registry.js";
+import { MESSAGE_PLACEHOLDERS, unknownPlaceholders } from "./messages.js";
 import type { ExecContext, NodeResult, ParticipantFacts } from "./runtime.js";
 
 /* ------------------------------------------------------------------ helpers */
@@ -625,6 +626,154 @@ const thankYou = live({
   execute: () => ({ kind: "end", status: "completed", detail: { thankYou: true } }),
 });
 
+/* ------------------------------------------------------------------ messages */
+
+const PLACEHOLDER_HELP = `You can use ${MESSAGE_PLACEHOLDERS.map((p) => `{{${p}}}`).join(" and ")}.`;
+const CONSENT_NOTE =
+  "Sent only to customers who agreed to this channel and haven't opted out; everyone else carries on without it.";
+
+/** Message text: trimmed, bounded, and only the supported placeholders. */
+const messageText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((t) => unknownPlaceholders(t).length === 0, {
+      message: `Only ${MESSAGE_PLACEHOLDERS.map((p) => `{{${p}}}`).join(" and ")} can be used.`,
+    });
+
+const EmailConfig = z.object({ subject: messageText(120), body: messageText(2000) });
+
+const sendEmail = live({
+  type: "communication.email",
+  category: "communication",
+  title: "Email",
+  description: `Sends an email with an unsubscribe link. ${CONSENT_NOTE}`,
+  icon: "Mail",
+  version: 1,
+  schema: EmailConfig,
+  defaults: {
+    subject: "Your next stop at {{campaign}}",
+    body: "Hi {{name}},\n\nThanks for joining {{campaign}}. Your next reward is waiting.",
+  },
+  fields: [
+    { key: "subject", label: "Subject", kind: "text", help: PLACEHOLDER_HELP },
+    { key: "body", label: "Message", kind: "text", multiline: true },
+  ],
+  ports: () => OUT,
+  execute: (ctx: ExecContext<z.infer<typeof EmailConfig>>) => ({
+    kind: "next",
+    port: "out",
+    detail: { channel: "email" },
+    effects: [
+      {
+        kind: "send_message",
+        nodeId: ctx.nodeId,
+        message: { channel: "email", subject: ctx.config.subject, body: ctx.config.body },
+      },
+    ],
+  }),
+});
+
+const SmsConfig = z.object({ body: messageText(300) });
+
+const sendSms = live({
+  type: "communication.sms",
+  category: "communication",
+  title: "SMS",
+  description: `Sends a text message with an opt-out link. ${CONSENT_NOTE}`,
+  icon: "MessageSquare",
+  version: 1,
+  schema: SmsConfig,
+  defaults: { body: "Hi {{name}}, your next {{campaign}} reward is waiting." },
+  fields: [
+    { key: "body", label: "Message", kind: "text", multiline: true, help: PLACEHOLDER_HELP },
+  ],
+  ports: () => OUT,
+  execute: (ctx: ExecContext<z.infer<typeof SmsConfig>>) => ({
+    kind: "next",
+    port: "out",
+    detail: { channel: "sms" },
+    effects: [
+      {
+        kind: "send_message",
+        nodeId: ctx.nodeId,
+        message: { channel: "sms", body: ctx.config.body },
+      },
+    ],
+  }),
+});
+
+export const whatsappLanguages = ["en", "en_US", "hi", "ml", "ta", "kn"] as const;
+
+const WhatsappConfig = z.object({
+  template: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9_]{1,64}$/, "Use the approved template's name (lowercase, digits, _)."),
+  language: z.enum(whatsappLanguages),
+  variables: z.array(messageText(100)).max(5),
+});
+
+const sendWhatsapp = live({
+  type: "communication.whatsapp",
+  category: "communication",
+  title: "WhatsApp message",
+  description: `Sends an approved WhatsApp template. ${CONSENT_NOTE}`,
+  icon: "MessageCircle",
+  version: 1,
+  schema: WhatsappConfig,
+  defaults: { template: "campaign_update", language: "en", variables: ["{{name}}"] },
+  fields: [
+    {
+      key: "template",
+      label: "Template name",
+      kind: "text",
+      placeholder: "campaign_update",
+      help: "The name of a template approved in your WhatsApp Business account.",
+    },
+    {
+      key: "language",
+      label: "Template language",
+      kind: "select",
+      options: [
+        { value: "en", label: "English" },
+        { value: "en_US", label: "English (US)" },
+        { value: "hi", label: "Hindi" },
+        { value: "ml", label: "Malayalam" },
+        { value: "ta", label: "Tamil" },
+        { value: "kn", label: "Kannada" },
+      ],
+    },
+    {
+      key: "variables",
+      label: "Template variables, in order",
+      kind: "list",
+      placeholder: "{{name}}",
+      help: `Fills {{1}}, {{2}}… in the template. ${PLACEHOLDER_HELP}`,
+    },
+  ],
+  ports: () => OUT,
+  execute: (ctx: ExecContext<z.infer<typeof WhatsappConfig>>) => ({
+    kind: "next",
+    port: "out",
+    detail: { channel: "whatsapp" },
+    effects: [
+      {
+        kind: "send_message",
+        nodeId: ctx.nodeId,
+        message: {
+          channel: "whatsapp",
+          template: ctx.config.template,
+          language: ctx.config.language,
+          variables: ctx.config.variables,
+        },
+      },
+    ],
+  }),
+});
+
 /* ------------------------------------------------------------------ roadmap */
 
 type Planned = Omit<PlannedNodeDefinition, "availability">;
@@ -884,36 +1033,12 @@ const planned: Planned[] = [
   },
   // Messages
   {
-    type: "communication.whatsapp",
-    category: "communication",
-    title: "WhatsApp message",
-    description: "Sends an approved WhatsApp template (Vachat).",
-    icon: "MessageCircle",
-    phase: 4,
-  },
-  {
-    type: "communication.email",
-    category: "communication",
-    title: "Email",
-    description: "Sends an email.",
-    icon: "Mail",
-    phase: 4,
-  },
-  {
-    type: "communication.sms",
-    category: "communication",
-    title: "SMS",
-    description: "Sends a text message.",
-    icon: "MessageSquare",
-    phase: 4,
-  },
-  {
     type: "communication.push",
     category: "communication",
     title: "Push notification",
     description: "Sends a web push notification.",
     icon: "Bell",
-    phase: 4,
+    phase: 5,
   },
   // Automation
   {
@@ -1052,6 +1177,9 @@ export function createDefaultRegistry(): NodeRegistry {
     consentCheck,
     unlockReward,
     thankYou,
+    sendEmail,
+    sendSms,
+    sendWhatsapp,
   ]) {
     registry.register(def);
   }

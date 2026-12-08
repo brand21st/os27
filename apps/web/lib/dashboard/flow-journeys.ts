@@ -1,0 +1,366 @@
+"use client";
+
+import {
+  advanceRun,
+  type AdvanceInput,
+  type FlowEvent,
+  type FlowGraph,
+  initialRunState,
+  inputApplies,
+  MESSAGE_CONSENT,
+  type ParticipantFacts,
+  type RunState,
+  validateFlow,
+} from "@engage/flows";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useWorkspace } from "@/components/dashboard/workspace-context";
+import { apiFetch } from "./api";
+import type { CustomerSummary } from "./contracts";
+import { demoCustomers } from "./demo-customers";
+import { demoState as demoRewards } from "./reward-queries";
+import { demoUuid, type FlowStats, type MessageCounts } from "./flow-queries";
+
+/* ---------- API shapes (apps/api/src/flows/flows.service.ts: runs, run) ---------- */
+
+export type JourneyStatus = "active" | "waiting" | "completed" | "failed" | "cancelled";
+
+export interface JourneySummary {
+  id: string;
+  status: JourneyStatus;
+  /** The step the journey is at (or ended at). */
+  nodeId: string | null;
+  flowVersion: number;
+  customer: { id: string; label: string };
+  startedAt: string;
+  updatedAt: string;
+  endedAt: string | null;
+}
+
+export interface JourneyPage {
+  items: JourneySummary[];
+  nextBefore: string | null;
+}
+
+export interface JourneyDetail extends JourneySummary {
+  lastError: string | null;
+  steps: {
+    seq: number;
+    nodeId: string;
+    nodeType: string;
+    outcome: string;
+    port: string | null;
+    at: string;
+  }[];
+  /** No addresses and no message text: only what happened. */
+  messages: {
+    nodeId: string;
+    channel: "email" | "sms" | "whatsapp";
+    status: "queued" | "sending" | "sent" | "failed" | "skipped";
+    skipReason: "no_consent" | "opted_out" | "no_contact" | "customer_inactive" | null;
+    provider: string | null;
+    attempts: number;
+    lastError: string | null;
+    sentAt: string | null;
+  }[];
+  rewards: {
+    nodeId: string;
+    status: "unlocked" | "unavailable";
+    reason: string | null;
+    reward: { id: string; name: string };
+  }[];
+}
+
+/* ---------- demo mode: demo customers run through the real flow engine ---------- */
+
+const MAX_DEMO_JOURNEYS = 40;
+const HOUR = 3_600_000;
+
+interface DemoJourneys {
+  runs: JourneyDetail[];
+  stats: FlowStats;
+}
+
+function factsFor(c: CustomerSummary, visits: number): ParticipantFacts {
+  return {
+    pointsBalance: c.loyalty?.balance ?? 0,
+    verifiedVisits: visits,
+    uniqueCheckpoints: visits,
+    uniqueBusinesses: visits,
+    tags: [],
+    consents: (["email", "sms", "whatsapp"] as const)
+      .filter((ch) => c.consent[ch])
+      .map((ch) => MESSAGE_CONSENT[ch]),
+  };
+}
+
+function event(type: string, at: number, campaignId: string, c: CustomerSummary, i: number) {
+  return {
+    id: demoUuid(`${c.id}-${type}-${i}`),
+    type,
+    occurredAt: new Date(at).toISOString(),
+    campaignId,
+    customerId: demoUuid(c.id),
+    locationId: null,
+    metadata: { checkpointId: demoUuid(`demo-checkpoint-${i}`) },
+  } satisfies FlowEvent;
+}
+
+/** The checkpoints a check-in step accepts, so demo visits match restricted steps too. */
+function checkpointsWanted(graph: FlowGraph, state: RunState): string[] {
+  const node = graph.nodes.find((n) => n.id === state.nodeId);
+  const ids = node?.config.checkpointIds;
+  return Array.isArray(ids) ? (ids.filter((x) => typeof x === "string") as string[]) : [];
+}
+
+/**
+ * Plays each demo customer's recorded activity through the published flow with `advanceRun`,
+ * the same function the worker uses. Messages count as sent only with the channel's consent,
+ * as the database would decide; nothing is sent. Deterministic for a given graph.
+ */
+export function simulateDemoJourneys(
+  orgId: string,
+  campaignId: string,
+  graph: FlowGraph,
+  version: number,
+): DemoJourneys {
+  const valid = validateFlow(graph, { forPublish: true });
+  const g = valid.graph ?? graph;
+  const rewardNames = new Map(demoRewards(orgId).rewards.map((r) => [demoUuid(r.id), r.name]));
+  const customers = demoCustomers(orgId)
+    .sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt))
+    .slice(0, MAX_DEMO_JOURNEYS);
+  const now = Date.now();
+  const runs: JourneyDetail[] = [];
+
+  for (const c of customers) {
+    let state = initialRunState();
+    let t = Date.parse(c.firstSeenAt);
+    const startedAt = new Date(t).toISOString();
+    const detail: JourneyDetail = {
+      id: demoUuid(`journey-${campaignId}-${c.id}`),
+      status: "active",
+      nodeId: null,
+      flowVersion: version,
+      customer: { id: demoUuid(c.id), label: c.label },
+      startedAt,
+      updatedAt: startedAt,
+      endedAt: null,
+      lastError: null,
+      steps: [],
+      messages: [],
+      rewards: [],
+    };
+    let visits = 0;
+    const apply = (input: AdvanceInput, at: number) => {
+      const r = advanceRun(g, state, input, factsFor(c, visits), new Date(at));
+      if (!r.changed) return false;
+      state = r.state;
+      const iso = new Date(at).toISOString();
+      for (const s of r.steps) {
+        detail.steps.push({
+          seq: detail.steps.length + 1,
+          nodeId: s.nodeId,
+          nodeType: s.nodeType,
+          outcome: s.outcome,
+          port: s.port ?? null,
+          at: iso,
+        });
+      }
+      for (const e of r.effects) {
+        if (e.kind === "send_message") {
+          const ok = factsFor(c, visits).consents.includes(MESSAGE_CONSENT[e.message.channel]);
+          detail.messages.push({
+            nodeId: e.nodeId,
+            channel: e.message.channel,
+            status: ok ? "sent" : "skipped",
+            skipReason: ok ? null : "no_consent",
+            provider: ok ? "demo" : null,
+            attempts: ok ? 1 : 0,
+            lastError: null,
+            sentAt: ok ? iso : null,
+          });
+        } else if (e.kind === "unlock_reward") {
+          detail.rewards.push({
+            nodeId: e.nodeId,
+            status: "unlocked",
+            reason: null,
+            reward: { id: e.rewardId, name: rewardNames.get(e.rewardId) ?? "Reward" },
+          });
+        }
+      }
+      detail.updatedAt = iso;
+      return true;
+    };
+
+    apply({ kind: "start", event: event("participation.created", t, campaignId, c, 0) }, t);
+    // Each recorded verified action becomes a verified visit, six hours apart.
+    for (let i = 1; i <= c.counts.verifiedActions && state.status === "waiting"; i++) {
+      t += 6 * HOUR;
+      if (t > now) break;
+      visits = i;
+      const ev = event("visit.verified", t, campaignId, c, i);
+      const wanted = checkpointsWanted(g, state);
+      if (wanted.length) ev.metadata.checkpointId = wanted[(i - 1) % wanted.length]!;
+      apply({ kind: "event", event: ev }, t);
+    }
+    // Then let due timers (delays, time-outs) fire, as the worker's timer sweep would.
+    for (let guard = 0; guard < 10; guard++) {
+      if (!inputApplies(state, { kind: "timer" }, new Date(now))) break;
+      const due =
+        state.wait?.kind === "time"
+          ? Date.parse(state.wait.until)
+          : Date.parse(state.wait!.timeoutAt!);
+      apply({ kind: "timer" }, Math.max(t, due));
+    }
+
+    detail.status = state.status;
+    detail.nodeId = state.nodeId;
+    if (state.status === "completed" || state.status === "failed")
+      detail.endedAt = detail.updatedAt;
+    runs.push(detail);
+  }
+
+  runs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+  const stats: FlowStats = {
+    measured: true,
+    journeys: {
+      total: runs.length,
+      active: runs.filter((r) => r.status === "active" || r.status === "waiting").length,
+      completed: runs.filter((r) => r.status === "completed").length,
+      failed: runs.filter((r) => r.status === "failed").length,
+    },
+    nodes: {},
+    messages: {},
+    rewards: {},
+  };
+  for (const r of runs) {
+    for (const s of r.steps) {
+      const n = (stats.nodes[s.nodeId] ??= { waiting: 0, passed: 0, completed: 0, failed: 0 });
+      if (s.outcome === "passed") n.passed++;
+      if (s.outcome === "completed") n.completed++;
+      if (s.outcome === "failed") n.failed++;
+    }
+    if (r.status === "waiting" && r.nodeId) {
+      (stats.nodes[r.nodeId] ??= { waiting: 0, passed: 0, completed: 0, failed: 0 }).waiting++;
+    }
+    for (const m of r.messages) {
+      const k: MessageCounts = (stats.messages[m.nodeId] ??= {
+        queued: 0,
+        sent: 0,
+        failed: 0,
+        skipped: 0,
+        optedOut: 0,
+        testOnly: 0,
+      });
+      if (m.status === "sent") {
+        k.sent++;
+        k.testOnly++;
+      } else if (m.status === "skipped") k.skipped++;
+    }
+    for (const w of r.rewards) {
+      const k = (stats.rewards[w.nodeId] ??= { unlocked: 0, unavailable: 0 });
+      if (w.status === "unlocked") k.unlocked++;
+      else k.unavailable++;
+    }
+  }
+  return { runs, stats };
+}
+
+/* ---------- hooks ---------- */
+
+interface DemoFlowDoc {
+  publishedVersion: number | null;
+  graph: FlowGraph;
+}
+
+function readDemoFlow(orgId: string, campaignId: string): DemoFlowDoc | null {
+  try {
+    const raw = window.localStorage.getItem(`engage-demo-flow:${orgId}:${campaignId}`);
+    return raw ? (JSON.parse(raw) as DemoFlowDoc) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Demo journeys for the published demo flow, or null when nothing is published. */
+export function demoJourneys(orgId: string, campaignId: string): DemoJourneys | null {
+  const doc = readDemoFlow(orgId, campaignId);
+  if (!doc?.publishedVersion) return null;
+  return simulateDemoJourneys(orgId, campaignId, doc.graph, doc.publishedVersion);
+}
+
+function useMode() {
+  const { demo, org } = useWorkspace();
+  return { demo, orgKey: demo ? (org?.id ?? "demo") : "live", orgId: org?.id ?? "demo" };
+}
+
+/** Aggregate journey results: from the API, or from the demo simulation. */
+export function useFlowStats(id: string | undefined, enabled: boolean) {
+  const { demo, orgKey, orgId } = useMode();
+  return useQuery({
+    queryKey: ["campaign-flow", orgKey, id, "stats"],
+    enabled: !!id && enabled,
+    refetchInterval: demo ? false : 30_000,
+    queryFn: async (): Promise<FlowStats> =>
+      demo
+        ? (demoJourneys(orgId, id!)?.stats ?? EMPTY_STATS)
+        : apiFetch<FlowStats>(`/campaigns/${id}/flow/stats`),
+  });
+}
+
+const EMPTY_STATS: FlowStats = {
+  measured: true,
+  journeys: { total: 0, active: 0, completed: 0, failed: 0 },
+  nodes: {},
+  messages: {},
+  rewards: {},
+};
+
+export function useJourneys(campaignId: string, status: JourneyStatus | "all") {
+  const { demo, orgKey, orgId } = useMode();
+  return useInfiniteQuery({
+    queryKey: ["campaign-flow", orgKey, campaignId, "runs", status],
+    initialPageParam: null as string | null,
+    getNextPageParam: (last: JourneyPage) => last.nextBefore,
+    refetchInterval: demo ? false : 30_000,
+    queryFn: async ({ pageParam }): Promise<JourneyPage> => {
+      if (demo) {
+        const runs = demoJourneys(orgId, campaignId)?.runs ?? [];
+        const items = runs
+          .filter((r) => status === "all" || r.status === status)
+          .map((r): JourneySummary => ({
+            id: r.id,
+            status: r.status,
+            nodeId: r.nodeId,
+            flowVersion: r.flowVersion,
+            customer: r.customer,
+            startedAt: r.startedAt,
+            updatedAt: r.updatedAt,
+            endedAt: r.endedAt,
+          }));
+        return { items, nextBefore: null };
+      }
+      const q = new URLSearchParams({ limit: "25" });
+      if (status !== "all") q.set("status", status);
+      if (pageParam) q.set("before", pageParam);
+      return apiFetch<JourneyPage>(`/campaigns/${campaignId}/flow/runs?${q}`);
+    },
+  });
+}
+
+export function useJourney(campaignId: string, runId: string | null) {
+  const { demo, orgKey, orgId } = useMode();
+  return useQuery({
+    queryKey: ["campaign-flow", orgKey, campaignId, "runs", "detail", runId],
+    enabled: !!runId,
+    queryFn: async (): Promise<JourneyDetail> => {
+      if (demo) {
+        const run = demoJourneys(orgId, campaignId)?.runs.find((r) => r.id === runId);
+        if (!run) throw new Error("Journey not found.");
+        return run;
+      }
+      return apiFetch<JourneyDetail>(`/campaigns/${campaignId}/flow/runs/${runId}`);
+    },
+  });
+}

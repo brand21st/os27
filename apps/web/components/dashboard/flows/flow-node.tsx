@@ -3,7 +3,7 @@
 import { Handle, type NodeProps, Position } from "@xyflow/react";
 import { AlertCircle, AlertTriangle, Clock } from "lucide-react";
 import { memo } from "react";
-import { useRewardOptions } from "@/lib/dashboard/flow-queries";
+import { type MessageCounts, useRewardOptions } from "@/lib/dashboard/flow-queries";
 import { cn } from "@/lib/utils";
 import { StepIcon } from "./flow-icons";
 import { CATEGORY_STYLE, def, isTrigger, portsOf, type StepNode } from "./flow-model";
@@ -66,7 +66,7 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
           />
         ) : null}
       </div>
-      {(planned || data.stats) && (
+      {(planned || data.stats || data.messages || data.rewards) && (
         <div className="flex items-center gap-2 border-t px-3 py-1.5 text-[10px] text-muted-foreground">
           {planned && d?.availability === "planned" && (
             <span className="rounded bg-amber-500/10 px-1.5 py-0.5 font-semibold text-amber-700 uppercase">
@@ -86,7 +86,22 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
                   <Clock className="size-3" /> {data.stats.waiting} waiting
                 </span>
               )}
+              {data.stats.failed > 0 && (
+                <span
+                  className="text-destructive"
+                  title="Journeys that ended here as not completed"
+                >
+                  {data.stats.failed} ended here
+                </span>
+              )}
             </>
+          )}
+          {data.messages && <MessageCountsView m={data.messages} />}
+          {data.rewards && (
+            <span title="Rewards unlocked here (and how many weren't available)">
+              {data.rewards.unlocked} unlocked
+              {data.rewards.unavailable > 0 && ` · ${data.rewards.unavailable} unavailable`}
+            </span>
           )}
         </div>
       )}
@@ -116,6 +131,29 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
   );
 }
 
+function MessageCountsView({ m }: { m: MessageCounts }) {
+  const notSent = m.skipped + m.failed;
+  return (
+    <>
+      <span
+        title={
+          m.testOnly > 0
+            ? "Sent with the test sender: recorded in the worker log, nobody received them"
+            : "Messages sent from this step"
+        }
+      >
+        {m.sent} sent{m.testOnly > 0 && " (test)"}
+      </span>
+      {m.queued > 0 && <span title="Waiting to be sent">{m.queued} queued</span>}
+      {notSent > 0 && (
+        <span title="Not sent: no consent, opted out, no contact details, or delivery failed">
+          {notSent} not sent
+        </span>
+      )}
+    </>
+  );
+}
+
 /** The chosen reward's name, from the (cached) rewards list. */
 function RewardSummary({ rewardId }: { rewardId: unknown }) {
   const { options } = useRewardOptions();
@@ -134,6 +172,12 @@ function summary(data: StepNode["data"]): string {
         field?.kind === "select" ? field.options.find((o) => o.value === c.purpose) : undefined;
       return `Consent: ${option?.label ?? String(c.purpose ?? "")}`;
     }
+    case "communication.email":
+      return String(c.subject ?? "");
+    case "communication.sms":
+      return String(c.body ?? "");
+    case "communication.whatsapp":
+      return `Template: ${String(c.template ?? "")}`;
     case "end.thank_you":
       return `“${String(c.title ?? "")}”`;
     case "engagement.shop_checkin":

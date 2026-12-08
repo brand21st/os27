@@ -13,6 +13,7 @@ import {
 } from "./consumers.js";
 import type { Env } from "./env.js";
 import { FlowEngine } from "./flow-engine.js";
+import { LogSender, MessageDispatcher } from "./messages.js";
 import { OutboxRelay } from "./relay.js";
 
 export interface WorkerApp {
@@ -95,6 +96,13 @@ export function createWorkerApp(
   );
 
   const flowEngine = new FlowEngine(db, log.child({ component: "flows" }));
+  const messageLog = log.child({ component: "messages" });
+  const messages =
+    env.MESSAGE_SENDER === "off"
+      ? null
+      : new MessageDispatcher(db, new LogSender(messageLog), messageLog, {
+          publicWebUrl: env.PUBLIC_WEB_URL,
+        });
   const workers: Worker[] = [];
   let server: Server | null = null;
 
@@ -148,6 +156,9 @@ export function createWorkerApp(
     const worker = new Worker(
       MAINTENANCE_QUEUE,
       async (job) => {
+        if (job.name === "flow-messages") {
+          return messages ? await messages.dispatch(env.MESSAGE_BATCH) : null;
+        }
         if (job.name === "flow-timers") {
           const moved = await flowEngine.processDue(env.FLOW_TIMER_BATCH);
           return { moved };
@@ -229,10 +240,24 @@ export function createWorkerApp(
         { every: env.FLOW_TIMER_MS },
         { name: "flow-timers", data: {} },
       );
+      if (messages) {
+        await maintenance.upsertJobScheduler(
+          "flow-messages",
+          { every: env.MESSAGE_INTERVAL_MS },
+          { name: "flow-messages", data: {} },
+        );
+      } else {
+        await maintenance.removeJobScheduler("flow-messages");
+      }
       relay.start();
       await startHealth();
       log.info(
-        { consumers: consumers.map((c) => c.name), prefix, healthPort: env.HEALTH_PORT || null },
+        {
+          consumers: consumers.map((c) => c.name),
+          prefix,
+          healthPort: env.HEALTH_PORT || null,
+          messageSender: env.MESSAGE_SENDER,
+        },
         "worker started",
       );
     },

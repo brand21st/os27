@@ -18,16 +18,18 @@ Live URLs are recorded in [Current deployment](#current-deployment) below.
 Nothing secret is committed or baked into an image. Each service reads its settings from env vars
 stored (encrypted) on the service:
 
-| File (gitignored)             | Used for                        | Holds                                                         |
-| ----------------------------- | ------------------------------- | ------------------------------------------------------------- |
-| `apps/api/.env.production`    | `--env-file` on `engage-api`    | `engage_api` DB URL, `QR_VISITOR_SECRET`, URLs                |
-| `apps/worker/.env.production` | `--env-file` on `engage-worker` | `engage_worker` DB URL, `REDIS_URL`                           |
-| `apps/web/.env.production`    | build of `engage-web`           | public `NEXT_PUBLIC_*` values only (compiled into the bundle) |
+| File (gitignored)             | Used for                        | Holds                                                                   |
+| ----------------------------- | ------------------------------- | ----------------------------------------------------------------------- |
+| `apps/api/.env.production`    | `--env-file` on `engage-api`    | `engage_api` DB URL, `QR_VISITOR_SECRET`, URLs                          |
+| `apps/worker/.env.production` | `--env-file` on `engage-worker` | `engage_worker` DB URL, `REDIS_URL`, `PUBLIC_WEB_URL`, `MESSAGE_SENDER` |
+| `apps/web/.env.production`    | build of `engage-web`           | public `NEXT_PUBLIC_*` values only (compiled into the bundle)           |
 
 Rules:
 
 - The API and worker use their restricted roles (`pnpm db:provision`), never the superuser or
   `project_admin` URL.
+- `PUBLIC_WEB_URL` is the web app's public origin: flow messages link to `<PUBLIC_WEB_URL>/u/<token>`
+  to unsubscribe. `MESSAGE_SENDER=log` (default) only logs messages; no real provider is wired yet.
 - `QR_VISITOR_SECRET` is 48 random characters; changing it restarts unique-visitor counts.
 - The InsForge API key is server-only. In the web app it is read only by the waitlist server
   action (`INSFORGE_API_KEY`), never by a `NEXT_PUBLIC_*` variable.

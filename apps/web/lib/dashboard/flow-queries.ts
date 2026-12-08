@@ -27,10 +27,25 @@ export interface CampaignFlow {
   updatedAt: string | null;
 }
 
+export type StepCounts = { waiting: number; passed: number; completed: number; failed: number };
+export type MessageCounts = {
+  queued: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+  optedOut: number;
+  /** Sent with the log-only test sender: nobody received them. */
+  testOnly: number;
+};
+export type RewardCounts = { unlocked: number; unavailable: number };
+
+/** Matches `FlowInsights` in apps/api/src/flows/flows.service.ts. Counts only. */
 export interface FlowStats {
   measured: boolean;
   journeys: { total: number; active: number; completed: number; failed: number };
-  nodes: Record<string, { waiting: number; passed: number; completed: number; failed: number }>;
+  nodes: Record<string, StepCounts>;
+  messages: Record<string, MessageCounts>;
+  rewards: Record<string, RewardCounts>;
 }
 
 /* ---------- demo mode: the draft lives in this browser only ---------- */
@@ -88,16 +103,6 @@ export function useCampaignFlow(id: string | undefined) {
       demo
         ? Promise.resolve(demoView(id!, readDemo(orgId, id!)))
         : apiFetch<CampaignFlow>(`/campaigns/${id}/flow`),
-  });
-}
-
-export function useFlowStats(id: string | undefined, enabled: boolean) {
-  const { demo, orgKey } = useMode();
-  return useQuery({
-    queryKey: ["campaign-flow", orgKey, id, "stats"],
-    enabled: !!id && enabled && !demo,
-    refetchInterval: 30_000,
-    queryFn: () => apiFetch<FlowStats>(`/campaigns/${id}/flow/stats`),
   });
 }
 
@@ -180,6 +185,8 @@ export function usePublishFlow(id: string) {
     },
     onSuccess: (flow) => {
       qc.setQueryData(["campaign-flow", orgKey, id], flow);
+      void qc.invalidateQueries({ queryKey: ["campaign-flow", orgKey, id, "stats"] });
+      void qc.invalidateQueries({ queryKey: ["campaign-flow", orgKey, id, "runs"] });
       toast.success(`Flow version ${flow.version} is live`, {
         description: demo
           ? "Demo mode — saved in this browser only."

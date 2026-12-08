@@ -88,13 +88,13 @@ fields, validation badges on nodes, and a top bar with save status, undo/redo, v
 
 ## 3. Phases
 
-| Phase | Scope                                                                                                                                     |
-| ----- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| 1     | `@engage/flows` (registry, validation, interpreter), migration, flow API, `flows` worker consumer + timer sweep, editor.                  |
-| 2     | OpenRouter `AiProvider`, conversational wizard, structured graph generation (validated by `validateFlow`), NL edits as a reviewable diff. |
-| 3     | Landing pages from published flows, registration/consent nodes, reward unlock nodes, Treasure Hunt template, QR trigger events.           |
-| 4     | WhatsApp (Vachat adapter), email/SMS with consent and opt-out checks, node-level analytics, journey view, sponsor dashboard.              |
-| 5     | AI recommendations from measured data (with evidence and confidence), A/B split node, segments.                                           |
+| Phase | Scope                                                                                                                                               |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | `@engage/flows` (registry, validation, interpreter), migration, flow API, `flows` worker consumer + timer sweep, editor.                            |
+| 2     | OpenRouter `AiProvider`, conversational wizard, structured graph generation (validated by `validateFlow`), NL edits as a reviewable diff.           |
+| 3     | Landing pages from published flows, registration/consent nodes, reward unlock nodes, Treasure Hunt template, QR trigger events.                     |
+| 4     | Email/SMS/WhatsApp steps behind a provider interface (log-only test sender), consent and opt-out checks, node analytics, journeys, sponsor results. |
+| 5     | AI recommendations from measured data (with evidence and confidence), A/B split node, segments.                                                     |
 
 ## 4. Phase 1 node catalogue
 
@@ -166,3 +166,63 @@ is told not to invent ids.
 **Not in this phase.** `trigger.qr_scan` stays planned: an anonymous scan has no customer to start a
 journey for, so QR scans keep entering journeys through verified visits (Shop check-in). Landing
 pages generated from a flow are not built; the existing passport page shows the journey instead.
+
+## 7. Phase 4: messages, journey analytics and the sponsor view
+
+Migration `20261208120000_flows-phase4.sql` (additive). New live steps:
+
+| Step             | Type                     | What it does                                                                                                    |
+| ---------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| Email            | `communication.email`    | Subject (≤ 120) and message (≤ 2,000). An unsubscribe link is added to the footer.                              |
+| SMS              | `communication.sms`      | Message (≤ 300). " Opt out: <link>" is appended.                                                                |
+| WhatsApp message | `communication.whatsapp` | An approved template's name, its language and up to 5 variables (`{{1}}`, `{{2}}`…). Opt-out link sent as well. |
+
+The only placeholders are `{{name}}` and `{{campaign}}`; anything else is a validation error. Message
+steps never block a journey: when a message can't go out, the journey carries on without it.
+`communication.push` stays planned (phase 5).
+
+**Consent is checked twice, in the database.** A message step emits a `send_message` effect;
+`engage_flow_apply` hands it to the private `engage_flow_enqueue_message`, which queues a row in
+`flow_messages` (one per run and step) or records it as `skipped` with a reason: `no_consent` (the
+channel's `marketing_*` consent isn't currently granted), `opted_out`, `no_contact` (no email or
+phone on the customer) or `customer_inactive`. The worker claims due messages with
+`engage_flow_claim_messages`, which checks again at send time, so a customer who unsubscribes after
+a message was queued doesn't receive it. Addresses are read at claim time and never stored with the
+message.
+
+**Sending.** The worker's `MessageDispatcher` renders the message (`renderMessage` in
+`@engage/flows`), adds the unsubscribe link and calls a `MessageSender`. Only the log sender exists
+(`MESSAGE_SENDER=log`, the default): it writes the channel, a masked address and a `log-…` id to the
+worker log. **Nothing reaches a real person.** Messages it handles count as `testOnly` in the
+results. Failures retry with backoff (2^attempts minutes, 5 attempts; `SendError(…, permanent)`
+stops at once). `MESSAGE_SENDER=off` stops the job. Real providers (Vachat for WhatsApp, an email
+and an SMS provider) plug in behind the same interface; none is wired yet.
+
+**Unsubscribe.** Each send gets a fresh random token; only its SHA-256 is stored. The link opens
+`/u/<token>`, which asks for confirmation (so link scanners can't unsubscribe anyone) and calls
+`POST /public/unsubscribe`. `engage_unsubscribe` records a `withdrawn` consent with source
+`unsubscribe` for that channel. Repeating it is harmless (`alreadyOptedOut: true`).
+
+**Results and journeys.** `engage_flow_insights(campaign)` returns counts only — journeys by status,
+per step (waiting, passed, completed, failed), messages per step (queued, sent, failed, skipped,
+opted out, test only) and rewards per step — to `campaigns.manage`, `analytics.read` or
+`analytics.aggregate.read`, so sponsors see results without seeing who. It backs
+`GET …/flow/stats`, the live counts on the canvas and the **Journey results** panel on the campaign
+page. Individual journeys (`GET …/flow/runs`, `…/runs/:runId`, and the **Journeys** page at
+`/dashboard/campaigns/:id/flow/journeys`) need `campaigns.manage` or `analytics.read`; they show a
+participant label, the step log, and what happened to each message and reward — never contact
+details or message text.
+
+**Demo mode.** Demo customers are played through the published demo flow with `advanceRun`, the
+same function the worker uses; messages count as sent only with the channel's consent. Nothing is
+sent and nothing leaves the browser.
+
+**AI.** The system prompt describes the message steps, the two placeholders and the WhatsApp
+template rule; WhatsApp is no longer an example of a missing capability.
+
+**Worker settings.** `MESSAGE_SENDER` (`log` | `off`, default `log`), `MESSAGE_INTERVAL_MS`
+(10000), `MESSAGE_BATCH` (50) and `PUBLIC_WEB_URL` (base of the unsubscribe link, default
+`http://localhost:3000`). See `apps/worker/.env.example`.
+
+**Not in this phase.** No real provider (Vachat, email, SMS) is connected, so no message is
+delivered. Push notifications, quiet hours and per-customer frequency caps are not built.

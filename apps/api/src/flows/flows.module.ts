@@ -7,6 +7,7 @@ import {
   FlowAiStatusController,
   FlowNodesController,
   MyJourneyController,
+  UnsubscribeController,
 } from "./flows.controller.js";
 import { FlowsService } from "./flows.service.js";
 
@@ -15,6 +16,7 @@ import { FlowsService } from "./flows.service.js";
     FlowNodesController,
     FlowAiStatusController,
     MyJourneyController,
+    UnsubscribeController,
     CampaignFlowController,
   ],
   providers: [

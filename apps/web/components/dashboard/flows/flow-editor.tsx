@@ -33,6 +33,7 @@ import {
   Loader2,
   Redo2,
   Rocket,
+  Route,
   ShieldCheck,
   Sparkles,
   Undo2,
@@ -58,10 +59,10 @@ import {
   type CampaignFlow,
   useCampaignFlow,
   useFlowAiStatus,
-  useFlowStats,
   usePublishFlow,
   useSaveFlow,
 } from "@/lib/dashboard/flow-queries";
+import { useFlowStats } from "@/lib/dashboard/flow-journeys";
 import { cn } from "@/lib/utils";
 import { DemoBadge, QueryErrorState } from "../states";
 import { useWorkspace } from "../workspace-context";
@@ -151,7 +152,7 @@ function Editor({
   initial: CampaignFlow;
   onReload: () => Promise<void>;
 }) {
-  const { demo } = useWorkspace();
+  const { demo, permissions } = useWorkspace();
   const can = useCanWrite("flows");
   const readOnly = archived || !can.allowed;
   const rf = useReactFlow();
@@ -195,6 +196,8 @@ function Editor({
           ...n.data,
           issues: issuesByNode.get(n.id) ?? [],
           stats: showStats ? stats.data?.nodes[n.id] : undefined,
+          messages: showStats ? stats.data?.messages?.[n.id] : undefined,
+          rewards: showStats ? stats.data?.rewards?.[n.id] : undefined,
         },
       })),
     [nodes, issuesByNode, stats.data, showStats],
@@ -535,6 +538,8 @@ function Editor({
   };
 
   const live = server.publishedVersion !== null;
+  const seesJourneys =
+    demo || permissions.has("campaigns.manage") || permissions.has("analytics.read");
   const canPublish =
     !readOnly && saveState === "saved" && validation.ok && (server.hasUnpublishedChanges || !live);
 
@@ -619,7 +624,7 @@ function Editor({
             {errors.length > 0 ? <AlertCircle /> : <ShieldCheck />}
             {errors.length > 0 ? `${errors.length} to fix` : "Ready to publish"}
           </Button>
-          {live && !demo && (
+          {live && (
             <Button
               size="sm"
               variant="ghost"
@@ -627,6 +632,16 @@ function Editor({
               aria-pressed={showStats}
             >
               {showStats ? "Hide" : "Show"} live counts
+            </Button>
+          )}
+          {live && seesJourneys && (
+            <Button
+              size="sm"
+              variant="ghost"
+              nativeButton={false}
+              render={<Link href={`/dashboard/campaigns/${campaignId}/flow/journeys`} />}
+            >
+              <Route /> Journeys
             </Button>
           )}
           <Button

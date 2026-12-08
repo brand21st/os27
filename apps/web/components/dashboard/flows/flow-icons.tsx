@@ -14,7 +14,9 @@ import {
   Hourglass,
   LockOpen,
   type LucideIcon,
+  Mail,
   MessageCircle,
+  MessageSquare,
   PartyPopper,
   ShieldCheck,
   Sparkles,
@@ -47,6 +49,9 @@ const BY_NAME: Record<string, LucideIcon> = {
   ShieldCheck,
   LockOpen,
   PartyPopper,
+  Mail,
+  MessageSquare,
+  MessageCircle,
 };
 
 const BY_CATEGORY: Record<NodeCategory, LucideIcon> = {

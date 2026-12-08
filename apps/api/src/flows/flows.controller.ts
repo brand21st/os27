@@ -7,11 +7,19 @@ import {
   Param,
   Post,
   Put,
+  Query,
   UseInterceptors,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { AuthUser, RequestMeta, TenantAccess } from "../auth/auth.types.js";
-import { CurrentUser, Meta, OrgScoped, RequirePermissions, Tenant } from "../auth/decorators.js";
+import {
+  CurrentUser,
+  Meta,
+  OrgScoped,
+  Public,
+  RequirePermissions,
+  Tenant,
+} from "../auth/decorators.js";
 import { IdempotencyInterceptor } from "../common/idempotency.interceptor.js";
 import { UuidParam } from "../common/uuid-param.js";
 import { OrgHeader } from "../organizations/organizations.controller.js";
@@ -19,12 +27,31 @@ import { FlowAiService } from "./flow-ai.service.js";
 import {
   EditFlowBody,
   GenerateFlowBody,
+  ListFlowRunsQuery,
   PublishFlowBody,
   SaveFlowBody,
+  UnsubscribeBody,
   ValidateFlowBody,
   VersionParam,
 } from "./flows.schemas.js";
 import { FlowsService } from "./flows.service.js";
+
+/** Opt-out links in flow messages. No sign-in: the link's token is the proof. */
+@ApiTags("flows")
+@Controller("public/unsubscribe")
+export class UnsubscribeController {
+  constructor(private readonly flows: FlowsService) {}
+
+  @Post()
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "Withdraw consent for the channel a message came on. Idempotent.",
+  })
+  unsubscribe(@Body({ schema: UnsubscribeBody }) body: UnsubscribeBody) {
+    return this.flows.unsubscribe(body.token);
+  }
+}
 
 @ApiTags("flows")
 @ApiBearerAuth()
@@ -48,7 +75,8 @@ export class MyJourneyController {
 
   @Get()
   @ApiOperation({
-    summary: "The caller's progress in a campaign's journey: next step, milestones, closing message.",
+    summary:
+      "The caller's progress in a campaign's journey: next step, milestones, closing message.",
   })
   get(@CurrentUser() user: AuthUser, @UuidParam("id") id: string) {
     return this.flows.myJourney(user, id);
@@ -147,13 +175,43 @@ export class CampaignFlowController {
 
   @Get("stats")
   @RequirePermissions("campaigns.read")
-  @ApiOperation({ summary: "Measured journey counts per status and per step." })
+  @ApiOperation({
+    summary:
+      "Aggregate journey results: by status, per step, messages and rewards per step. Counts only (sponsors included).",
+  })
   stats(
     @CurrentUser() user: AuthUser,
     @Tenant() tenant: TenantAccess,
     @UuidParam("id") id: string,
   ) {
     return this.flows.stats(user, tenant, id);
+  }
+
+  @Get("runs")
+  @RequirePermissions("campaigns.read")
+  @ApiOperation({
+    summary:
+      "Individual journeys, latest activity first. Needs campaigns.manage or analytics.read.",
+  })
+  runs(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+    @Query({ schema: ListFlowRunsQuery }) query: ListFlowRunsQuery,
+  ) {
+    return this.flows.runs(user, tenant, id, query);
+  }
+
+  @Get("runs/:runId")
+  @RequirePermissions("campaigns.read")
+  @ApiOperation({ summary: "One journey: step log, messages (no addresses or text) and rewards." })
+  run(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+    @UuidParam("runId") runId: string,
+  ) {
+    return this.flows.run(user, tenant, id, runId);
   }
 
   @Post("ai/generate")

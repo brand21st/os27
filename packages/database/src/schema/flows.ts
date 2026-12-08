@@ -129,3 +129,27 @@ export const flowRewardGrants = pgTable(
   },
   (t) => [primaryKey({ columns: [t.runId, t.nodeId] })],
 );
+
+// Phase 4 (20261208120000_flows-phase4.sql): messages queued by message steps. No addresses.
+export const flowMessages = pgTable("flow_messages", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  campaignId: uuid("campaign_id").notNull(),
+  runId: uuid("run_id").notNull(),
+  nodeId: text("node_id").notNull(),
+  customerId: uuid("customer_id").notNull(),
+  channel: text("channel").notNull(),
+  status: text("status").notNull(),
+  skipReason: text("skip_reason"),
+  content: jsonb("content").notNull(),
+  provider: text("provider"),
+  providerMessageId: text("provider_message_id"),
+  attempts: integer("attempts").notNull().default(0),
+  nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+  leaseUntil: timestamp("lease_until", { withTimezone: true }),
+  lastError: text("last_error"),
+  unsubscribeTokenHash: text("unsubscribe_token_hash"),
+  createdAt,
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+});

@@ -87,7 +87,7 @@ describe("draftToGraph", () => {
   it("keeps planned or unknown steps so validation reports them", () => {
     const graph = draftToGraph({
       ...draft,
-      nodes: [...draft.nodes, { id: "wa", type: "communication.whatsapp", config: {} }],
+      nodes: [...draft.nodes, { id: "wa", type: "communication.push", config: {} }],
       edges: [...draft.edges],
     });
     const result = validateFlow(graph, { forPublish: true });

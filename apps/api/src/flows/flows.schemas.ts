@@ -48,3 +48,16 @@ export const EditFlowBody = z.object({
   graph: z.unknown(),
 });
 export type EditFlowBody = z.infer<typeof EditFlowBody>;
+
+export const ListFlowRunsQuery = z.object({
+  status: z.enum(["active", "waiting", "completed", "failed", "cancelled"]).optional(),
+  /** Journeys updated before this time (from the previous page's `nextBefore`). */
+  before: z.iso.datetime({ offset: true }).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+});
+export type ListFlowRunsQuery = z.infer<typeof ListFlowRunsQuery>;
+
+export const UnsubscribeBody = z.object({
+  token: z.string().regex(/^[0-9a-f]{64}$/, "This link isn't valid."),
+});
+export type UnsubscribeBody = z.infer<typeof UnsubscribeBody>;

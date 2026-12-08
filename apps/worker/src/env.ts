@@ -38,6 +38,15 @@ export const envSchema = z.object({
   /** How often due flow timers (delays, check-in deadlines) are fired. */
   FLOW_TIMER_MS: int(1000, 3_600_000, 15_000),
   FLOW_TIMER_BATCH: int(1, 500, 100),
+  /**
+   * Who delivers flow messages. "log" writes a line per message and delivers nothing (the only
+   * sender until a provider is configured); "off" leaves messages queued.
+   */
+  MESSAGE_SENDER: z.enum(["log", "off"]).default("log"),
+  MESSAGE_INTERVAL_MS: int(1000, 3_600_000, 10_000),
+  MESSAGE_BATCH: int(1, 200, 50),
+  /** Base URL of the web app, for unsubscribe links in messages. */
+  PUBLIC_WEB_URL: z.url({ protocol: /^https?$/ }).default("http://localhost:3000"),
   SHUTDOWN_TIMEOUT_MS: int(1000, 120_000, 25_000),
 });
 

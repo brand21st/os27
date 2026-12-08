@@ -9,6 +9,7 @@ import {
   type PortDefinition,
 } from "@engage/flows";
 import type { Edge, Node } from "@xyflow/react";
+import type { MessageCounts, RewardCounts, StepCounts } from "@/lib/dashboard/flow-queries";
 
 /** What each canvas node carries. The graph document is rebuilt from these on save. */
 export type StepData = {
@@ -17,7 +18,9 @@ export type StepData = {
   label?: string;
   config: Record<string, unknown>;
   issues: FlowIssue[];
-  stats?: { waiting: number; passed: number; completed: number; failed: number };
+  stats?: StepCounts;
+  messages?: MessageCounts;
+  rewards?: RewardCounts;
 };
 export type StepNode = Node<StepData, "step">;
 

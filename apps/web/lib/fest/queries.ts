@@ -216,3 +216,21 @@ export function useRotateClaimToken() {
       ),
   });
 }
+
+export interface UnsubscribeResult {
+  channel: "email" | "sms" | "whatsapp";
+  organization: string;
+  alreadyOptedOut: boolean;
+}
+
+/** One-click opt-out from a flow message's link. No sign-in: the link's token is the proof. */
+export function useUnsubscribe() {
+  return useMutation({
+    mutationFn: (token: string) =>
+      apiFetch<UnsubscribeResult>("/public/unsubscribe", {
+        ...customer,
+        method: "POST",
+        body: JSON.stringify({ token }),
+      }),
+  });
+}

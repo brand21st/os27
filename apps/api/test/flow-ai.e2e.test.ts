@@ -245,7 +245,7 @@ describe("AI flow design", () => {
     const sent = fake.calls.at(-1)!;
     expect(sent.tool.name).toBe("submit_flow");
     expect(sent.system).toContain("engagement.shop_checkin");
-    expect(sent.system).not.toContain("communication.whatsapp");
+    expect(sent.system).not.toContain("communication.push");
     expect(sent.messages[0]!.content).toContain('"name":"AI hunt"');
     expect(sent.messages[0]!.content).toContain("three shops");
     expect(sent.messages[0]!.content).not.toContain(location);

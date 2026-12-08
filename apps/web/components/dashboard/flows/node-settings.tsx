@@ -3,6 +3,7 @@
 import { type ConfigField, type FlowIssue, type Rule } from "@engage/flows";
 import { AlertCircle, AlertTriangle, Copy, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -180,6 +181,21 @@ function Field({
   let control: React.ReactNode;
   switch (field.kind) {
     case "text":
+      if (field.multiline) {
+        control = (
+          <Textarea
+            id={id}
+            rows={6}
+            value={typeof value === "string" ? value : ""}
+            placeholder={field.placeholder}
+            aria-invalid={invalid || undefined}
+            disabled={disabled}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        );
+        break;
+      }
+    // falls through
     case "datetime":
       control = (
         <Input

@@ -30,7 +30,15 @@ export const categoryLabels: Record<NodeCategory, string> = {
 
 /** A form field the editor renders for a node setting. Kept simple on purpose. */
 export type ConfigField =
-  | { key: string; label: string; kind: "text"; placeholder?: string; help?: string }
+  | {
+      key: string;
+      label: string;
+      kind: "text";
+      placeholder?: string;
+      help?: string;
+      /** Several lines (message bodies). */
+      multiline?: boolean;
+    }
   | { key: string; label: string; kind: "number"; min?: number; max?: number; help?: string }
   | { key: string; label: string; kind: "boolean"; help?: string }
   | {

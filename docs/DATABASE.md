@@ -194,6 +194,8 @@ calls the private `engage_flow_unlock_reward` (no grants to any role). `engage_f
 the `consents` fact. `engage_my_flow_journey(campaign)` (granted to `engage_app`) returns only the
 caller's own run, pinned graph, step log and grants.
 
+**Phase 4** (`20261208120000_flows-phase4.sql`). `flow_messages` holds one row per run and message step: channel, status (`queued`, `sending`, `sent`, `failed`, or `skipped` with a `skip_reason`), content, attempts, backoff and lease times, provider and provider id, and the SHA-256 of the unsubscribe token. No address is stored. Readable with `campaigns.manage` or `analytics.read`. `engage_flow_apply` gains the `send_message` effect (private `engage_flow_enqueue_message`, which checks consent, opt-out, contact details and customer status via `engage_flow_message_block`). `engage_flow_claim_messages(limit, lease)` and `engage_flow_message_result(…)` are granted to `engage_worker` only; the claim re-checks the block reason and returns the address for that send. `engage_unsubscribe(token)` and `engage_flow_insights(campaign)` (aggregate counts; null for roles without `campaigns.manage`, `analytics.read` or `analytics.aggregate.read`) are granted to `engage_app`.
+
 ## Writing migrations
 
 - Additive only on the production database (decision D5).

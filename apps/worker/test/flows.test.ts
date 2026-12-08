@@ -1,5 +1,10 @@
 import { randomBytes, createHash } from "node:crypto";
-import { createDatabase, type DatabaseHandle, type Transaction, withTenant } from "@engage/database";
+import {
+  createDatabase,
+  type DatabaseHandle,
+  type Transaction,
+  withTenant,
+} from "@engage/database";
 import { type FlowGraph, treasureHuntFlow, validateFlow } from "@engage/flows";
 import { sql } from "drizzle-orm";
 import pg from "pg";
@@ -9,6 +14,8 @@ import { createWorkerApp, type WorkerApp } from "../src/app.js";
 import { analyticsConsumer, flowsConsumer } from "../src/consumers.js";
 import { loadEnv } from "../src/env.js";
 import { FlowEngine } from "../src/flow-engine.js";
+import { type MessageSender, MessageDispatcher, SendError } from "../src/messages.js";
+import type { RenderedMessage } from "@engage/flows";
 
 // Campaign flows end to end on the real migrations: journeys start on join, move on verified
 // visits, pay points exactly once, fire timers, stay pinned to their version and stay inside
@@ -61,7 +68,10 @@ async function createHunt(name: string, graph: FlowGraph = treasureHuntFlow()): 
     [
       org,
       campaignId,
-      JSON.stringify({ rules: { verification: "rotating_qr", maxParticipationsPerCustomer: 5 }, audience: {} }),
+      JSON.stringify({
+        rules: { verification: "rotating_qr", maxParticipationsPerCustomer: 5 },
+        audience: {},
+      }),
       owner,
     ],
   );
@@ -232,9 +242,16 @@ describe("Bathery Fest treasure hunt journey", () => {
     const start = await e.handleEvent(await lastEvent("participation.created", joined.customer_id));
     expect(start).toEqual({ applied: true, runs: ["applied"] });
     let run = (await runOf(joined.participation_id))!;
-    expect(run).toMatchObject({ status: "waiting", node: "hunt", flow_version: 1, waiting_for: ["visit.verified"] });
+    expect(run).toMatchObject({
+      status: "waiting",
+      node: "hunt",
+      flow_version: 1,
+      waiting_for: ["visit.verified"],
+    });
     expect(run.wait_until).not.toBeNull(); // the 72-hour deadline
-    expect(await flowLedger(joined.customer_id)).toEqual([{ delta: 10, key: `flow:${run.id}:welcome` }]);
+    expect(await flowLedger(joined.customer_id)).toEqual([
+      { delta: 10, key: `flow:${run.id}:welcome` },
+    ]);
 
     for (const cp of hunt.checkpoints) {
       await verifyVisit(visitor, cp);
@@ -255,7 +272,9 @@ describe("Bathery Fest treasure hunt journey", () => {
     );
     expect(explorer.rows).toEqual([{ port: "no" }]);
 
-    const tags = await admin.query("select tag from public.customer_tags where customer_id = $1", [joined.customer_id]);
+    const tags = await admin.query("select tag from public.customer_tags where customer_id = $1", [
+      joined.customer_id,
+    ]);
     expect(tags.rows).toEqual([{ tag: "festival-finisher" }]);
     const events = await admin.query<{ type: string }>(
       `select type from public.domain_events where customer_id = $1 and source = 'flow' order by type`,
@@ -280,11 +299,17 @@ describe("Bathery Fest treasure hunt journey", () => {
     await engine().handleEvent(await lastEvent("visit.verified", joined.customer_id));
 
     // Not due yet: nothing happens.
-    await admin.query("update public.flow_runs set wait_until = now() + interval '1 hour' where participation_id = $1", [joined.participation_id]);
+    await admin.query(
+      "update public.flow_runs set wait_until = now() + interval '1 hour' where participation_id = $1",
+      [joined.participation_id],
+    );
     expect(await engine().processDue()).toBe(0);
 
     // Deadline reached (the interpreter also checks its own clock).
-    await admin.query("update public.flow_runs set wait_until = now() - interval '1 second' where participation_id = $1", [joined.participation_id]);
+    await admin.query(
+      "update public.flow_runs set wait_until = now() - interval '1 second' where participation_id = $1",
+      [joined.participation_id],
+    );
     const later = () => new Date(Date.now() + 73 * 3_600_000);
     expect(await engine(later).processDue()).toBe(1);
     const run = (await runOf(joined.participation_id))!;
@@ -366,17 +391,26 @@ describe("phase 3: consent, reward unlock and thank-you", () => {
     const hunt = await createHunt("Unlock hunt", unlockFlow(reward));
 
     const yes = await joinWithConsent("Uma Unlock", hunt.campaignId, ["marketing_whatsapp"]);
-    expect(await runOf(yes.participation_id)).toMatchObject({ status: "completed", node: "thanks" });
+    expect(await runOf(yes.participation_id)).toMatchObject({
+      status: "completed",
+      node: "thanks",
+    });
     expect(await grants(yes.customer_id)).toEqual([
       { status: "unlocked", reason: null, claim_status: "claimed", points_spent: 0 },
     ]);
-    const stock = await admin.query("select inventory_used from public.rewards where id = $1", [reward]);
+    const stock = await admin.query("select inventory_used from public.rewards where id = $1", [
+      reward,
+    ]);
     expect(stock.rows).toEqual([{ inventory_used: 1 }]);
     const claimed = await admin.query<{ metadata: Record<string, unknown> }>(
       `select metadata from public.domain_events where type = 'reward.claimed' and customer_id = $1`,
       [yes.customer_id],
     );
-    expect(claimed.rows[0]!.metadata).toMatchObject({ source: "flow", nodeId: "unlock", pointsSpent: 0 });
+    expect(claimed.rows[0]!.metadata).toMatchObject({
+      source: "flow",
+      nodeId: "unlock",
+      pointsSpent: 0,
+    });
 
     // The participant sees their own journey, with the reward.
     const mine = await asUser(yes.visitor, (tx) =>
@@ -391,7 +425,10 @@ describe("phase 3: consent, reward unlock and thank-you", () => {
 
     // Out of stock: recorded as unavailable, and the journey still finishes.
     const late = await joinWithConsent("Leo Late", hunt.campaignId, ["marketing_whatsapp"]);
-    expect(await runOf(late.participation_id)).toMatchObject({ status: "completed", node: "thanks" });
+    expect(await runOf(late.participation_id)).toMatchObject({
+      status: "completed",
+      node: "thanks",
+    });
     expect(await grants(late.customer_id)).toEqual([
       { status: "unavailable", reason: "out_of_stock", claim_status: null, points_spent: null },
     ]);
@@ -453,6 +490,249 @@ describe("phase 3: consent, reward unlock and thank-you", () => {
   });
 });
 
+describe("phase 4: messages", () => {
+  const step = (id: string, type: string, config: Record<string, unknown> = {}) => ({
+    id,
+    type,
+    typeVersion: 1,
+    position: { x: 0, y: 0 },
+    config,
+  });
+  const link = (source: string, target: string) => ({
+    id: `${source}-${target}`,
+    source,
+    sourcePort: "out",
+    target,
+  });
+  const messageFlow: FlowGraph = {
+    schemaVersion: 1,
+    nodes: [
+      step("join", "trigger.customer_registered"),
+      step("mail", "communication.email", {
+        subject: "Hi {{name}}",
+        body: "Welcome to {{campaign}}.",
+      }),
+      step("text", "communication.sms", { body: "See you at {{campaign}}" }),
+      step("wa", "communication.whatsapp", {
+        template: "fest_welcome",
+        language: "en",
+        variables: [],
+      }),
+      step("done", "end.completed"),
+    ],
+    edges: [link("join", "mail"), link("mail", "text"), link("text", "wa"), link("wa", "done")],
+  };
+
+  /** Records what it was asked to send; can be told to fail. */
+  class RecordingSender implements MessageSender {
+    readonly name = "test";
+    sent: { to: string; message: RenderedMessage }[] = [];
+    fail: SendError | null = null;
+    send(to: string, message: RenderedMessage) {
+      if (this.fail) return Promise.reject(this.fail);
+      this.sent.push({ to, message });
+      return Promise.resolve({ providerMessageId: `test-${this.sent.length}` });
+    }
+  }
+  const dispatcher = (sender: MessageSender) =>
+    new MessageDispatcher(workerDb, sender, log, { publicWebUrl: "https://app.engage.test" });
+
+  async function joinWith(name: string, campaignId: string, consents: string[]) {
+    const visitor = await createUser(name);
+    const joined = await asUser(visitor, async (tx) => {
+      const r = await tx.execute<{ participation_id: string; customer_id: string }>(
+        sql`select * from public.engage_join_campaign(${campaignId}::uuid, ${`{${consents.join(",")}}`}::text[])`,
+      );
+      return r.rows[0]!;
+    });
+    await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
+    return joined;
+  }
+  const messagesOf = async (customerId: string) =>
+    (
+      await admin.query<{
+        node_id: string;
+        status: string;
+        skip_reason: string | null;
+        provider: string | null;
+        attempts: number;
+      }>(
+        `select node_id, status, skip_reason, provider, attempts from public.flow_messages
+         where customer_id = $1 order by node_id`,
+        [customerId],
+      )
+    ).rows;
+  /** Leaves only this test's messages due, so batches are predictable. */
+  const parkOthers = (customerId: string) =>
+    admin.query(
+      `update public.flow_messages set next_attempt_at = now() + interval '1 day'
+       where customer_id <> $1 and status = 'queued'`,
+      [customerId],
+    );
+
+  it("queues only what consent and contact details allow, and sends it with an opt-out link", async () => {
+    const hunt = await createHunt("Message hunt", messageFlow);
+    const asha = await joinWith("Asha Message", hunt.campaignId, ["marketing_email"]);
+    expect(await runOf(asha.participation_id)).toMatchObject({ status: "completed" });
+    expect(await messagesOf(asha.customer_id)).toEqual([
+      { node_id: "mail", status: "queued", skip_reason: null, provider: null, attempts: 0 },
+      {
+        node_id: "text",
+        status: "skipped",
+        skip_reason: "no_consent",
+        provider: null,
+        attempts: 0,
+      },
+      { node_id: "wa", status: "skipped", skip_reason: "no_consent", provider: null, attempts: 0 },
+    ]);
+    // No address is stored with the message.
+    const stored = await admin.query("select * from public.flow_messages where customer_id = $1", [
+      asha.customer_id,
+    ]);
+    expect(JSON.stringify(stored.rows)).not.toContain("@flows.test");
+
+    await parkOthers(asha.customer_id);
+    const sender = new RecordingSender();
+    expect(await dispatcher(sender).dispatch()).toEqual({ sent: 1, retry: 0, failed: 0 });
+    expect(sender.sent).toHaveLength(1);
+    const email = sender.sent[0]!;
+    expect(email.to).toMatch(/@flows\.test$/);
+    expect(email.message).toMatchObject({ channel: "email", subject: "Hi Asha" });
+    expect(email.message.channel === "email" && email.message.text).toContain(
+      "Welcome to Message hunt.",
+    );
+    expect(await messagesOf(asha.customer_id)).toContainEqual(
+      expect.objectContaining({ node_id: "mail", status: "sent", provider: "test", attempts: 1 }),
+    );
+    // Nothing is due any more.
+    expect(await dispatcher(sender).dispatch()).toEqual({ sent: 0, retry: 0, failed: 0 });
+
+    // The link withdraws email consent, once; the API role can use it without signing in.
+    const token =
+      email.message.channel === "email" ? email.message.unsubscribeUrl.split("/u/")[1]! : "";
+    // Signed out, like the API's public routes.
+    const unsubscribe = (t: string) =>
+      api.db.execute<{ r: Record<string, unknown> | null }>(
+        sql`select public.engage_unsubscribe(${t}) as r`,
+      );
+    const out = await unsubscribe(token);
+    expect(out.rows[0]!.r).toMatchObject({ channel: "email", alreadyOptedOut: false });
+    const again = await unsubscribe(token);
+    expect(again.rows[0]!.r).toMatchObject({ alreadyOptedOut: true });
+    const bogus = await unsubscribe("0".repeat(64));
+    expect(bogus.rows[0]!.r).toBeNull();
+    const consent = await admin.query(
+      `select status, source from public.consent_current where customer_id = $1 and purpose = 'marketing_email'`,
+      [asha.customer_id],
+    );
+    expect(consent.rows).toEqual([{ status: "withdrawn", source: "unsubscribe" }]);
+
+    // Opted-out customers are skipped in the next journey.
+    const second = await createHunt("Second message hunt", messageFlow);
+    const again2 = await asUser(
+      (
+        await admin.query<{ user_id: string }>(
+          "select user_id from public.customers where id = $1",
+          [asha.customer_id],
+        )
+      ).rows[0]!.user_id,
+      async (tx) => {
+        const r = await tx.execute<{ participation_id: string; customer_id: string }>(
+          sql`select * from public.engage_join_campaign(${second.campaignId}::uuid, '{}'::text[])`,
+        );
+        return r.rows[0]!;
+      },
+    );
+    await engine().handleEvent(await lastEvent("participation.created", again2.customer_id));
+    const latest = await admin.query<{ status: string; skip_reason: string }>(
+      `select m.status, m.skip_reason from public.flow_messages m join public.flow_runs r on r.id = m.run_id
+       where r.participation_id = $1 and m.node_id = 'mail'`,
+      [again2.participation_id],
+    );
+    expect(latest.rows).toEqual([{ status: "skipped", skip_reason: "opted_out" }]);
+  });
+
+  it("re-checks consent when sending, retries transient failures and stops on permanent ones", async () => {
+    const hunt = await createHunt("Retry hunt", messageFlow);
+    const bea = await joinWith("Bea Retry", hunt.campaignId, ["marketing_email"]);
+    await parkOthers(bea.customer_id);
+    const sender = new RecordingSender();
+
+    sender.fail = new SendError("Provider timeout");
+    expect(await dispatcher(sender).dispatch()).toEqual({ sent: 0, retry: 1, failed: 0 });
+    expect(await messagesOf(bea.customer_id)).toContainEqual(
+      expect.objectContaining({ node_id: "mail", status: "queued", attempts: 1 }),
+    );
+    await admin.query(
+      "update public.flow_messages set next_attempt_at = now() where customer_id = $1 and node_id = 'mail'",
+      [bea.customer_id],
+    );
+    sender.fail = new SendError("Mailbox does not exist", true);
+    expect(await dispatcher(sender).dispatch()).toEqual({ sent: 0, retry: 0, failed: 1 });
+    expect(await messagesOf(bea.customer_id)).toContainEqual(
+      expect.objectContaining({ node_id: "mail", status: "failed", attempts: 2 }),
+    );
+
+    // Opt-out after queueing: the lease skips it instead of sending.
+    const cai = await joinWith("Cai Optout", hunt.campaignId, ["marketing_email"]);
+    await parkOthers(cai.customer_id);
+    await admin.query(
+      `insert into public.consents (organization_id, customer_id, purpose, status, source)
+       values ($1, $2, 'marketing_email', 'withdrawn', 'test')`,
+      [org, cai.customer_id],
+    );
+    sender.fail = null;
+    expect(await dispatcher(sender).dispatch()).toEqual({ sent: 0, retry: 0, failed: 0 });
+    expect(sender.sent).toEqual([]);
+    expect(await messagesOf(cai.customer_id)).toContainEqual(
+      expect.objectContaining({ node_id: "mail", status: "skipped", skip_reason: "opted_out" }),
+    );
+  });
+
+  it("gives sponsors aggregate insights but not who was messaged, and keeps sending to the worker", async () => {
+    const hunt = await createHunt("Insight hunt", messageFlow);
+    await joinWith("Dev Insight", hunt.campaignId, ["marketing_email"]);
+    await joinWith("Eli Insight", hunt.campaignId, []);
+    const sponsor = await createUser("Sam Sponsor");
+    await admin.query(
+      "insert into public.org_members (organization_id, user_id, role) values ($1, $2, 'sponsor')",
+      [org, sponsor],
+    );
+    const insights = await inOrg(sponsor, (tx) =>
+      tx.execute<{ i: Record<string, any> }>(
+        sql`select public.engage_flow_insights(${hunt.campaignId}::uuid) as i`,
+      ),
+    );
+    const i = insights.rows[0]!.i;
+    expect(i.journeys).toEqual({ total: 2, active: 0, completed: 2, failed: 0 });
+    expect(i.nodes.mail.passed).toBe(2);
+    expect(i.messages.mail).toMatchObject({ queued: 1, skipped: 1, sent: 0 });
+    expect(i.messages.wa).toMatchObject({ skipped: 2 });
+
+    const rows = await inOrg(sponsor, (tx) =>
+      tx.execute<{ n: number }>(sql`select count(*)::int as n from public.flow_messages`),
+    );
+    expect(rows.rows[0]).toEqual({ n: 0 });
+    // Another organization's campaign: nothing.
+    const outsider = await inOrg(
+      otherOwner,
+      (tx) =>
+        tx.execute<{ i: unknown }>(
+          sql`select public.engage_flow_insights(${hunt.campaignId}::uuid) as i`,
+        ),
+      otherOrg,
+    );
+    expect(outsider.rows[0]!.i).toBeNull();
+    expect(
+      await pgMessage(
+        inOrg(owner, (tx) =>
+          tx.execute(sql`select * from public.engage_flow_claim_messages(1, 10)`),
+        ),
+      ),
+    ).toMatch(/permission denied/);
+  });
+});
+
 describe("reliability", () => {
   it("never applies an event twice, even when delivered concurrently", async () => {
     const hunt = await createHunt("Duplicate delivery");
@@ -482,8 +762,17 @@ describe("reliability", () => {
     const joined = await join(visitor, hunt.campaignId);
     await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
     const run = (await runOf(joined.participation_id))!;
-    const state = JSON.stringify({ status: "completed", nodeId: "complete", wait: null, memory: {}, stepCount: 9 });
-    const stale = await workerDb.query("select public.engage_flow_apply($1, $2, null, $3, '[]', '[]') as o", [run.id, run.revision - 1, state]);
+    const state = JSON.stringify({
+      status: "completed",
+      nodeId: "complete",
+      wait: null,
+      memory: {},
+      stepCount: 9,
+    });
+    const stale = await workerDb.query(
+      "select public.engage_flow_apply($1, $2, null, $3, '[]', '[]') as o",
+      [run.id, run.revision - 1, state],
+    );
     expect(stale.rows[0].o).toBe("stale");
     await expect(
       workerDb.query("select public.engage_flow_apply($1, $2, null, $3, '[]', $4)", [
@@ -514,7 +803,9 @@ describe("reliability", () => {
     expect((await runOf(second.participation_id))!.flow_version).toBe(2);
     expect((await flowLedger(second.customer_id))[0]!.delta).toBe(25);
     await expect(
-      admin.query("update public.campaign_flow_versions set graph = '{}' where campaign_id = $1", [hunt.campaignId]),
+      admin.query("update public.campaign_flow_versions set graph = '{}' where campaign_id = $1", [
+        hunt.campaignId,
+      ]),
     ).rejects.toThrow(/FLOW_VERSION_IMMUTABLE/);
   });
 
@@ -522,9 +813,27 @@ describe("reliability", () => {
     const graph: FlowGraph = {
       schemaVersion: 1,
       nodes: [
-        { id: "t", type: "trigger.customer_registered", typeVersion: 1, position: { x: 0, y: 0 }, config: {} },
-        { id: "wait", type: "automation.delay", typeVersion: 1, position: { x: 0, y: 1 }, config: { amount: 1, unit: "minutes" } },
-        { id: "pts", type: "reward.loyalty_points", typeVersion: 1, position: { x: 0, y: 2 }, config: { points: 7 } },
+        {
+          id: "t",
+          type: "trigger.customer_registered",
+          typeVersion: 1,
+          position: { x: 0, y: 0 },
+          config: {},
+        },
+        {
+          id: "wait",
+          type: "automation.delay",
+          typeVersion: 1,
+          position: { x: 0, y: 1 },
+          config: { amount: 1, unit: "minutes" },
+        },
+        {
+          id: "pts",
+          type: "reward.loyalty_points",
+          typeVersion: 1,
+          position: { x: 0, y: 2 },
+          config: { points: 7 },
+        },
         { id: "end", type: "end.completed", typeVersion: 1, position: { x: 0, y: 3 }, config: {} },
       ],
       edges: [
@@ -537,12 +846,19 @@ describe("reliability", () => {
     const visitor = await createUser("Paula Pause");
     const joined = await join(visitor, hunt.campaignId);
     await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
-    await admin.query("update public.flow_runs set wait_until = now() - interval '1 second' where participation_id = $1", [joined.participation_id]);
+    await admin.query(
+      "update public.flow_runs set wait_until = now() - interval '1 second' where participation_id = $1",
+      [joined.participation_id],
+    );
     const later = () => new Date(Date.now() + 120_000);
 
-    await admin.query("update public.campaigns set lifecycle = 'paused' where id = $1", [hunt.campaignId]);
+    await admin.query("update public.campaigns set lifecycle = 'paused' where id = $1", [
+      hunt.campaignId,
+    ]);
     expect(await engine(later).processDue()).toBe(0);
-    await admin.query("update public.campaigns set lifecycle = 'published' where id = $1", [hunt.campaignId]);
+    await admin.query("update public.campaigns set lifecycle = 'published' where id = $1", [
+      hunt.campaignId,
+    ]);
     expect(await engine(later).processDue()).toBe(1);
     expect((await runOf(joined.participation_id))!.status).toBe("completed");
     expect(await flowLedger(joined.customer_id)).toHaveLength(1);
@@ -563,7 +879,9 @@ describe("reliability", () => {
     );
     const visitor = await createUser("Nina None");
     const joined = await join(visitor, rows[0]!.id);
-    const r = await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
+    const r = await engine().handleEvent(
+      await lastEvent("participation.created", joined.customer_id),
+    );
     expect(r).toEqual({ applied: true, runs: [] });
     expect(await runOf(joined.participation_id)).toBeUndefined();
   });
@@ -577,13 +895,24 @@ describe("access", () => {
     await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
 
     const mine = await inOrg(owner, (tx) =>
-      tx.execute(sql`select count(*)::int as n from public.flow_runs where campaign_id = ${hunt.campaignId}::uuid`),
+      tx.execute(
+        sql`select count(*)::int as n from public.flow_runs where campaign_id = ${hunt.campaignId}::uuid`,
+      ),
     );
     expect(mine.rows[0]).toEqual({ n: 1 });
-    for (const table of ["campaign_flows", "campaign_flow_versions", "flow_runs", "flow_run_steps", "customer_tags"]) {
+    for (const table of [
+      "campaign_flows",
+      "campaign_flow_versions",
+      "flow_runs",
+      "flow_run_steps",
+      "customer_tags",
+    ]) {
       const theirs = await inOrg(
         otherOwner,
-        (tx) => tx.execute(sql`select count(*)::int as n from ${sql.identifier(table)} where organization_id = ${org}::uuid`),
+        (tx) =>
+          tx.execute(
+            sql`select count(*)::int as n from ${sql.identifier(table)} where organization_id = ${org}::uuid`,
+          ),
         otherOrg,
       );
       expect(theirs.rows[0], table).toEqual({ n: 0 });
@@ -592,7 +921,8 @@ describe("access", () => {
     await expect(
       inOrg(
         otherOwner,
-        (tx) => tx.execute(sql`insert into public.campaign_flows (organization_id, campaign_id, graph)
+        (tx) =>
+          tx.execute(sql`insert into public.campaign_flows (organization_id, campaign_id, graph)
           values (${org}::uuid, ${hunt.campaignId}::uuid, '{}'::jsonb)`),
         otherOrg,
       ),
@@ -603,16 +933,26 @@ describe("access", () => {
     const hunt = await createHunt("Locked down");
     expect(
       await pgMessage(
-        inOrg(owner, (tx) => tx.execute(sql`update public.flow_runs set status = 'completed' where campaign_id = ${hunt.campaignId}::uuid`)),
+        inOrg(owner, (tx) =>
+          tx.execute(
+            sql`update public.flow_runs set status = 'completed' where campaign_id = ${hunt.campaignId}::uuid`,
+          ),
+        ),
       ),
     ).toMatch(/permission denied/);
     expect(
       await pgMessage(
-        inOrg(owner, (tx) => tx.execute(sql`update public.campaign_flows set published_version = 99 where campaign_id = ${hunt.campaignId}::uuid`)),
+        inOrg(owner, (tx) =>
+          tx.execute(
+            sql`update public.campaign_flows set published_version = 99 where campaign_id = ${hunt.campaignId}::uuid`,
+          ),
+        ),
       ),
     ).toMatch(/FLOW_VERSION_INVALID/);
     expect(
-      await pgMessage(inOrg(owner, (tx) => tx.execute(sql`select public.engage_flow_claim_due(10, 10)`))),
+      await pgMessage(
+        inOrg(owner, (tx) => tx.execute(sql`select public.engage_flow_claim_due(10, 10)`)),
+      ),
     ).toMatch(/permission denied/);
   });
 
@@ -620,7 +960,9 @@ describe("access", () => {
     const hunt = await createHunt("Customer view");
     const visitor = await createUser("Cara Customer");
     await join(visitor, hunt.campaignId);
-    const r = await inOrg(visitor, (tx) => tx.execute(sql`select count(*)::int as n from public.flow_runs`));
+    const r = await inOrg(visitor, (tx) =>
+      tx.execute(sql`select count(*)::int as n from public.flow_runs`),
+    );
     expect(r.rows[0]).toEqual({ n: 0 });
   });
 });
