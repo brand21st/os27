@@ -317,7 +317,7 @@ Proposals only: these routes never save. See [CAMPAIGN_FLOWS.md §5](CAMPAIGN_FL
 
 The prompt includes the organization's active rewards (id, name, type; up to 30) for reward-unlock steps.
 
-The prompt also lists the organization's active segments (id, name and the rule in words; up to 30) for segment steps, for callers who may see segments.
+The prompt also lists the organization's active segments (id, name and the rule in words; up to 30) for segment steps, for callers who may see segments. It also lists the organization's other draft and published campaigns (id, name, lifecycle; up to 30) for `ai.recommendation` steps.
 
 Errors: 503 `AI_NOT_CONFIGURED` (no `OPENROUTER_API_KEY`), 503 `AI_UNAVAILABLE` (provider error or no usable answer after one repair round), 429 `AI_RATE_LIMITED` (`AI_REQUESTS_PER_HOUR` per organization, shared with recommendations).
 

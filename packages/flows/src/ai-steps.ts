@@ -7,6 +7,54 @@ import { z } from "zod";
  * configured, rate-limited, slow, invalid answer), the step uses the organiser's fallback.
  */
 
+/** The kinds of AI step; `flow_ai_decisions.step` stores the same names. */
+export const AI_STEP_KINDS = [
+  "decision",
+  "personalization",
+  "segmentation",
+  "recommendation",
+] as const;
+export type AiStepKind = (typeof AI_STEP_KINDS)[number];
+
+/** Node types of AI steps, for results and metrics. */
+export const AI_STEP_TYPES = [
+  "ai.decision",
+  "ai.personalization",
+  "ai.segmentation",
+  "ai.recommendation",
+] as const;
+
+/**
+ * The organiser's names for an AI step's options, in port order ("a" first). Segmentation
+ * options are segment ids; pass `segmentName` to show names (otherwise "Segment A", ...).
+ */
+export function aiOptionLabels(
+  nodeType: string,
+  config: Record<string, unknown>,
+  segmentName?: (id: string) => string | undefined,
+): { label: string }[] {
+  const rows = (key: string) =>
+    Array.isArray(config[key]) ? (config[key] as { label?: unknown }[]) : [];
+  switch (nodeType) {
+    case "ai.decision":
+      return rows("options").map((o) => ({ label: String(o?.label ?? "") }));
+    case "ai.personalization":
+      return rows("variants").map((o) => ({ label: String(o?.label ?? "") }));
+    case "ai.recommendation":
+      return rows("campaigns").map((o) => ({ label: String(o?.label ?? "") }));
+    case "ai.segmentation":
+      return (Array.isArray(config.segmentIds) ? (config.segmentIds as unknown[]) : []).map(
+        (id, i) => ({
+          label:
+            (typeof id === "string" && id && segmentName?.(id)) ||
+            `Segment ${String.fromCharCode(65 + i)}`,
+        }),
+      );
+    default:
+      return [];
+  }
+}
+
 /** The event the worker emits once a request is answered; AI steps wait for it. */
 export const AI_DECIDED_EVENT = "flow.ai_decided";
 
@@ -46,10 +94,14 @@ export interface AiStepOption {
   id: string;
   label: string;
   description?: string;
+  /** Segmentation: whether the customer is already in this segment. */
+  alreadyMember?: boolean;
+  /** Recommendation: whether the customer already joined this campaign. */
+  alreadyJoined?: boolean;
 }
 
 export interface AiStepRequest {
-  step: "decision" | "personalization";
+  step: AiStepKind;
   goal: string;
   options: AiStepOption[];
   facts: AiStepFacts;
@@ -83,14 +135,18 @@ Rules:
 
 /** The system prompt and user message for one request. */
 export function aiStepPrompt(request: AiStepRequest): { system: string; user: string } {
-  const what =
-    request.step === "decision"
-      ? "Which path should this customer take next?"
-      : "Which approved message version suits this customer best?";
+  const what = {
+    decision: "Which path should this customer take next?",
+    personalization: "Which approved message version suits this customer best?",
+    segmentation: "Which of these customer segments does this customer belong in?",
+    recommendation: "Which of these campaigns should be recommended to this customer next?",
+  }[request.step];
   const options = request.options.map((o) => ({
     id: o.id,
     label: o.label,
     ...(o.description && { description: o.description }),
+    ...(o.alreadyMember !== undefined && { alreadyMember: o.alreadyMember }),
+    ...(o.alreadyJoined !== undefined && { alreadyJoined: o.alreadyJoined }),
   }));
   return {
     system: SYSTEM,

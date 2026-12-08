@@ -1,6 +1,6 @@
 "use client";
 
-import type { FlowGraph } from "@engage/flows";
+import { aiOptionLabels, type FlowGraph } from "@engage/flows";
 import {
   ArrowLeft,
   Bell,
@@ -41,6 +41,7 @@ import {
   useJourneys,
 } from "@/lib/dashboard/flow-journeys";
 import { useCampaignFlow } from "@/lib/dashboard/flow-queries";
+import { useSegments } from "@/lib/dashboard/segment-queries";
 import { formatNumber, relativeTime } from "@/lib/dashboard/format";
 import { cn } from "@/lib/utils";
 import { DemoBadge, EmptyState, QueryErrorState, StatePanel } from "../states";
@@ -94,23 +95,32 @@ const FALLBACK_REASON: Record<string, string> = {
 };
 
 /** The name the organiser gave an AI step's option ("a" is the first path or version). */
-function optionName(graph: FlowGraph | undefined, nodeId: string, option: string) {
+type SegmentName = (id: string) => string | undefined;
+
+function optionName(
+  graph: FlowGraph | undefined,
+  nodeId: string,
+  option: string,
+  segmentName?: SegmentName,
+) {
   const node = graph?.nodes.find((n) => n.id === nodeId);
-  const list = (node?.config.options ?? node?.config.variants) as { label?: string }[] | undefined;
-  const i = option.charCodeAt(0) - 97;
-  return list?.[i]?.label || option;
+  if (!node) return option;
+  const list = aiOptionLabels(node.type, node.config, segmentName);
+  return list[option.charCodeAt(0) - 97]?.label || option;
 }
 
 function AiChoiceLine({
   graph,
   nodeId,
   ai,
+  segmentName,
 }: {
   graph: FlowGraph | undefined;
   nodeId: string;
   ai: NonNullable<JourneyDetail["steps"][number]["ai"]>;
+  segmentName: SegmentName;
 }) {
-  const name = optionName(graph, nodeId, ai.option);
+  const name = optionName(graph, nodeId, ai.option, segmentName);
   return (
     <p className="mt-0.5 text-xs text-muted-foreground">
       {ai.by === "ai" ? (
@@ -360,6 +370,8 @@ function JourneySheet({
 }
 
 function JourneyBody({ run, graph }: { run: JourneyDetail; graph: FlowGraph | undefined }) {
+  const segments = useSegments("active");
+  const segmentName: SegmentName = (id) => segments.data?.find((s) => s.id === id)?.name;
   return (
     <div className="space-y-5">
       <div className="flex items-center gap-2 text-sm">
@@ -389,7 +401,7 @@ function JourneyBody({ run, graph }: { run: JourneyDetail; graph: FlowGraph | un
                     {s.port && s.port !== "out" && (
                       <span className="text-muted-foreground">
                         {" "}
-                        → {s.ai ? optionName(graph, s.nodeId, s.port) : s.port}
+                        → {s.ai ? optionName(graph, s.nodeId, s.port, segmentName) : s.port}
                       </span>
                     )}
                   </span>
@@ -397,7 +409,14 @@ function JourneyBody({ run, graph }: { run: JourneyDetail; graph: FlowGraph | un
                     {OUTCOME[s.outcome] ?? s.outcome} · {relativeTime(s.at)}
                   </span>
                 </div>
-                {s.ai ? <AiChoiceLine graph={graph} nodeId={s.nodeId} ai={s.ai} /> : null}
+                {s.ai ? (
+                  <AiChoiceLine
+                    graph={graph}
+                    nodeId={s.nodeId}
+                    ai={s.ai}
+                    segmentName={segmentName}
+                  />
+                ) : null}
               </li>
             ))}
           </ol>

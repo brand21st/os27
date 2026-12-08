@@ -6,7 +6,7 @@ import {
   type PortDefinition,
 } from "./registry.js";
 import { assignVariant, VARIANT_IDS } from "./experiments.js";
-import { AI_DECIDED_EVENT } from "./ai-steps.js";
+import { AI_DECIDED_EVENT, type AiStepKind } from "./ai-steps.js";
 import { MESSAGE_PLACEHOLDERS, type OutgoingMessage, unknownPlaceholders } from "./messages.js";
 import type { ExecContext, FlowEffect, NodeResult, ParticipantFacts } from "./runtime.js";
 
@@ -1074,7 +1074,7 @@ const optionIndex = (id: string) => VARIANT_IDS.indexOf(id as (typeof VARIANT_ID
  */
 function aiStep(
   ctx: ExecContext<{ waitMinutes: number; fallback: string }>,
-  step: "decision" | "personalization",
+  step: AiStepKind,
   optionCount: number,
   choose: (id: string, detail: Record<string, unknown>) => NodeResult,
 ): NodeResult {
@@ -1304,6 +1304,186 @@ const aiPersonalization = live({
     })),
 });
 
+/* ------------------------------------------------------------------ phase 7: AI segmentation and campaign recommendation */
+
+const AiSegmentationConfig = z.object({
+  goal: aiGoal,
+  /** 2–4 managed segments the AI chooses between ("" while the organiser hasn't picked yet). */
+  segmentIds: z.array(optionalSegment).min(2).max(VARIANT_IDS.length),
+  /** Take the customer out of the other listed segments, so they end up in exactly one. */
+  exclusive: z.boolean(),
+  fallback: aiFallback,
+  waitMinutes: aiWaitMinutes,
+});
+type AiSegmentationConfig = z.infer<typeof AiSegmentationConfig>;
+
+const aiSegmentation = live({
+  type: "ai.segmentation",
+  category: "ai",
+  title: "AI segmentation",
+  description:
+    "The AI places each customer in one of 2–4 segments you list (segments filled by journeys), from counts, tags and segments only. It never creates segments. If it can't answer in time, the fallback segment is used.",
+  icon: "Sparkles",
+  version: 1,
+  schema: AiSegmentationConfig,
+  defaults: {
+    goal: "Group customers by how engaged they are, so later steps can treat them differently.",
+    segmentIds: ["", ""],
+    exclusive: true,
+    fallback: "a",
+    waitMinutes: 5,
+  },
+  fields: [
+    { key: "goal", label: "Goal", kind: "text", multiline: true },
+    {
+      key: "segmentIds",
+      label: "Segments the AI can choose",
+      kind: "segments",
+      help: "2–4 segments filled by journeys. The AI sees their names.",
+    },
+    {
+      key: "exclusive",
+      label: "Remove the customer from the other listed segments",
+      kind: "boolean",
+    },
+    {
+      key: "fallback",
+      label: "Fallback segment",
+      kind: "ai_fallback",
+      help: "Used when AI isn't set up, is busy, gives an unusable answer or takes too long.",
+    },
+    { key: "waitMinutes", label: "Wait for the AI (minutes)", kind: "number", min: 1, max: 60 },
+  ],
+  ports: () => OUT,
+  listensTo: [AI_DECIDED_EVENT],
+  check: (c) => {
+    const issues: Issue[] = [];
+    if (c.segmentIds.some((id) => !id)) {
+      issues.push({ level: "error", message: "Choose a segment in every row." });
+    }
+    const picked = c.segmentIds.filter(Boolean);
+    if (new Set(picked).size !== picked.length) {
+      issues.push({ level: "error", message: "List each segment only once." });
+    }
+    if (optionIndex(c.fallback) >= c.segmentIds.length) {
+      issues.push({ level: "error", message: "The fallback must be one of the segments." });
+    }
+    return issues;
+  },
+  execute: (ctx: ExecContext<AiSegmentationConfig>) =>
+    aiStep(ctx, "segmentation", ctx.config.segmentIds.length, (id, detail) => {
+      const chosen = ctx.config.segmentIds[optionIndex(id)] ?? "";
+      const effects: FlowEffect[] = [];
+      if (ctx.config.exclusive) {
+        for (const other of ctx.config.segmentIds) {
+          if (other && other !== chosen) {
+            effects.push({
+              kind: "change_segment",
+              nodeId: ctx.nodeId,
+              segmentId: other,
+              action: "remove",
+            });
+          }
+        }
+      }
+      if (chosen) {
+        effects.push({
+          kind: "change_segment",
+          nodeId: ctx.nodeId,
+          segmentId: chosen,
+          action: "add",
+        });
+      }
+      return {
+        kind: "next",
+        port: "out",
+        detail: { ...detail, segmentId: chosen || null },
+        effects,
+      };
+    }),
+});
+
+const AiCampaignOption = z.object({
+  campaignId: z.union([z.literal(""), uuid]),
+  /** The organiser's short name for this path. */
+  label: z.string().trim().min(1, "Name the option.").max(40),
+  /** Why or when to recommend it, for the AI. */
+  note: z.string().trim().max(200),
+});
+
+const AiRecommendationConfig = z.object({
+  goal: aiGoal,
+  campaigns: z
+    .array(AiCampaignOption)
+    .min(2, "List at least two campaigns.")
+    .max(VARIANT_IDS.length),
+  fallback: aiFallback,
+  waitMinutes: aiWaitMinutes,
+});
+type AiRecommendationConfig = z.infer<typeof AiRecommendationConfig>;
+
+const aiRecommendation = live({
+  type: "ai.recommendation",
+  category: "ai",
+  title: "AI campaign recommendation",
+  description:
+    "The AI picks which of 2–4 of your campaigns to recommend next, from counts, tags, segments and whether the customer already joined each one. Each campaign is a path: connect it to a message or reward.",
+  icon: "Lightbulb",
+  version: 1,
+  schema: AiRecommendationConfig,
+  defaults: {
+    goal: "Recommend the campaign this customer is most likely to enjoy next.",
+    campaigns: [
+      { campaignId: "", label: "Option A", note: "" },
+      { campaignId: "", label: "Option B", note: "" },
+    ],
+    fallback: "a",
+    waitMinutes: 5,
+  },
+  fields: [
+    { key: "goal", label: "Goal", kind: "text", multiline: true },
+    {
+      key: "campaigns",
+      label: "Campaigns the AI can recommend",
+      kind: "ai_campaigns",
+      help: "2–4 campaigns; each becomes an output. The AI sees their names and your notes.",
+    },
+    {
+      key: "fallback",
+      label: "Fallback campaign",
+      kind: "ai_fallback",
+      help: "Used when AI isn't set up, is busy, gives an unusable answer or takes too long.",
+    },
+    { key: "waitMinutes", label: "Wait for the AI (minutes)", kind: "number", min: 1, max: 60 },
+  ],
+  ports: (c) => c.campaigns.map((o, i) => ({ id: VARIANT_IDS[i]!, label: o.label })),
+  listensTo: [AI_DECIDED_EVENT],
+  check: (c) => {
+    const issues = aiOptionIssues(
+      c.campaigns.map((o) => o.label),
+      c.fallback,
+    );
+    if (c.campaigns.some((o) => !o.campaignId)) {
+      issues.push({ level: "error", message: "Choose a campaign in every row." });
+    }
+    const picked = c.campaigns.map((o) => o.campaignId).filter(Boolean);
+    if (new Set(picked).size !== picked.length) {
+      issues.push({ level: "error", message: "List each campaign only once." });
+    }
+    return issues;
+  },
+  execute: (ctx: ExecContext<AiRecommendationConfig>) =>
+    aiStep(ctx, "recommendation", ctx.config.campaigns.length, (id, detail) => ({
+      kind: "next",
+      port: id,
+      detail: {
+        ...detail,
+        choice: ctx.config.campaigns[optionIndex(id)]?.label,
+        campaignId: ctx.config.campaigns[optionIndex(id)]?.campaignId || null,
+      },
+    })),
+});
+
 /* ------------------------------------------------------------------ roadmap */
 
 type Planned = Omit<PlannedNodeDefinition, "availability">;
@@ -1315,7 +1495,7 @@ const planned: Planned[] = [
     title: "QR code scan",
     description: "Starts when a campaign QR code is scanned.",
     icon: "QrCode",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "trigger.link_click",
@@ -1323,7 +1503,7 @@ const planned: Planned[] = [
     title: "Link click",
     description: "Starts when a tracked link is opened.",
     icon: "Link",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "trigger.form_submission",
@@ -1331,7 +1511,7 @@ const planned: Planned[] = [
     title: "Form submitted",
     description: "Starts when a campaign form is submitted.",
     icon: "FileInput",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "trigger.manual",
@@ -1339,7 +1519,7 @@ const planned: Planned[] = [
     title: "Manual start",
     description: "Staff add customers to the journey by hand.",
     icon: "Hand",
-    phase: 4,
+    phase: 8,
   },
   {
     type: "trigger.scheduled",
@@ -1347,7 +1527,7 @@ const planned: Planned[] = [
     title: "Scheduled",
     description: "Starts for a segment at a set time.",
     icon: "CalendarClock",
-    phase: 4,
+    phase: 8,
   },
   {
     type: "trigger.purchase",
@@ -1355,7 +1535,7 @@ const planned: Planned[] = [
     title: "Purchase",
     description: "Starts on a verified purchase.",
     icon: "ShoppingBag",
-    phase: 4,
+    phase: 8,
   },
   {
     type: "trigger.webhook",
@@ -1363,7 +1543,7 @@ const planned: Planned[] = [
     title: "Webhook",
     description: "Starts from a signed webhook call.",
     icon: "Webhook",
-    phase: 4,
+    phase: 8,
   },
   // Customer data
   {
@@ -1372,7 +1552,7 @@ const planned: Planned[] = [
     title: "Registration form",
     description: "Collects name and contact details.",
     icon: "ClipboardList",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "customer.phone",
@@ -1380,7 +1560,7 @@ const planned: Planned[] = [
     title: "Phone number",
     description: "Asks for a phone number.",
     icon: "Phone",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "customer.whatsapp_otp",
@@ -1388,7 +1568,7 @@ const planned: Planned[] = [
     title: "WhatsApp OTP",
     description: "Verifies the phone number with a WhatsApp code.",
     icon: "MessageSquareLock",
-    phase: 4,
+    phase: 8,
   },
   {
     type: "customer.custom_form",
@@ -1396,7 +1576,7 @@ const planned: Planned[] = [
     title: "Custom form",
     description: "Your own questions.",
     icon: "FormInput",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "customer.profile",
@@ -1404,7 +1584,7 @@ const planned: Planned[] = [
     title: "Customer profile",
     description: "Updates profile fields.",
     icon: "IdCard",
-    phase: 3,
+    phase: 8,
   },
   // Engagement
   {
@@ -1413,7 +1593,7 @@ const planned: Planned[] = [
     title: "Quiz",
     description: "A short quiz.",
     icon: "CircleHelp",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "engagement.poll",
@@ -1421,7 +1601,7 @@ const planned: Planned[] = [
     title: "Poll",
     description: "A one-question poll.",
     icon: "Vote",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "engagement.survey",
@@ -1429,7 +1609,7 @@ const planned: Planned[] = [
     title: "Survey",
     description: "A multi-question survey.",
     icon: "ListChecks",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "engagement.contest",
@@ -1437,7 +1617,7 @@ const planned: Planned[] = [
     title: "Contest",
     description: "Entries judged for prizes.",
     icon: "Trophy",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "engagement.treasure_hunt",
@@ -1445,7 +1625,7 @@ const planned: Planned[] = [
     title: "Treasure hunt",
     description: "Clues that lead to shops.",
     icon: "Map",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "engagement.spin_win",
@@ -1453,7 +1633,7 @@ const planned: Planned[] = [
     title: "Spin & win",
     description: "A prize wheel with odds and stock limits.",
     icon: "Disc3",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "engagement.scratch_card",
@@ -1461,7 +1641,7 @@ const planned: Planned[] = [
     title: "Scratch card",
     description: "A digital scratch card.",
     icon: "Ticket",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "engagement.challenge",
@@ -1469,7 +1649,7 @@ const planned: Planned[] = [
     title: "Challenge",
     description: "A task to complete.",
     icon: "Medal",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "engagement.referral",
@@ -1477,7 +1657,7 @@ const planned: Planned[] = [
     title: "Referral",
     description: "Invite friends to join.",
     icon: "Share2",
-    phase: 4,
+    phase: 8,
   },
   // Conditions
   {
@@ -1486,7 +1666,7 @@ const planned: Planned[] = [
     title: "Location check",
     description: "Checks the customer is near a place (with permission).",
     icon: "MapPin",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "condition.purchase_status",
@@ -1494,7 +1674,7 @@ const planned: Planned[] = [
     title: "Purchase status",
     description: "Splits on whether they bought.",
     icon: "Receipt",
-    phase: 4,
+    phase: 8,
   },
   {
     type: "condition.campaign_completion",
@@ -1502,7 +1682,7 @@ const planned: Planned[] = [
     title: "Campaign completed",
     description: "Splits on another campaign's completion.",
     icon: "CheckCheck",
-    phase: 3,
+    phase: 8,
   },
   // Rewards
   {
@@ -1511,7 +1691,7 @@ const planned: Planned[] = [
     title: "Coupon",
     description: "Issues a coupon code.",
     icon: "TicketPercent",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "reward.gift",
@@ -1519,7 +1699,7 @@ const planned: Planned[] = [
     title: "Gift",
     description: "A gift to collect in store.",
     icon: "Gift",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "reward.discount",
@@ -1527,7 +1707,7 @@ const planned: Planned[] = [
     title: "Discount",
     description: "A discount on the next purchase.",
     icon: "Percent",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "reward.voucher",
@@ -1535,7 +1715,7 @@ const planned: Planned[] = [
     title: "Digital voucher",
     description: "A voucher with a unique code.",
     icon: "Wallet",
-    phase: 3,
+    phase: 8,
   },
   {
     type: "reward.prize_redemption",
@@ -1543,7 +1723,7 @@ const planned: Planned[] = [
     title: "Prize redemption",
     description: "Staff hand over a prize.",
     icon: "PackageCheck",
-    phase: 3,
+    phase: 8,
   },
   // Messages
   // Automation
@@ -1553,7 +1733,7 @@ const planned: Planned[] = [
     title: "Wait until",
     description: "Waits until a date and time.",
     icon: "CalendarClock",
-    phase: 4,
+    phase: 8,
   },
   {
     type: "automation.webhook_request",
@@ -1561,7 +1741,7 @@ const planned: Planned[] = [
     title: "Webhook request",
     description: "Calls your system with a signed request.",
     icon: "Send",
-    phase: 4,
+    phase: 8,
   },
   {
     type: "automation.update_customer",
@@ -1569,7 +1749,7 @@ const planned: Planned[] = [
     title: "Update customer",
     description: "Changes profile fields.",
     icon: "UserPen",
-    phase: 4,
+    phase: 8,
   },
   {
     type: "automation.unique_code",
@@ -1577,32 +1757,16 @@ const planned: Planned[] = [
     title: "Generate code",
     description: "Creates a unique code for the customer.",
     icon: "Hash",
-    phase: 3,
+    phase: 8,
   },
   // AI
-  {
-    type: "ai.segmentation",
-    category: "ai",
-    title: "AI segmentation",
-    description: "Groups customers by behaviour.",
-    icon: "Sparkles",
-    phase: 7,
-  },
   {
     type: "ai.content",
     category: "ai",
     title: "AI content",
     description: "Drafts copy for review.",
     icon: "PenLine",
-    phase: 2,
-  },
-  {
-    type: "ai.recommendation",
-    category: "ai",
-    title: "AI recommendation",
-    description: "Suggests the next best offer.",
-    icon: "Lightbulb",
-    phase: 7,
+    phase: 8,
   },
   // Analytics
   {
@@ -1611,7 +1775,7 @@ const planned: Planned[] = [
     title: "Track engagement",
     description: "Records an engagement event.",
     icon: "Activity",
-    phase: 4,
+    phase: 8,
   },
   {
     type: "analytics.revenue",
@@ -1619,7 +1783,7 @@ const planned: Planned[] = [
     title: "Track revenue",
     description: "Records attributed revenue.",
     icon: "IndianRupee",
-    phase: 4,
+    phase: 8,
   },
   // Endings
   {
@@ -1628,7 +1792,7 @@ const planned: Planned[] = [
     title: "Redirect",
     description: "Sends the customer to a web page.",
     icon: "ExternalLink",
-    phase: 3,
+    phase: 8,
   },
 ];
 
@@ -1661,6 +1825,8 @@ export function createDefaultRegistry(): NodeRegistry {
     changeSegment,
     aiDecision,
     aiPersonalization,
+    aiSegmentation,
+    aiRecommendation,
   ]) {
     registry.register(def);
   }

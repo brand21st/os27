@@ -134,3 +134,49 @@ describe("AI step metrics", () => {
     expect(byKey["ai.pick.fallbacks"]!.value).toBe(6);
   });
 });
+
+describe("AI segmentation metrics", () => {
+  it("names options after the segments they put customers in", () => {
+    const seg = "6c1f0a3e-2b4d-4e8f-9a10-2c3d4e5f6a7b";
+    const g: FlowGraph = {
+      schemaVersion: 1,
+      nodes: [
+        node("join", "trigger.customer_registered"),
+        node(
+          "sort",
+          "ai.segmentation",
+          {
+            goal: "Group customers by engagement.",
+            segmentIds: [seg, "7d2a1b4f-3c5e-4f90-8b21-3d4e5f6a7b8c"],
+            exclusive: true,
+            fallback: "a",
+            waitMinutes: 5,
+          },
+          "Sort",
+        ),
+      ],
+      edges: [],
+    };
+    const set = buildMetrics(
+      g,
+      {
+        journeys: { total: 10, active: 0, completed: 5, failed: 5 },
+        nodes: {},
+        messages: {},
+        rewards: {},
+        ai: {
+          sort: {
+            a: { entered: 6, completed: 4, byAi: 6 },
+            b: { entered: 4, completed: 1, byAi: 2 },
+          },
+        },
+      },
+      [{ segmentId: seg, name: "Engaged", suppressed: false, journeys: 6, completed: 4 }],
+      [],
+    );
+    const byKey = Object.fromEntries(set.metrics.map((m) => [m.key, m]));
+    expect(byKey["ai.sort.a.journeys"]!.label).toBe('AI step "Sort", option "Engaged": journeys');
+    expect(byKey["ai.sort.b.journeys"]!.label).toBe('AI step "Sort", option "Segment B": journeys');
+    expect(byKey["ai.sort.fallbacks"]!.value).toBe(2);
+  });
+});

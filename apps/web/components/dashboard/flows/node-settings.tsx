@@ -12,7 +12,9 @@ import { CATEGORY_STYLE, def, portsOf, type StepNode } from "./flow-model";
 import {
   AiFallbackPicker,
   AiOptionsEditor,
+  CampaignOptionsEditor,
   MessageVariantsEditor,
+  SegmentListEditor,
   withFallback,
 } from "./ai-step-editors";
 import { CheckpointPicker, RewardPicker, SegmentPicker, VariantsEditor } from "./step-pickers";
@@ -106,6 +108,7 @@ export function NodeSettings({
               field={f}
               value={node.data.config[f.key]}
               config={node.data.config}
+              nodeType={node.data.type}
               issue={fieldIssue(f.key)}
               disabled={readOnly}
               onChange={(v) => set(f.key, v)}
@@ -174,6 +177,7 @@ function Field({
   field,
   value,
   config,
+  nodeType,
   issue,
   disabled,
   onChange,
@@ -184,6 +188,7 @@ function Field({
   value: unknown;
   /** The whole step config, for fields that depend on others (the AI fallback). */
   config: Record<string, unknown>;
+  nodeType: string;
   issue?: FlowIssue;
   disabled: boolean;
   onChange: (v: unknown) => void;
@@ -344,10 +349,30 @@ function Field({
         />
       );
       break;
+    case "segments":
+      control = (
+        <SegmentListEditor
+          value={value}
+          disabled={disabled}
+          onChange={(list) => onConfig(withFallback(config, "segmentIds", list))}
+        />
+      );
+      break;
+    case "ai_campaigns":
+      control = (
+        <CampaignOptionsEditor
+          campaignId={campaignId}
+          value={value}
+          disabled={disabled}
+          onChange={(list) => onConfig(withFallback(config, "campaigns", list))}
+        />
+      );
+      break;
     case "ai_fallback":
       control = (
         <AiFallbackPicker
           id={id}
+          nodeType={nodeType}
           config={config}
           invalid={invalid}
           disabled={disabled}

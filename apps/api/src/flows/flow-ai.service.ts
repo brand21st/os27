@@ -29,7 +29,7 @@ import {
   SegmentDefinition,
   validateFlow,
 } from "@engage/flows";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import {
   AI_PROVIDER,
   type AiProvider,
@@ -67,10 +67,13 @@ interface CampaignContext {
    * segments are filled by journeys (customer.segment, automation.change_segment).
    */
   segments: { id: string; name: string; rule: string; managed: boolean }[];
+  /** The organization's other draft or published campaigns, for ai.recommendation. */
+  otherCampaigns: { id: string; name: string; lifecycle: string }[];
 }
 
 const AI_MAX_REWARDS = 30;
 const AI_MAX_SEGMENTS = 30;
+const AI_MAX_CAMPAIGNS = 30;
 
 const TOOL = {
   name: "submit_flow",
@@ -104,6 +107,12 @@ Rules:
   in option order); ai.personalization lets it pick one of 2-4 message versions the organiser
   wrote. The AI never writes text and sees only counts, tags and segments. Both need a goal and a
   fallback option. Use them only when the organiser asks for AI to tailor the journey.
+- ai.segmentation lets an AI put the customer in one of 2-4 segments marked "managed": true
+  (segmentIds, in order; exclusive removes them from the others). It has one output, "out".
+- ai.recommendation lets an AI pick one of 2-4 campaigns from "otherCampaigns" (campaigns:
+  campaignId, a short label and a note on when it suits); its paths are "a", "b", ... in that
+  order, usually each leading to a message about that campaign. Never invent campaign ids; if
+  fewer than two fit, don't use it and say so in the summary.
 - analytics.ab_test splits journeys at random between its variants; its paths are "a", "b", ... in
   the order of the variants, and the first variant is the control. Use it only when the organiser
   wants to compare alternatives. Each path should lead to the alternative it names.
@@ -279,7 +288,7 @@ export class FlowAiService {
   ): Promise<CampaignContext> {
     // Checked before any database work so an unconfigured API answers fast.
     if (!this.ai.available) throw aiUnavailable();
-    const { row, offered, segments } = await withTenant(
+    const { row, offered, segments, otherCampaigns } = await withTenant(
       this.database.db,
       { userId: user.id, organizationId: tenant.organizationId },
       async (tx) => {
@@ -329,7 +338,21 @@ export class FlowAiService {
                 .orderBy(asc(customerSegments.name))
                 .limit(AI_MAX_SEGMENTS)
             : [];
-        return { row, offered, segments };
+        const otherCampaigns = row
+          ? await tx
+              .select({ id: campaigns.id, name: campaigns.name, lifecycle: campaigns.lifecycle })
+              .from(campaigns)
+              .where(
+                and(
+                  eq(campaigns.organizationId, tenant.organizationId),
+                  ne(campaigns.id, campaignId),
+                  inArray(campaigns.lifecycle, ["draft", "published"]),
+                ),
+              )
+              .orderBy(asc(campaigns.name))
+              .limit(AI_MAX_CAMPAIGNS)
+          : [];
+        return { row, offered, segments, otherCampaigns };
       },
     );
     if (!row) throw new NotFoundException("Campaign not found.");
@@ -345,6 +368,7 @@ export class FlowAiService {
       startsAt: row.startsAt?.toISOString().slice(0, 10) ?? null,
       endsAt: row.endsAt?.toISOString().slice(0, 10) ?? null,
       rewards: offered,
+      otherCampaigns,
       segments: segments.map((s) => {
         const parsed = SegmentDefinition.safeParse(s.definition);
         const managed = s.kind === "managed";

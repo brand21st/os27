@@ -117,7 +117,7 @@ describe("message steps", () => {
         "communication.whatsapp",
       ]),
     );
-    expect(types).not.toContain("ai.segmentation");
+    expect(types).not.toContain("ai.content");
   });
 });
 

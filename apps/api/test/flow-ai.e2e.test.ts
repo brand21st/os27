@@ -245,7 +245,7 @@ describe("AI flow design", () => {
     const sent = fake.calls.at(-1)!;
     expect(sent.tool.name).toBe("submit_flow");
     expect(sent.system).toContain("engagement.shop_checkin");
-    expect(sent.system).not.toContain("ai.segmentation");
+    expect(sent.system).not.toContain("ai.content");
     expect(sent.messages[0]!.content).toContain('"name":"AI hunt"');
     expect(sent.messages[0]!.content).toContain("three shops");
     expect(sent.messages[0]!.content).not.toContain(location);
@@ -835,6 +835,9 @@ describe("phase 6: managed segments and push", () => {
     const prompt = fake.calls.at(-1)!.messages[0]!.content;
     expect(prompt).toContain('"managed":true');
     expect(fake.calls.at(-1)!.system).toContain("ai.decision lets an AI pick one of");
+    // Phase 7: the assistant gets the other campaigns for ai.recommendation (none here yet).
+    expect(prompt).toContain('"otherCampaigns":[]');
+    expect(fake.calls.at(-1)!.system).toContain("ai.recommendation lets an AI pick one of");
   });
 });
 

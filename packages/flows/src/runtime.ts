@@ -1,4 +1,5 @@
 import type { OutgoingMessage } from "./messages.js";
+import type { AiStepKind } from "./ai-steps.js";
 /**
  * Types shared by node handlers and the interpreter. Everything here is plain data so run state
  * can be stored as JSON and replayed.
@@ -86,7 +87,7 @@ export type FlowEffect =
    * Asks the worker for an AI choice between the step's approved options (phase 6). The answer
    * comes back as a `flow.ai_decided` event the step is waiting for.
    */
-  | { kind: "request_ai"; nodeId: string; step: "decision" | "personalization"; options: string[] };
+  | { kind: "request_ai"; nodeId: string; step: AiStepKind; options: string[] };
 
 export type StepOutcome = "entered" | "passed" | "waiting" | "resumed" | "completed" | "failed";
 

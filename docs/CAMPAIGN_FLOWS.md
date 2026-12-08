@@ -1,6 +1,6 @@
 # Campaign Flow Builder — plan and design
 
-Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5), Phase 3 (rewards, consent and the participant's journey, §6), Phase 4 (messages, §7), Phase 5 (segments, A/B tests and AI recommendations, §8) and Phase 6 (push, managed segments and AI steps, §9, 2026-12-08) implemented on the same branch. `ai.segmentation` and `ai.recommendation` remain planned (phase 7).
+Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5), Phase 3 (rewards, consent and the participant's journey, §6), Phase 4 (messages, §7), Phase 5 (segments, A/B tests and AI recommendations, §8) Phase 6 (push, managed segments and AI steps, §9) and Phase 7 (AI segmentation and campaign recommendation, §10, 2026-12-08) implemented on the same branch. The remaining spec steps (more triggers, games, coupon-style rewards, webhooks, `ai.content`…) are planned for phase 8.
 
 This plan is based on the code as it is today (M0–M8). It extends what exists instead of rebuilding it.
 
@@ -371,3 +371,35 @@ and managed-segment members added by demo flows are kept in the browser so segme
 
 **Not in this phase.** `ai.segmentation` and `ai.recommendation` (phase 7). No native mobile push.
 Quiet hours and per-customer frequency caps are still not built.
+
+## 10. Phase 7: AI segmentation and AI campaign recommendation
+
+Migration `20261211090000_flows-phase7.sql` (additive; widens `flow_ai_decisions.step`). Two more
+AI steps on the phase 6 request queue, with the same rule: the AI only picks one of the options
+the organiser listed, from facts that identify nobody, and the fallback is used whenever it can't.
+
+| Step                       | Type                | What it does                                                                                                                                                                        |
+| -------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AI segmentation            | `ai.segmentation`   | Puts the customer in one of 2–4 managed segments (`segmentIds`, in order). With `exclusive` (default) it also removes them from the other listed segments. One output, `out`.       |
+| AI campaign recommendation | `ai.recommendation` | Picks one of 2–4 of the organization's campaigns (`campaigns`: id, a short path name and a note on when it suits). Each campaign is a path (`a`–`d`), usually leading to a message. |
+
+**Per-option context.** For these steps the worker also calls `engage_flow_ai_option_context`
+(worker only), which returns, per option, the segment or campaign name, whether it can be used,
+and whether the customer is already in that segment or already joined that campaign. Archived
+segments, segments that aren't managed, and campaigns that aren't published or have ended are left
+out of the prompt, so the AI can't pick them; an answer naming one is invalid and the fallback is
+used. If no option is usable the step falls back (`error`). Segment changes go through the phase 6
+`change_segment` effect, so only active managed segments of the organization are ever touched.
+
+**Editor and results.** Segmentation lists managed segments only (it explains how to create them
+when there are fewer than two); recommendation lists the organization's non-archived campaigns and
+fills the path name from the campaign. Results, the journey timeline ("AI chose “Engaged”…") and
+AI recommendation metrics cover both steps, with segment names resolved where the reader may see
+segments. The flow-design assistant gets the organization's other draft and published campaigns
+(id, name, lifecycle; up to 30) as `otherCampaigns` and rules for both steps.
+
+**Demo mode.** Both steps run in demo journeys with the same instant demo picks as phase 6; demo
+campaign ids are mapped to UUIDs like other demo records.
+
+**Not in this phase.** `ai.content` and the other remaining spec steps (phase 8). The AI never
+creates segments or campaigns.

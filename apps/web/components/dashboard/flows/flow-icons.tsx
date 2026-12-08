@@ -13,6 +13,7 @@ import {
   Gauge,
   GitBranch,
   Hourglass,
+  Lightbulb,
   LockOpen,
   type LucideIcon,
   Mail,
@@ -65,6 +66,8 @@ const BY_NAME: Record<string, LucideIcon> = {
   Shuffle,
   BrainCircuit,
   Wand2,
+  Sparkles,
+  Lightbulb,
 };
 
 const BY_CATEGORY: Record<NodeCategory, LucideIcon> = {

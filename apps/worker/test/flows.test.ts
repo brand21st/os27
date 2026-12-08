@@ -1456,6 +1456,131 @@ describe("phase 6: managed segments, push and AI steps", () => {
       ),
     ).toMatch(/permission denied/);
   });
+
+  it("phase 7: AI segmentation and recommendation choose only usable segments and campaigns", async () => {
+    const runner = (c: AiChooser | null) => new AiStepRunner(workerDb, c, log, { perOrgHour: 100 });
+    const engaged = await managedSegment(`Engaged ${process.pid}`);
+    const casual = await managedSegment(`Casual ${process.pid}`);
+    const retired = await managedSegment(`Retired ${process.pid}`);
+    await admin.query("update public.customer_segments set status = 'archived' where id = $1", [
+      retired,
+    ]);
+    const sortFlow: FlowGraph = {
+      schemaVersion: 1,
+      nodes: [
+        step("join", "trigger.customer_registered"),
+        step("sort", "ai.segmentation", {
+          goal: "Group customers by how engaged they are.",
+          segmentIds: [engaged, casual, retired],
+          exclusive: true,
+          fallback: "b",
+          waitMinutes: 5,
+        }),
+        step("check", "condition.segment", { segmentId: engaged }),
+        step("yes", "end.completed"),
+        step("no", "end.failed", { reason: "" }),
+      ],
+      edges: [
+        link("join", "sort"),
+        link("sort", "check"),
+        link("check", "yes", "yes"),
+        link("check", "no", "no"),
+      ],
+    };
+    const sorting = await createHunt("AI sorting", sortFlow);
+
+    // The archived segment is never offered, so picking it is an invalid answer: fallback.
+    const mia = await joinFlow("Mia Sorted", sorting.campaignId);
+    const offBook = new FakeChooser({ choice: "c", reason: "Retired fits." });
+    expect(await runner(offBook).run()).toEqual({ decided: 0, fallback: 1, stale: 0 });
+    const asked = offBook.prompts[0]!.user;
+    expect(asked).toContain(`Engaged ${process.pid}`);
+    expect(asked).toContain('"alreadyMember": false');
+    expect(asked).not.toContain(`Retired ${process.pid}`);
+    for (const secret of ["Mia", mia.customer_id, engaged]) expect(asked).not.toContain(secret);
+    await resume(mia.customer_id);
+    expect(await runOf(mia.participation_id)).toMatchObject({ status: "failed", node: "no" });
+    expect(await members(casual)).toEqual([mia.customer_id]);
+
+    const noor = await joinFlow("Noor Sorted", sorting.campaignId);
+    await runner(new FakeChooser({ choice: "a", reason: "Visits often." })).run();
+    await resume(noor.customer_id);
+    expect(await runOf(noor.participation_id)).toMatchObject({ status: "completed", node: "yes" });
+    expect(await members(engaged)).toEqual([noor.customer_id]);
+    expect(await members(retired)).toEqual([]);
+
+    // Recommendation: only live campaigns of this organization are offered.
+    const market = await createHunt("Night market", aiFlow);
+    const draft = (
+      await admin.query<{ id: string }>(
+        `insert into public.campaigns (organization_id, name, type, lifecycle, created_by)
+         values ($1, 'Secret draft', 'treasure_hunt', 'draft', $2) returning id`,
+        [org, owner],
+      )
+    ).rows[0]!.id;
+    const nextFlow: FlowGraph = {
+      schemaVersion: 1,
+      nodes: [
+        step("join", "trigger.customer_registered"),
+        step("next", "ai.recommendation", {
+          goal: "Recommend the campaign this customer will enjoy next.",
+          campaigns: [
+            { campaignId: market.campaignId, label: "Market", note: "Evening stalls." },
+            { campaignId: draft, label: "Draft", note: "" },
+            { campaignId: sorting.campaignId, label: "Sorting", note: "" },
+          ],
+          fallback: "c",
+          waitMinutes: 5,
+        }),
+        step("market", "end.completed"),
+        step("draft", "end.completed"),
+        step("sorting", "end.failed", { reason: "" }),
+      ],
+      edges: [
+        link("join", "next"),
+        link("next", "market", "a"),
+        link("next", "draft", "b"),
+        link("next", "sorting", "c"),
+      ],
+    };
+    const recommending = await createHunt("AI recommending", nextFlow);
+    // Noor already joined the sorting campaign; the AI is told so.
+    const joined = await join(noor.visitor, recommending.campaignId);
+    await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
+    const chooser = new FakeChooser({ choice: "a", reason: "Hasn't tried the market." });
+    expect(await runner(chooser).run()).toEqual({ decided: 1, fallback: 0, stale: 0 });
+    const prompt = chooser.prompts[0]!.user;
+    expect(prompt).toContain('Campaign \\"Night market\\": Evening stalls.');
+    expect(prompt).not.toContain("Secret draft");
+    expect(prompt).toMatch(/"label": "Sorting",[^}]*"alreadyJoined": true/);
+    expect(prompt).toMatch(/"label": "Market",[^}]*"alreadyJoined": false/);
+    await engine().handleEvent(await lastEvent("flow.ai_decided", joined.customer_id));
+    expect(await runOf(joined.participation_id)).toMatchObject({
+      status: "completed",
+      node: "market",
+    });
+
+    // Results include the new steps.
+    const insights = await inOrg(owner, async (tx) => {
+      const r = await tx.execute<{ i: { ai: Record<string, Record<string, unknown>> } }>(
+        sql`select public.engage_flow_insights(${sorting.campaignId}::uuid) as i`,
+      );
+      return r.rows[0]!.i;
+    });
+    expect(insights.ai.sort).toEqual({
+      a: { entered: 1, completed: 1, byAi: 1 },
+      b: { entered: 1, completed: 0, byAi: 0 },
+    });
+
+    // Only the worker may read option context.
+    expect(
+      await pgMessage(
+        inOrg(owner, (tx) =>
+          tx.execute(sql`select public.engage_flow_ai_option_context(gen_random_uuid())`),
+        ),
+      ),
+    ).toMatch(/permission denied/);
+  });
 });
 
 describe("reliability", () => {

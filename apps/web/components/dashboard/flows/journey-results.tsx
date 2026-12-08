@@ -1,6 +1,12 @@
 "use client";
 
-import { compareVariants, type FlowGraph, VARIANT_IDS } from "@engage/flows";
+import {
+  AI_STEP_TYPES,
+  aiOptionLabels,
+  compareVariants,
+  type FlowGraph,
+  VARIANT_IDS,
+} from "@engage/flows";
 import { Route } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -14,6 +20,7 @@ import {
 } from "@/lib/dashboard/flow-queries";
 import { cn } from "@/lib/utils";
 import { formatNumber } from "@/lib/dashboard/format";
+import { useSegments } from "@/lib/dashboard/segment-queries";
 import { Panel } from "../overview/panels";
 import { useWorkspace } from "../workspace-context";
 import { def } from "./flow-model";
@@ -271,12 +278,15 @@ function AiSteps({
   graph: FlowGraph;
   ai: Record<string, Record<string, AiOptionCounts>>;
 }) {
+  const segments = useSegments("active");
   const steps = graph.nodes
-    .filter((n) => n.type === "ai.decision" || n.type === "ai.personalization")
+    .filter((n) => (AI_STEP_TYPES as readonly string[]).includes(n.type))
     .map((n) => {
-      const list =
-        ((n.type === "ai.decision" ? n.config.options : n.config.variants) as
-          { label: string }[] | undefined) ?? [];
+      const list = aiOptionLabels(
+        n.type,
+        n.config,
+        (id) => segments.data?.find((s) => s.id === id)?.name,
+      );
       const counts = ai[n.id] ?? {};
       const rows = list.map((o, i) => {
         const c = counts[VARIANT_IDS[i]!];

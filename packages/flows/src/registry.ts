@@ -74,7 +74,11 @@ export type ConfigField =
   /** AI message versions: 2–4 rows of name, subject or title, and text. */
   | { key: string; label: string; kind: "message_variants"; help?: string }
   /** The option or version an AI step falls back to (a select over them). */
-  | { key: string; label: string; kind: "ai_fallback"; help?: string };
+  | { key: string; label: string; kind: "ai_fallback"; help?: string }
+  /** 2–4 managed segments, in order (AI segmentation). */
+  | { key: string; label: string; kind: "segments"; help?: string }
+  /** 2–4 rows of campaign, name and note (AI campaign recommendation). */
+  | { key: string; label: string; kind: "ai_campaigns"; help?: string };
 
 export interface PortDefinition {
   id: string;
@@ -114,7 +118,7 @@ export interface LiveNodeDefinition<S extends z.ZodType = z.ZodType> extends Bas
 export interface PlannedNodeDefinition extends BaseDefinition {
   availability: "planned";
   /** Delivery phase from docs/CAMPAIGN_FLOWS.md. */
-  phase: 2 | 3 | 4 | 5 | 6 | 7;
+  phase: 2 | 3 | 4 | 5 | 6 | 7 | 8;
 }
 
 export type NodeDefinition = LiveNodeDefinition | PlannedNodeDefinition;

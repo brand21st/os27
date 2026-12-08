@@ -1,4 +1,6 @@
 import {
+  AI_STEP_TYPES,
+  aiOptionLabels,
   compareVariants,
   defaultRegistry,
   type FlowGraph,
@@ -169,11 +171,13 @@ export function buildMetrics(
 
   // AI steps: how each approved option performs, and how often the fallback was used.
   for (const node of graph.nodes) {
-    if (node.type !== "ai.decision" && node.type !== "ai.personalization") continue;
+    if (!(AI_STEP_TYPES as readonly string[]).includes(node.type)) continue;
     const counts = insights.ai?.[node.id] ?? {};
-    const list =
-      ((node.type === "ai.decision" ? node.config.options : node.config.variants) as
-        { label: string }[] | undefined) ?? [];
+    const list = aiOptionLabels(
+      node.type,
+      node.config,
+      (id) => segments.find((s) => s.segmentId === id)?.name,
+    );
     const step = stepLabel(graph, node.id);
     let fallbacks = 0;
     list.forEach((o, i) => {

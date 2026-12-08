@@ -1,6 +1,7 @@
 import {
   AI_CHOICE_TOOL,
   type AiFallbackReason,
+  type AiStepKind,
   type AiStepFacts,
   type AiStepOption,
   aiStepPrompt,
@@ -10,7 +11,7 @@ import type pg from "pg";
 import type { Logger } from "pino";
 import { z } from "zod";
 
-// Answers AI steps (ai.decision, ai.personalization). The model only ever picks one of the
+// Answers AI steps (ai.decision, ai.personalization, ai.segmentation, ai.recommendation). The model only ever picks one of the
 // options the organiser approved, from facts that identify nobody; the database records the
 // choice and emits the event the waiting journey resumes on. Logs carry ids and outcomes only,
 // never the facts or the prompt.
@@ -76,7 +77,7 @@ export class OpenRouterChooser implements AiChooser {
 interface ClaimedRequest {
   id: string;
   organization_id: string;
-  step: "decision" | "personalization";
+  step: AiStepKind;
   options: string[];
   config: unknown;
   facts: AiStepFacts;
@@ -94,12 +95,69 @@ const PersonalizationConfig = z.object({
   variants: z.array(z.object({ label: z.string(), subject: z.string(), body: z.string() })),
 });
 
-/** The step's goal and its options as the model sees them, or null if the config is unusable. */
+const SegmentationConfig = z.object({ goal: z.string().min(1) });
+const RecommendationConfig = z.object({
+  goal: z.string().min(1),
+  campaigns: z.array(z.object({ label: z.string(), note: z.string().optional() })),
+});
+
+/**
+ * Per-option context from `engage_flow_ai_option_context` (segmentation and recommendation):
+ * the segment or campaign name, whether it can be used, and the customer's relation to it.
+ */
+export const OptionContext = z.array(
+  z.object({
+    id: z.string(),
+    available: z.boolean(),
+    name: z.string().optional(),
+    alreadyMember: z.boolean().optional(),
+    alreadyJoined: z.boolean().optional(),
+  }),
+);
+export type OptionContext = z.infer<typeof OptionContext>;
+
+/**
+ * The step's goal and its options as the model sees them, or null if the config is unusable.
+ * Segments or campaigns that can't be used (archived, not live) are left out, so the AI can't
+ * pick them; with none left the step falls back.
+ */
 export function stepOptions(
-  step: "decision" | "personalization",
+  step: AiStepKind,
   ids: string[],
   config: unknown,
+  context: OptionContext | null = null,
 ): { goal: string; options: AiStepOption[] } | null {
+  if (step === "segmentation" || step === "recommendation") {
+    if (!context) return null;
+    const usable = (id: string) => context.find((c) => c.id === id && c.available);
+    if (step === "segmentation") {
+      const c = SegmentationConfig.safeParse(config);
+      if (!c.success) return null;
+      const options = ids.flatMap((id): AiStepOption[] => {
+        const ctx = usable(id);
+        return ctx?.name
+          ? [{ id, label: ctx.name, alreadyMember: ctx.alreadyMember ?? false }]
+          : [];
+      });
+      return options.length ? { goal: c.data.goal, options } : null;
+    }
+    const c = RecommendationConfig.safeParse(config);
+    if (!c.success || c.data.campaigns.length < ids.length) return null;
+    const options = ids.flatMap((id, i): AiStepOption[] => {
+      const ctx = usable(id);
+      if (!ctx?.name) return [];
+      const row = c.data.campaigns[i]!;
+      return [
+        {
+          id,
+          label: row.label,
+          description: `Campaign "${ctx.name}"${row.note ? `: ${row.note}` : ""}`,
+          alreadyJoined: ctx.alreadyJoined ?? false,
+        },
+      ];
+    });
+    return options.length ? { goal: c.data.goal, options } : null;
+  }
   if (step === "decision") {
     const c = DecisionConfig.safeParse(config);
     if (!c.success || c.data.options.length < ids.length) return null;
@@ -159,7 +217,16 @@ export class AiStepRunner {
   private async answer(row: ClaimedRequest): Promise<string> {
     if (!this.chooser) return this.fallback(row, "not_configured", null);
     if (row.rate_limited) return this.fallback(row, "rate_limited", null);
-    const step = stepOptions(row.step, row.options, row.config);
+    let context: OptionContext | null = null;
+    if (row.step === "segmentation" || row.step === "recommendation") {
+      const { rows } = await this.db.query<{ c: unknown }>(
+        "select public.engage_flow_ai_option_context($1::uuid) as c",
+        [row.id],
+      );
+      const parsed = OptionContext.safeParse(rows[0]?.c);
+      context = parsed.success ? parsed.data : null;
+    }
+    const step = stepOptions(row.step, row.options, row.config, context);
     if (!step) return this.fallback(row, "error", null);
     let model: string | null = this.chooser.model;
     try {

@@ -52,6 +52,8 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
               <RewardSummary rewardId={data.config.rewardId} />
             ) : data.type === "condition.segment" || data.type === "customer.segment" ? (
               <SegmentSummary segmentId={data.config.segmentId} />
+            ) : data.type === "ai.segmentation" ? (
+              <SortSummary ids={data.config.segmentIds} />
             ) : data.type === "automation.change_segment" ? (
               <MoveSummary from={data.config.removeFrom} to={data.config.addTo} />
             ) : (
@@ -186,6 +188,17 @@ function MoveSummary({ from, to }: { from: unknown; to: unknown }) {
   );
 }
 
+/** "AI sorts into Engaged / Casual" for AI segmentation. */
+function SortSummary({ ids }: { ids: unknown }) {
+  const segments = useSegments("active");
+  const list = Array.isArray(ids) ? (ids as string[]) : [];
+  if (list.every((id) => !id)) return <>Choose segments</>;
+  const names = list.map((id) =>
+    id ? (segments.data?.find((s) => s.id === id)?.name ?? "inactive segment") : "?",
+  );
+  return <>AI sorts into {names.join(" / ")}</>;
+}
+
 /** The chosen reward's name, from the (cached) rewards list. */
 function RewardSummary({ rewardId }: { rewardId: unknown }) {
   const { options } = useRewardOptions();
@@ -220,6 +233,8 @@ function summary(data: StepNode["data"]): string {
       return `AI picks: ${labels(c.options)}`;
     case "ai.personalization":
       return `AI picks ${String(c.channel ?? "sms").toUpperCase()}: ${labels(c.variants)}`;
+    case "ai.recommendation":
+      return `AI recommends: ${labels(c.campaigns)}`;
     case "end.thank_you":
       return `“${String(c.title ?? "")}”`;
     case "engagement.shop_checkin":
