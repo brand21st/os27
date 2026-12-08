@@ -31,6 +31,7 @@ import { useWorkspace } from "../workspace-context";
 import { ArchiveBusinessDialog, BusinessActionsMenu } from "./businesses-page";
 import { LocationFormSheet } from "./location-form";
 import { PlaceCustomersPanel } from "./place-customers";
+import { StaffPanel } from "./staff-panel";
 import { BusinessMark, Measured, NetworkStatusBadge } from "./shared";
 
 const DAYS: Record<string, string> = {
@@ -360,15 +361,7 @@ export function BusinessProfile() {
           {activity.data && <PlaceCustomersPanel customers={activity.data.customers} now={now} />}
           <ContactPanel b={b} />
           <HoursPanel b={b} />
-          <Panel title="Staff">
-            <p className="text-sm text-muted-foreground">
-              Business owners and staff are managed under{" "}
-              <Link href="/dashboard/team" className="text-primary hover:underline">
-                Team
-              </Link>{" "}
-              once member invites ship (M3).
-            </p>
-          </Panel>
+          <StaffPanel businessId={b.id} />
         </div>
       </div>
 

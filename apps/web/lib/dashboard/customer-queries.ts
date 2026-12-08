@@ -141,7 +141,7 @@ export function useCustomerTimeline(id: string | undefined) {
 function useInvalidate() {
   const qc = useQueryClient();
   return () => {
-    for (const k of ["customers", "customer", "points-ledger", "loyalty"])
+    for (const k of ["customers", "customer", "points-ledger", "loyalty", "audit-log"])
       qc.invalidateQueries({ queryKey: [k] });
   };
 }

@@ -1,24 +1,16 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { Menu, X } from "lucide-react";
 import { navLinks } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import { Logo } from "./primitives";
-import { WaitlistLink } from "./cta-link";
 import { ctaClasses } from "@/lib/cta";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 
 export function Nav() {
   const [scrolled, setScrolled] = React.useState(false);
   const [open, setOpen] = React.useState(false);
-  const [signInOpen, setSignInOpen] = React.useState(false);
 
   React.useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -86,14 +78,15 @@ export function Nav() {
           </ul>
 
           <div className="ml-auto hidden items-center gap-2 lg:flex">
-            <button
-              type="button"
-              onClick={() => setSignInOpen(true)}
+            <Link
+              href="/login"
               className={cn(ctaClasses("ghost", "sm"), "text-ink/75 hover:text-ink")}
             >
-              Sign in
-            </button>
-            <WaitlistLink size="sm">Get started</WaitlistLink>
+              Log in
+            </Link>
+            <Link href="/signup" className={ctaClasses("primary", "sm")}>
+              Get started
+            </Link>
           </div>
 
           <button
@@ -129,48 +122,23 @@ export function Nav() {
           ))}
         </ul>
         <div className="mt-8 grid gap-3">
-          <WaitlistLink size="lg" onNavigate={() => setOpen(false)}>
+          <Link
+            href="/signup"
+            onClick={() => setOpen(false)}
+            className={ctaClasses("primary", "lg")}
+          >
             Get started
-          </WaitlistLink>
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false);
-              setSignInOpen(true);
-            }}
+          </Link>
+          <Link
+            href="/login"
+            onClick={() => setOpen(false)}
             className={ctaClasses("secondary", "lg")}
           >
-            Sign in
-          </button>
+            Log in
+          </Link>
         </div>
       </div>
 
-      <Dialog open={signInOpen} onOpenChange={setSignInOpen}>
-        <DialogContent className="bg-white text-ink sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-xl tracking-tight">
-              Sign-in opens at launch
-            </DialogTitle>
-            <DialogDescription className="text-graphite">
-              Engage OS is in private early access. Accounts are created for
-              waitlist members as we open the platform, and you&apos;ll get a
-              sign-in link by email.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <WaitlistLink onNavigate={() => setSignInOpen(false)}>
-              Join the waitlist
-            </WaitlistLink>
-            <button
-              type="button"
-              onClick={() => setSignInOpen(false)}
-              className={cn(ctaClasses("ghost"), "text-ink/70")}
-            >
-              Close
-            </button>
-          </div>
-        </DialogContent>
-      </Dialog>
     </header>
   );
 }

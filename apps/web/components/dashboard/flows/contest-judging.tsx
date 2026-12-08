@@ -17,7 +17,7 @@ import {
   useAnnounceContest,
   useContest,
   useJudgeEntry,
-} from "@/lib/dashboard/contest-queries";
+} from "@/lib/dashboard/flow-contest-queries";
 import { formatDateTime } from "@/lib/dashboard/format";
 
 // Phase 13: judging one contest step. Organisers shortlist entries, give placings, then announce

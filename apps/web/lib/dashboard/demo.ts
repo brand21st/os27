@@ -12,7 +12,6 @@ import type {
   MetricKey,
   OverviewResponse,
   Page,
-  Recommendation,
 } from "./contracts";
 import type { OrgType } from "./modules";
 
@@ -309,55 +308,4 @@ export function demoCampaignPage(
     pageSize: opts.pageSize,
     total: filtered.length,
   };
-}
-
-export function demoRecommendations(): Recommendation[] {
-  const period = { from: isoDay(29), to: isoDay(0) };
-  return [
-    {
-      id: "r1",
-      kind: "repeat_visits",
-      title: "Most first-time visitors don't come back within 30 days",
-      evidence: [
-        { label: "Returning customers", value: "31%" },
-        { label: "First visits, last 30 days", value: "1,204" },
-      ],
-      objective: "Raise 30-day return rate",
-      suggestedAction: "Launch a Digital Passport that rewards a second verified visit.",
-      analysisPeriod: period,
-      priority: "high",
-      approval: "pending",
-      isExample: true,
-    },
-    {
-      id: "r2",
-      kind: "top_locations",
-      title: "Main Street Store drives 2× the verified visits of other locations",
-      evidence: [
-        { label: "Verified visits share", value: "58%" },
-        { label: "Locations compared", value: "3" },
-      ],
-      objective: "Spread footfall across locations",
-      suggestedAction: "Add City Mall Kiosk as a bonus checkpoint in the Treasure Hunt.",
-      analysisPeriod: period,
-      priority: "medium",
-      approval: "pending",
-      isExample: true,
-    },
-    {
-      id: "r3",
-      kind: "reengage_inactive",
-      title: "420 customers have been inactive for 45+ days",
-      evidence: [
-        { label: "Inactive with marketing consent", value: "268" },
-        { label: "Avg. past visits", value: "2.4" },
-      ],
-      objective: "Win back lapsed customers",
-      suggestedAction: "Send an approved WhatsApp offer to consenting inactive customers.",
-      analysisPeriod: period,
-      priority: "low",
-      approval: "pending",
-      isExample: true,
-    },
-  ];
 }

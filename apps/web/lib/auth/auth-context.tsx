@@ -24,13 +24,15 @@ type Status = "loading" | "signed-in" | "signed-out" | "unconfigured";
 interface AuthValue {
   status: Status;
   user: SignedInUser | null;
-  signIn(email: string, password: string): Promise<{ error?: string }>;
+  signIn(email: string, password: string): Promise<{ error?: string; verify?: boolean }>;
   signUp(
     name: string,
     email: string,
     password: string,
+    redirectTo?: string,
   ): Promise<{ error?: string; verify?: boolean }>;
   verifyEmail(email: string, code: string): Promise<{ error?: string }>;
+  resendVerification(email: string, redirectTo?: string): Promise<{ error?: string }>;
   signInWithGoogle(next: string): Promise<{ error?: string }>;
   signOut(): Promise<void>;
 }
@@ -53,6 +55,10 @@ const toUser = (u: SdkUser): SignedInUser => ({
 
 const message = (e: { message?: string } | null | undefined, fallback: string) =>
   e?.message || fallback;
+
+/** InsForge refuses password sign-in until the address is verified (403, "...verif..."). */
+const needsVerification = (e: { message?: string; statusCode?: number; error?: string } | null) =>
+  Boolean(e) && (e!.statusCode === 403 || /verif/i.test(`${e!.error ?? ""} ${e!.message ?? ""}`));
 
 /**
  * InsForge sign-in for the whole web app. The SDK keeps the access token in memory and
@@ -93,14 +99,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       async signIn(email, password) {
         const { data, error } = await getInsforge().auth.signInWithPassword({ email, password });
+        if (error && needsVerification(error)) return { verify: true };
         if (error || !data) return { error: message(error, "Couldn't sign you in.") };
         setUser(toUser(data.user as SdkUser));
         setStatus("signed-in");
         qc.removeQueries();
         return {};
       },
-      async signUp(name, email, password) {
-        const { data, error } = await getInsforge().auth.signUp({ name, email, password });
+      async signUp(name, email, password, redirectTo) {
+        const { data, error } = await getInsforge().auth.signUp({
+          name,
+          email,
+          password,
+          ...(redirectTo ? { redirectTo } : {}),
+        });
         if (error || !data) return { error: message(error, "Couldn't create your account.") };
         if (data.requireEmailVerification || !data.accessToken) return { verify: true };
         await load();
@@ -112,10 +124,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await load();
         return {};
       },
+      async resendVerification(email, redirectTo) {
+        const { error } = await getInsforge().auth.resendVerificationEmail({
+          email,
+          ...(redirectTo ? { redirectTo } : {}),
+        });
+        return error ? { error: message(error, "Couldn't send a new code.") } : {};
+      },
       async signInWithGoogle(next) {
-        const redirectTo = `${window.location.origin}${next.startsWith("/") ? next : "/"}`;
+        // InsForge allows only exact redirect URLs, so Google always returns to /login and
+        // the login page forwards to `next` (see takeOAuthNext).
+        sessionStorage.setItem(OAUTH_NEXT_KEY, safeNext(next));
         const { error } = await getInsforge().auth.signInWithOAuth("google", {
-          redirectTo,
+          redirectTo: authReturnUrl(),
           additionalParams: { prompt: "select_account" },
         });
         return error ? { error: message(error, "Google sign-in isn't available.") } : {};
@@ -137,6 +158,24 @@ export function useAuth(): AuthValue {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error("useAuth must be used inside <AuthProvider>");
   return ctx;
+}
+
+const OAUTH_NEXT_KEY = "engage:oauth-next";
+
+/**
+ * The one URL InsForge sends people back to after Google sign-in or an email link. It must be
+ * listed exactly in InsForge's allowed redirect URLs (auth.allowed_redirect_urls).
+ */
+export function authReturnUrl(): string {
+  return `${window.location.origin}/login`;
+}
+
+/** Where to go after a Google sign-in that started on another page; read once, then cleared. */
+export function takeOAuthNext(): string | null {
+  if (typeof window === "undefined") return null;
+  const next = sessionStorage.getItem(OAUTH_NEXT_KEY);
+  sessionStorage.removeItem(OAUTH_NEXT_KEY);
+  return next ? safeNext(next) : null;
 }
 
 /** Only allow same-site relative paths as post-sign-in destinations. */

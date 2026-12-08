@@ -11,9 +11,8 @@ import type {
   DateRange,
   OverviewResponse,
   Page,
-  Recommendation,
 } from "./contracts";
-import { demoCampaignPage, demoOverview, demoRecommendations } from "./demo";
+import { demoCampaignPage, demoOverview } from "./demo";
 import {
   demoCampaignById,
   demoCampaignDetail,
@@ -31,7 +30,6 @@ const demoDelay = <T>(value: T, ms = 350) => new Promise<T>((r) => setTimeout(()
 export const qk = {
   overview: (mode: string, range: DateRange, business: string) =>
     ["overview", mode, range, business] as const,
-  recommendations: (mode: string) => ["recommendations", mode] as const,
   campaigns: (mode: string, params: object) => ["campaigns", mode, params] as const,
 };
 
@@ -50,46 +48,8 @@ export function useOverview(range: DateRange) {
   });
 }
 
-export function useRecommendations() {
-  const { demo } = useWorkspace();
-  return useQuery({
-    queryKey: qk.recommendations(demo ? "demo" : "live"),
-    queryFn: () =>
-      demo
-        ? demoDelay(demoRecommendations(), 600)
-        : apiFetch<{ items: Recommendation[] }>("/intelligence/recommendations", {
-            query: { limit: 3 },
-          }).then((r) => r.items),
-  });
-}
-
-export function useDecideRecommendation() {
-  const { demo } = useWorkspace();
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (v: { id: string; decision: "approved" | "dismissed" }) => {
-      if (!demo) {
-        await apiFetch(`/intelligence/recommendations/${v.id}/decision`, {
-          method: "POST",
-          body: JSON.stringify({ decision: v.decision }),
-        });
-      }
-      return v;
-    },
-    onSuccess: (v) => {
-      qc.setQueryData<Recommendation[]>(qk.recommendations(demo ? "demo" : "live"), (old) =>
-        old?.map((r) => (r.id === v.id ? { ...r, approval: v.decision } : r)),
-      );
-      toast.success(
-        v.decision === "approved" ? "Recommendation approved" : "Recommendation dismissed",
-        {
-          description: demo ? "Demo mode — nothing was saved." : undefined,
-        },
-      );
-    },
-    onError: (e) => toast.error("Couldn't save your decision", { description: e.message }),
-  });
-}
+// Recommendations live with the rest of AI Intelligence; re-exported for existing callers.
+export { useDecideRecommendation, useRecommendations } from "./intelligence-queries";
 
 export interface CampaignListParams {
   status: CampaignStatus | "all";

@@ -1,201 +1,202 @@
 "use client";
 
-import { contestPorts, type FlowGraph } from "@engage/flows";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspace } from "@/components/dashboard/workspace-context";
-import { ApiError, apiFetch } from "./api";
+import { apiFetch } from "./api";
+import type {
+  Contest,
+  ContestEntry,
+  ContestInput,
+  ContestInputParsed,
+  ModerationInput,
+  ScoreInputParsed,
+} from "./contracts";
 import {
-  type DemoContestJudging,
-  demoContestKey,
-  demoJourneys,
-  readDemoContests,
-} from "./flow-journeys";
+  type ContestAction,
+  demoContest,
+  demoContestAction,
+  demoContestEntries,
+  demoContests,
+  moderateDemoEntry,
+  saveDemoContest,
+  scoreDemoEntry,
+} from "./demo-contests";
 
-// Contest judging (phase 13): the entries of one contest step, shortlisting and placing them,
-// and announcing the results. Demo mode keeps the organiser's calls in this browser and replays
-// them through the demo journeys.
+export type { ContestAction };
 
-/** Matches `ContestView` in apps/api/src/flows/flows.service.ts. */
-export interface ContestView {
-  nodeId: string;
-  title: string;
-  prompt: string;
-  closesAt: string | null;
-  closed: boolean;
-  placings: { id: string; label: string }[];
-  announced: { at: string; entries: number; placed: number } | null;
-  canSeeEntries: boolean;
-  entries: {
-    id: string;
-    participant: string;
-    text: string;
-    shortlisted: boolean;
-    place: string | null;
-    createdAt: string;
-  }[];
-}
+/*
+ * Proposed API (Later):
+ *   GET  /contests                         GET /contests/:id
+ *   POST /contests                         PATCH /contests/:id   (draft or scheduled only)
+ *   POST /contests/:id/publish | /close-entries | /publish-results
+ *   GET  /contests/:id/entries             organisers: with entrants; judges: anonymised
+ *   POST /contests/:id/entries/:eid/moderate   { decision, reason }
+ *   PUT  /contests/:id/entries/:eid/score      { scores, note }  (assigned judges only)
+ * Publishing results awards the linked rewards in the same transaction.
+ */
+
+const delay = <T>(v: T, ms = 300) => new Promise<T>((r) => setTimeout(() => r(v), ms));
+const DEMO_NOTE = { description: "Demo mode — nothing was saved." };
+const demoCall = <T>(fn: () => T) => new Promise<T>((r) => r(fn())).then((v) => delay(v));
 
 function useMode() {
   const { demo, org } = useWorkspace();
-  return { demo, orgKey: demo ? (org?.id ?? "demo") : "live", orgId: org?.id ?? "demo" };
+  return { demo, orgId: org?.id ?? "", orgKey: demo ? (org?.id ?? "demo") : "live" };
 }
 
-function demoGraph(orgId: string, campaignId: string): FlowGraph | null {
-  try {
-    const raw = window.localStorage.getItem(`engage-demo-flow:${orgId}:${campaignId}`);
-    return raw ? (JSON.parse(raw) as { graph: FlowGraph }).graph : null;
-  } catch {
-    return null;
-  }
-}
+const path = (id: string) => `/contests/${encodeURIComponent(id)}`;
 
-function demoContest(orgId: string, campaignId: string, nodeId: string): ContestView {
-  const node = demoGraph(orgId, campaignId)?.nodes.find(
-    (n) => n.id === nodeId && n.type === "engagement.contest",
-  );
-  if (!node)
-    throw new ApiError("validation", "No contest step with that id.", 404, "CONTEST_NOT_FOUND");
-  const judging = readDemoContests(orgId, campaignId)[nodeId];
-  const entries = demoJourneys(orgId, campaignId)?.contests[nodeId] ?? [];
-  const closesAt = String(node.config.closesAt ?? "") || null;
-  const calls = entries.map((e) => judging?.judged[e.id]);
+/* ---------- Form <-> model ---------- */
+
+export function contestToInput(c: Contest | null): ContestInput {
   return {
-    nodeId,
-    title: node.label || String(node.config.title ?? "") || "Contest",
-    prompt: String(node.config.prompt ?? ""),
-    closesAt,
-    closed: !!closesAt && Date.parse(closesAt) <= Date.now(),
-    placings: contestPorts(node.config).filter((p) => p.id.startsWith("place")),
-    announced: judging?.announcedAt
-      ? {
-          at: judging.announcedAt,
-          entries: entries.length,
-          placed: calls.filter((x) => x?.place).length,
-        }
-      : null,
-    canSeeEntries: true,
-    entries: entries.map((e, i) => ({
-      ...e,
-      shortlisted: !!(calls[i]?.shortlisted || calls[i]?.place),
-      place: calls[i]?.place ?? null,
-    })),
+    name: c?.name ?? "",
+    kind: c?.kind ?? "photo",
+    description: c?.description ?? "",
+    rules: c?.rules ?? "",
+    entryOpensAt: c?.entryOpensAt ?? "",
+    entryClosesAt: c?.entryClosesAt ?? "",
+    judgingEndsAt: c?.judgingEndsAt ?? "",
+    maxEntriesPerPerson: c?.maxEntriesPerPerson ?? 1,
+    criteria: c?.criteria.map((k) => ({ ...k })) ?? [
+      { name: "Creativity", description: "Original and memorable", weight: 50 },
+      { name: "Quality", description: "Well made and clearly presented", weight: 50 },
+    ],
+    judgeIds: c?.judges.map((j) => j.id) ?? [],
+    prizes: c?.prizes.map((p) => ({ rewardId: p.reward?.id ?? "", label: p.label })) ?? [
+      { rewardId: "", label: "" },
+    ],
   };
 }
 
-function writeDemoJudging(
-  orgId: string,
-  campaignId: string,
-  nodeId: string,
-  change: (j: DemoContestJudging) => DemoContestJudging,
-) {
-  const all = readDemoContests(orgId, campaignId);
-  all[nodeId] = change(all[nodeId] ?? { judged: {}, announcedAt: null });
-  window.localStorage.setItem(demoContestKey(orgId, campaignId), JSON.stringify(all));
-}
+/* ---------- Queries ---------- */
 
-export function useContest(campaignId: string, nodeId: string | null) {
-  const { demo, orgKey, orgId } = useMode();
+export function useContests() {
+  const { demo, orgId, orgKey } = useMode();
   return useQuery({
-    queryKey: ["campaign-flow", orgKey, campaignId, "contest", nodeId],
-    enabled: !!nodeId,
+    queryKey: ["contests", orgKey],
     queryFn: () =>
       demo
-        ? Promise.resolve(demoContest(orgId, campaignId, nodeId!))
-        : apiFetch<ContestView>(`/campaigns/${campaignId}/flow/contests/${nodeId}`),
+        ? demoCall(() => demoContests(orgId))
+        : apiFetch<{ items: Contest[] }>("/contests").then((r) => r.items),
   });
 }
 
-/** Shortlists or places one entry. A placing also shortlists it. */
-export function useJudgeEntry(campaignId: string, nodeId: string) {
-  const { demo, orgKey, orgId } = useMode();
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (v: { entryId: string; shortlisted: boolean; place: string | null }) => {
-      if (demo) {
-        writeDemoJudging(orgId, campaignId, nodeId, (j) => {
-          if (j.announcedAt) {
-            throw new ApiError(
-              "validation",
-              "Results were already announced.",
-              409,
-              "CONTEST_ANNOUNCED",
-            );
-          }
-          return {
-            ...j,
-            judged: {
-              ...j.judged,
-              [v.entryId]: { shortlisted: v.shortlisted || !!v.place, place: v.place },
-            },
-          };
-        });
-        return { id: v.entryId, shortlisted: v.shortlisted || !!v.place, place: v.place };
-      }
-      return apiFetch<{ id: string; shortlisted: boolean; place: string | null }>(
-        `/campaigns/${campaignId}/flow/contests/${nodeId}/entries/${v.entryId}`,
-        {
-          method: "PUT",
-          body: JSON.stringify({ shortlisted: v.shortlisted, place: v.place }),
-        },
-      );
-    },
-    onSuccess: (r) => {
-      qc.setQueryData<ContestView>(
-        ["campaign-flow", orgKey, campaignId, "contest", nodeId],
-        (old) =>
-          old && {
-            ...old,
-            entries: old.entries.map((e) =>
-              e.id === r.id ? { ...e, shortlisted: r.shortlisted, place: r.place } : e,
-            ),
-          },
-      );
-      void qc.invalidateQueries({ queryKey: ["campaign-flow", orgKey, campaignId, "stats"] });
-    },
-    onError: (e) => toast.error("Couldn’t save that", { description: e.message }),
+/** null when it doesn't exist or belongs to another organisation. */
+export function useContest(id: string) {
+  const { demo, orgId, orgKey } = useMode();
+  return useQuery({
+    queryKey: ["contest", orgKey, id],
+    enabled: !!id,
+    queryFn: () => (demo ? demoCall(() => demoContest(orgId, id)) : apiFetch<Contest>(path(id))),
   });
 }
 
-/** Announces the results: every entrant takes their placing's path, or "Not placed". */
-export function useAnnounceContest(campaignId: string, nodeId: string) {
-  const { demo, orgKey, orgId } = useMode();
+export function useContestEntries(id: string, enabled = true) {
+  const { demo, orgId, orgKey } = useMode();
+  return useQuery({
+    queryKey: ["contest-entries", orgKey, id],
+    enabled,
+    queryFn: () =>
+      demo
+        ? demoCall(() => demoContestEntries(orgId, id))
+        : apiFetch<{ items: ContestEntry[] }>(`${path(id)}/entries`).then((r) => r.items),
+  });
+}
+
+/* ---------- Mutations ---------- */
+
+function useContestMutation<V, R>(opts: {
+  demo: (v: V, orgId: string) => R;
+  live: (v: V) => { path: string; method: "POST" | "PATCH" | "PUT"; body?: unknown };
+  success?: (v: V, r: R) => string;
+  failure: string;
+}) {
+  const { demo, orgId } = useMode();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (): Promise<{ entries: number; placed: number }> => {
-      if (demo) {
-        const view = demoContest(orgId, campaignId, nodeId);
-        if (!view.closed) {
-          throw new ApiError("validation", "Entries haven’t closed yet.", 409, "CONTEST_OPEN");
-        }
-        if (view.announced) {
-          throw new ApiError(
-            "validation",
-            "Results were already announced.",
-            409,
-            "CONTEST_ANNOUNCED",
-          );
-        }
-        writeDemoJudging(orgId, campaignId, nodeId, (j) => ({
-          ...j,
-          announcedAt: new Date().toISOString(),
-        }));
-        return {
-          entries: view.entries.length,
-          placed: view.entries.filter((e) => e.place).length,
-        };
-      }
-      return apiFetch(`/campaigns/${campaignId}/flow/contests/${nodeId}/announce`, {
-        method: "POST",
-        headers: { "Idempotency-Key": crypto.randomUUID() },
+    mutationFn: (v: V) => {
+      if (demo) return demoCall(() => opts.demo(v, orgId));
+      const { path: p, method, body } = opts.live(v);
+      return apiFetch<R>(p, {
+        method,
+        body: body === undefined ? undefined : JSON.stringify(body),
       });
     },
-    onSuccess: (r) => {
-      void qc.invalidateQueries({ queryKey: ["campaign-flow", orgKey, campaignId] });
-      toast.success("Results announced", {
-        description: `${r.placed} of ${r.entries} ${r.entries === 1 ? "entry" : "entries"} placed. Each entrant’s journey moves on.`,
-      });
+    onSuccess: (r, v) => {
+      qc.invalidateQueries({ queryKey: ["contests"] });
+      qc.invalidateQueries({ queryKey: ["contest"] });
+      qc.invalidateQueries({ queryKey: ["contest-entries"] });
+      qc.invalidateQueries({ queryKey: ["audit-log"] });
+      if (opts.success) toast.success(opts.success(v, r), demo ? DEMO_NOTE : undefined);
     },
-    onError: (e) => toast.error("Couldn’t announce the results", { description: e.message }),
+    onError: (e) => toast.error(opts.failure, { description: e.message }),
+  });
+}
+
+export function useSaveContest() {
+  return useContestMutation<{ id?: string; input: ContestInputParsed }, Contest>({
+    demo: (v, orgId) => saveDemoContest(orgId, v.input, v.id),
+    live: (v) =>
+      v.id
+        ? { path: path(v.id), method: "PATCH", body: v.input }
+        : { path: "/contests", method: "POST", body: v.input },
+    success: (v, c) => (v.id ? `${c.name} saved` : `${c.name} saved as a draft`),
+    failure: "Couldn’t save the contest",
+  });
+}
+
+const ACTION_PATH: Record<ContestAction, string> = {
+  publish: "publish",
+  close_entries: "close-entries",
+  publish_results: "publish-results",
+};
+
+export function useContestAction() {
+  return useContestMutation<{ id: string; action: ContestAction }, Contest>({
+    demo: (v, orgId) => demoContestAction(orgId, v.id, v.action),
+    live: (v) => ({ path: `${path(v.id)}/${ACTION_PATH[v.action]}`, method: "POST" }),
+    success: (v, c) =>
+      v.action === "publish"
+        ? c.status === "open"
+          ? "Entries are open"
+          : "Contest scheduled"
+        : v.action === "close_entries"
+          ? "Entries closed. Judging can finish now."
+          : "Results published",
+    failure: "That didn’t work",
+  });
+}
+
+export function useModerateEntry() {
+  return useContestMutation<
+    { contestId: string; entryId: string; input: ModerationInput },
+    ContestEntry
+  >({
+    demo: (v, orgId) => moderateDemoEntry(orgId, v.contestId, v.entryId, v.input),
+    live: (v) => ({
+      path: `${path(v.contestId)}/entries/${encodeURIComponent(v.entryId)}/moderate`,
+      method: "POST",
+      body: v.input,
+    }),
+    success: (_v, e) => (e.moderation === "approved" ? "Entry approved" : "Entry rejected"),
+    failure: "Couldn’t moderate the entry",
+  });
+}
+
+export function useScoreEntry() {
+  return useContestMutation<
+    { contestId: string; entryId: string; input: ScoreInputParsed },
+    ContestEntry
+  >({
+    demo: (v, orgId) => scoreDemoEntry(orgId, v.contestId, v.entryId, v.input),
+    live: (v) => ({
+      path: `${path(v.contestId)}/entries/${encodeURIComponent(v.entryId)}/score`,
+      method: "PUT",
+      body: v.input,
+    }),
+    success: (_v, e) => `Score saved for “${e.title}”`,
+    failure: "Couldn’t save the score",
   });
 }

@@ -11,15 +11,13 @@ import {
 } from "@engage/flows";
 import {
   addEdge,
-  applyEdgeChanges,
-  applyNodeChanges,
   Background,
   type Connection,
   Controls,
   type Edge,
-  type EdgeChange,
+  EdgeChangeset,
   MiniMap,
-  type NodeChange,
+  NodeChangeset,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
@@ -69,6 +67,7 @@ import {
   useRecommendations,
 } from "@/lib/dashboard/recommendation-queries";
 import { cn } from "@/lib/utils";
+import { useResolvedTheme } from "../providers";
 import { DemoBadge, QueryErrorState } from "../states";
 import { useWorkspace } from "../workspace-context";
 import { FlowStepNode } from "./flow-node";
@@ -158,6 +157,7 @@ function Editor({
   onReload: () => Promise<void>;
 }) {
   const { demo, permissions } = useWorkspace();
+  const colorMode = useResolvedTheme();
   const can = useCanWrite("flows");
   const readOnly = archived || !can.allowed;
   const rf = useReactFlow();
@@ -268,9 +268,12 @@ function Editor({
   /* ---------- canvas changes ---------- */
 
   const onNodesChange = useCallback(
-    (changes: NodeChange<StepNode>[]) => {
+    (changeset: NodeChangeset<StepNode>) => {
+      // React Flow 13 hands over a changeset; a read-only canvas keeps only selection and sizes.
+      let changes = changeset.toArray();
       if (readOnly) changes = changes.filter((c) => c.type === "select" || c.type === "dimensions");
-      setNodes((ns) => applyNodeChanges(changes, ns));
+      const allowed = new NodeChangeset<StepNode>(changes);
+      setNodes((ns) => allowed.applyTo(ns));
       if (
         changes.some((c) => c.type === "position" && !c.dragging) ||
         changes.some((c) => c.type === "remove")
@@ -286,9 +289,11 @@ function Editor({
   );
 
   const onEdgesChange = useCallback(
-    (changes: EdgeChange[]) => {
+    (changeset: EdgeChangeset) => {
+      let changes = changeset.toArray();
       if (readOnly) changes = changes.filter((c) => c.type === "select");
-      setEdges((es) => applyEdgeChanges(changes, es));
+      const allowed = new EdgeChangeset(changes);
+      setEdges((es) => allowed.applyTo(es));
       if (changes.some((c) => c.type === "remove")) markDirty();
     },
     [readOnly, markDirty],
@@ -708,6 +713,8 @@ function Editor({
           onDrop={onDrop}
         >
           <ReactFlow<StepNode>
+            // React Flow 13 follows the system theme by default; follow the dashboard's instead.
+            forceColorMode={colorMode}
             nodes={displayNodes}
             edges={edges}
             nodeTypes={nodeTypes}

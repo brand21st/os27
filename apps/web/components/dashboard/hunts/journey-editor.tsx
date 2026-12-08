@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Controller,
   useFieldArray,
@@ -41,7 +41,7 @@ export type LocationOption = { id: string; name: string; hint?: string; business
 
 type Ctl = Control<HuntInput, unknown, HuntInputParsed>;
 
-const NEW_CHECKPOINT: Record<"physical" | "digital", HuntCheckpointInput> = {
+export const NEW_CHECKPOINT: Record<"physical" | "digital", HuntCheckpointInput> = {
   physical: {
     kind: "physical",
     name: "",
@@ -281,12 +281,15 @@ export function JourneyEditor({
   errors,
   setValue,
   locations,
+  focus,
 }: {
   control: Ctl;
   register: UseFormRegister<HuntInput>;
   errors: FieldErrors<HuntInput>;
   setValue: UseFormSetValue<HuntInput>;
   locations: LocationOption[];
+  /** Open and scroll to this checkpoint; `nonce` lets the same index be focused again. */
+  focus?: { index: number; nonce: number } | null;
 }) {
   const { fields, append, remove, move } = useFieldArray({
     control,
@@ -298,6 +301,21 @@ export function JourneyEditor({
   const [drag, setDrag] = useState<{ from: number; over: number } | null>(null);
   const [announce, setAnnounce] = useState("");
   const cpErrors = errors.checkpoints;
+
+  // Open a focused checkpoint during render (like pendingOpen below), then scroll to it.
+  const [handledFocus, setHandledFocus] = useState<number | null>(null);
+  const focusKey = focus ? fields[focus.index]?.key : undefined;
+  if (focus && focusKey && handledFocus !== focus.nonce) {
+    setHandledFocus(focus.nonce);
+    setOpen((s) => new Set(s).add(focusKey));
+  }
+  useEffect(() => {
+    if (focus) {
+      document
+        .getElementById(`checkpoint-${focus.index}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [focus]);
 
   const toggle = (key: string) =>
     setOpen((s) => {
@@ -344,6 +362,7 @@ export function JourneyEditor({
             return (
               <li
                 key={f.key}
+                id={`checkpoint-${i}`}
                 onDragOver={(e) => {
                   if (!drag) return;
                   e.preventDefault();
