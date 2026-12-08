@@ -14,6 +14,7 @@ import {
 } from "@nestjs/swagger";
 import { HealthCheckService } from "@nestjs/terminus";
 import type { FastifyReply } from "fastify";
+import { DatabaseHealthIndicator } from "./database.health.js";
 import { LifecycleHealthIndicator } from "./lifecycle.health.js";
 
 @ApiTags("health")
@@ -22,6 +23,7 @@ export class HealthController {
   constructor(
     private readonly health: HealthCheckService,
     private readonly lifecycle: LifecycleHealthIndicator,
+    private readonly database: DatabaseHealthIndicator,
   ) {}
 
   @Get("live")
@@ -39,7 +41,7 @@ export class HealthController {
   @ApiServiceUnavailableResponse({ description: "Not ready; the body lists failing checks." })
   async ready(@Res({ passthrough: true }) reply: FastifyReply) {
     try {
-      return await this.health.check([() => this.lifecycle.check()]);
+      return await this.health.check([() => this.lifecycle.check(), () => this.database.check()]);
     } catch (error) {
       if (error instanceof ServiceUnavailableException) {
         void reply.status(HttpStatus.SERVICE_UNAVAILABLE);

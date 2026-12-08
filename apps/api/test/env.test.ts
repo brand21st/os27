@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { loadEnv } from "../src/config/env.js";
+import { loadEnv as parseEnv } from "../src/config/env.js";
+
+const DATABASE_URL = "postgresql://engage_api:secret@localhost:5432/engage";
+const loadEnv = (source: Record<string, string>) => parseEnv({ DATABASE_URL, ...source });
 
 describe("loadEnv", () => {
   it("applies safe defaults", () => {
@@ -11,7 +14,14 @@ describe("loadEnv", () => {
       CORS_ORIGINS: [],
       TRUST_PROXY: false,
       SWAGGER_ENABLED: true,
+      DATABASE_POOL_MAX: 10,
     });
+  });
+
+  it("requires a Postgres DATABASE_URL", () => {
+    expect(() => parseEnv({})).toThrow(/DATABASE_URL/);
+    expect(() => parseEnv({ DATABASE_URL: "https://example.com/db" })).toThrow(/DATABASE_URL/);
+    expect(parseEnv({ DATABASE_URL }).DATABASE_URL).toBe(DATABASE_URL);
   });
 
   it("turns Swagger off by default in production", () => {

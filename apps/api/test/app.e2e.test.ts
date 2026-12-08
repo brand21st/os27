@@ -6,6 +6,7 @@ import { z } from "zod";
 import { AppModule } from "../src/app.module.js";
 import { configureApp, createFastifyAdapter } from "../src/bootstrap.js";
 import { loadEnv } from "../src/config/env.js";
+import { DATABASE } from "../src/database/database.tokens.js";
 import { ShutdownState } from "../src/health/shutdown-state.js";
 
 const createThingSchema = z.object({
@@ -35,6 +36,19 @@ class FixturesController {
 @Module({ controllers: [FixturesController] })
 class FixturesModule {}
 
+/** Stands in for the Postgres pool; `healthy` toggles the readiness ping. */
+const fakeDatabase = {
+  healthy: true,
+  closed: false,
+  pool: { query: async () => ({ rows: [{ name: "engage_api", privileged: false }] }) },
+  async ping() {
+    if (!this.healthy) throw new Error("connect ECONNREFUSED 10.0.0.5:5432");
+  },
+  async close() {
+    this.closed = true;
+  },
+};
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 describe("API foundation", () => {
@@ -45,10 +59,14 @@ describe("API foundation", () => {
       NODE_ENV: "test",
       LOG_LEVEL: "silent",
       CORS_ORIGINS: "http://localhost:3002",
+      DATABASE_URL: "postgresql://engage_api:unused@localhost:5432/engage",
     });
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule.register(env), FixturesModule],
-    }).compile();
+    })
+      .overrideProvider(DATABASE)
+      .useValue(fakeDatabase)
+      .compile();
     app = moduleRef.createNestApplication<NestFastifyApplication>(createFastifyAdapter(env), {
       logger: false,
     });
@@ -71,7 +89,25 @@ describe("API foundation", () => {
     it("reports readiness at /health/ready", async () => {
       const res = await app.inject({ method: "GET", url: "/health/ready" });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({ status: "ok", info: { lifecycle: { status: "up" } } });
+      expect(res.json()).toMatchObject({
+        status: "ok",
+        info: { lifecycle: { status: "up" }, database: { status: "up" } },
+      });
+    });
+
+    it("reports not-ready when the database is unreachable, without leaking driver details", async () => {
+      fakeDatabase.healthy = false;
+      try {
+        const res = await app.inject({ method: "GET", url: "/health/ready" });
+        expect(res.statusCode).toBe(503);
+        expect(res.json()).toMatchObject({
+          status: "error",
+          error: { database: { status: "down", reason: "unreachable" } },
+        });
+        expect(res.body).not.toContain("10.0.0.5");
+      } finally {
+        fakeDatabase.healthy = true;
+      }
     });
   });
 
@@ -219,6 +255,11 @@ describe("API foundation", () => {
         status: "error",
         error: { lifecycle: { status: "down" } },
       });
+    });
+
+    it("closes the database pool on shutdown", async () => {
+      await app.close();
+      expect(fakeDatabase.closed).toBe(true);
     });
   });
 });

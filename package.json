@@ -14,6 +14,7 @@
     "format:check": "prettier --check .",
     "db:migrate": "cd insforge && npx -y @insforge/cli db migrations up --all",
     "db:migration:new": "cd insforge && npx -y @insforge/cli db migrations new",
+    "db:provision": "pnpm --dir packages/database provision",
     "test": "turbo run test"
   },
   "devDependencies": {

@@ -1,0 +1,48 @@
+# Database
+
+Postgres 15 on InsForge. The SQL in `insforge/migrations` is the source of truth;
+`packages/database` holds matching Drizzle definitions, and a test fails if they drift.
+
+## Roles
+
+| Role                    | Login | Bypasses RLS    | Used by                                                                                                         |
+| ----------------------- | ----- | --------------- | --------------------------------------------------------------------------------------------------------------- |
+| `postgres`              | yes   | yes (superuser) | Nobody at runtime. Only `pnpm db:provision`.                                                                    |
+| `project_admin`         | yes   | yes             | InsForge migrations (`pnpm db:migrate`).                                                                        |
+| `engage_app`            | no    | no              | Group role. Holds every table grant and is the target of every policy.                                          |
+| `engage_api`            | yes   | no              | The API and workers. Inherits `engage_app`. 40 connections max, 15 s statement timeout.                         |
+| `anon`, `authenticated` | —     | no              | InsForge's PostgREST roles. They have **no** access to Engage tables; all business access goes through the API. |
+
+The API refuses to start in production if `DATABASE_URL` connects as a role that bypasses RLS.
+
+## Tenant context
+
+Every tenant-scoped query runs inside `withTenant(db, { userId, organizationId }, fn)`.
+It opens a transaction and sets `app.user_id`, `app.org_id` and `request.jwt.claims`
+transaction-locally, so a pooled connection never carries one request's identity into another.
+Without it, policies see no user and return no rows.
+
+Policies call `SECURITY DEFINER` helpers (`engage_is_org_member`, `engage_has_org_permission`,
+`engage_business_role`, …) with a pinned `search_path`, which avoids policy recursion.
+Child tables use composite `(organization_id, id)` foreign keys, so a row can never point at
+another organization's parent.
+
+## Tables (M2)
+
+- Tenancy: `organizations`, `org_members`, `role_permissions`, `platform_admins`, `businesses`,
+  `business_members`, `locations`
+- Customers: `customers`, `consents` (append-only history) and the `consent_current` view
+- Events and audit: `audit_logs` and `domain_events` (both append-only), `outbox`, `idempotency_keys`
+
+Organizations are created only through `engage_create_organization(slug, name)`, which also makes
+the caller the owner. A trigger stops anyone from removing or demoting the last owner.
+
+## Writing migrations
+
+- Additive only on the production database (decision D5).
+- InsForge rejects any migration whose text contains `set_config`, even in a comment, and also
+  rejects transaction statements, role management, and top-level `SET role/search_path`. The local test
+  setup applies the same checks, so a bad migration fails in `pnpm test` first.
+- New tables: `enable row level security`, revoke from `public, anon, authenticated`, grant exact
+  privileges to `engage_app`, write policies `to engage_app`, add the Drizzle definition, then add
+  isolation tests.
