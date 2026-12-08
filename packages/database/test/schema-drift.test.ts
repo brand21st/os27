@@ -70,6 +70,7 @@ function normalizeType(sqlType: string): string {
     jsonb: "jsonb",
     inet: "inet",
     boolean: "bool",
+    "text[]": "_text",
   };
   return map[base] ?? base;
 }

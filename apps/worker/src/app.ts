@@ -12,7 +12,13 @@ import {
   MAINTENANCE_QUEUE,
 } from "./consumers.js";
 import type { Env } from "./env.js";
+import { AiStepRunner, OpenRouterChooser } from "./ai-steps.js";
+import { FlowEngine } from "./flow-engine.js";
+import { LogSender, MessageDispatcher } from "./messages.js";
+import { OtpDispatcher } from "./otp.js";
+import { WebPushSender } from "./push.js";
 import { OutboxRelay } from "./relay.js";
+import { httpsTransport, WebhookRunner } from "./webhooks.js";
 
 export interface WorkerApp {
   relay: OutboxRelay;
@@ -93,6 +99,52 @@ export function createWorkerApp(
     log.child({ component: "relay" }),
   );
 
+  const flowEngine = new FlowEngine(db, log.child({ component: "flows" }));
+  const messageLog = log.child({ component: "messages" });
+  const webPush =
+    env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY
+      ? new WebPushSender(
+          {
+            publicKey: env.VAPID_PUBLIC_KEY,
+            privateKey: env.VAPID_PRIVATE_KEY,
+            subject: env.VAPID_SUBJECT,
+          },
+          async (id) => {
+            await db.query("select public.engage_push_gone($1::uuid)", [id]);
+          },
+          messageLog,
+        )
+      : null;
+  const messageSender = new LogSender(messageLog);
+  const messages =
+    env.MESSAGE_SENDER === "off"
+      ? null
+      : new MessageDispatcher(db, messageSender, messageLog, {
+          publicWebUrl: env.PUBLIC_WEB_URL,
+          ...(webPush && { channels: { push: webPush } }),
+        });
+  // WhatsApp OTP codes (phase 13) go through the same WhatsApp sender as other messages.
+  const otpCodes =
+    env.MESSAGE_SENDER === "off"
+      ? null
+      : new OtpDispatcher(db, messageSender, log.child({ component: "otp" }));
+  const aiLog = log.child({ component: "ai-steps" });
+  const aiSteps = new AiStepRunner(
+    db,
+    env.OPENROUTER_API_KEY
+      ? new OpenRouterChooser(
+          env.OPENROUTER_API_KEY,
+          env.AI_STEP_MODEL,
+          env.AI_STEP_TIMEOUT_MS,
+          env.PUBLIC_WEB_URL,
+        )
+      : null,
+    aiLog,
+    { perOrgHour: env.AI_STEP_PER_ORG_HOUR },
+  );
+  const webhooks = new WebhookRunner(db, httpsTransport(), log.child({ component: "webhooks" }), {
+    timeoutMs: env.WEBHOOK_TIMEOUT_MS,
+  });
   const workers: Worker[] = [];
   let server: Server | null = null;
 
@@ -146,6 +198,18 @@ export function createWorkerApp(
     const worker = new Worker(
       MAINTENANCE_QUEUE,
       async (job) => {
+        if (job.name === "flow-messages") {
+          if (!messages) return null;
+          const codes = await otpCodes!.dispatch(env.MESSAGE_BATCH);
+          return { ...(await messages.dispatch(env.MESSAGE_BATCH)), codes };
+        }
+        if (job.name === "flow-ai-steps") return await aiSteps.run(env.AI_STEP_BATCH);
+        if (job.name === "flow-webhooks") return await webhooks.run(env.WEBHOOK_BATCH);
+        if (job.name === "flow-timers") {
+          const scheduled = await flowEngine.fireSchedules();
+          const moved = await flowEngine.processDue(env.FLOW_TIMER_BATCH);
+          return { moved, scheduled };
+        }
         if (job.name !== "refresh-recent-stats") return null;
         const { rows } = await db.query<{ n: number }>(
           "select public.engage_refresh_recent_stats() as n",
@@ -218,10 +282,41 @@ export function createWorkerApp(
         { every: env.STATS_REFRESH_MS },
         { name: "refresh-recent-stats", data: {} },
       );
+      await maintenance.upsertJobScheduler(
+        "flow-timers",
+        { every: env.FLOW_TIMER_MS },
+        { name: "flow-timers", data: {} },
+      );
+      await maintenance.upsertJobScheduler(
+        "flow-ai-steps",
+        { every: env.AI_STEP_INTERVAL_MS },
+        { name: "flow-ai-steps", data: {} },
+      );
+      await maintenance.upsertJobScheduler(
+        "flow-webhooks",
+        { every: env.WEBHOOK_INTERVAL_MS },
+        { name: "flow-webhooks", data: {} },
+      );
+      if (messages) {
+        await maintenance.upsertJobScheduler(
+          "flow-messages",
+          { every: env.MESSAGE_INTERVAL_MS },
+          { name: "flow-messages", data: {} },
+        );
+      } else {
+        await maintenance.removeJobScheduler("flow-messages");
+      }
       relay.start();
       await startHealth();
       log.info(
-        { consumers: consumers.map((c) => c.name), prefix, healthPort: env.HEALTH_PORT || null },
+        {
+          consumers: consumers.map((c) => c.name),
+          prefix,
+          healthPort: env.HEALTH_PORT || null,
+          messageSender: env.MESSAGE_SENDER,
+          webPush: !!webPush,
+          aiSteps: !!env.OPENROUTER_API_KEY,
+        },
         "worker started",
       );
     },

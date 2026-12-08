@@ -123,6 +123,12 @@ export const JoinCampaignBody = z.object({
     .array(z.enum(["marketing_email", "marketing_sms", "marketing_whatsapp", "analytics"]))
     .max(4)
     .default([]),
+  /** Invite code from a friend's referral link (phase 13 flows). Credited on a first join. */
+  ref: z
+    .string()
+    .trim()
+    .regex(/^[0-9a-f]{12}$/)
+    .optional(),
 });
 export type JoinCampaignBody = z.infer<typeof JoinCampaignBody>;
 
