@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
-import { safeNext, useAuth } from "@/lib/auth/auth-context";
+import { authReturnUrl, safeNext, takeOAuthNext, useAuth } from "@/lib/auth/auth-context";
 import { ctaClasses } from "@/lib/cta";
 import { cn } from "@/lib/utils";
 
@@ -72,17 +72,16 @@ export function AuthForm({ mode }: { mode: Mode }) {
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState<"submit" | "google" | "resend" | null>(null);
 
+  // Runs once per sign-in; the ref survives React's dev double-run of effects.
+  const forwarded = useRef(false);
   useEffect(() => {
-    if (auth.status === "signed-in") router.replace(next);
+    if (auth.status !== "signed-in" || forwarded.current) return;
+    forwarded.current = true;
+    router.replace(takeOAuthNext() ?? next);
   }, [auth.status, next, router]);
 
-  const verifyRedirect = () => {
-    if (typeof window === "undefined") return undefined;
-    const url = new URL("/login", window.location.origin);
-    url.searchParams.set("next", next);
-    url.searchParams.set("email", email.trim());
-    return url.toString();
-  };
+  // Email links must return to the exact allow-listed /login URL, so no query string.
+  const verifyRedirect = () => (typeof window === "undefined" ? undefined : authReturnUrl());
 
   const problems = {
     name: isSignup && !name.trim() ? "Enter your name." : null,

@@ -132,9 +132,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return error ? { error: message(error, "Couldn't send a new code.") } : {};
       },
       async signInWithGoogle(next) {
-        const redirectTo = `${window.location.origin}${next.startsWith("/") ? next : "/"}`;
+        // InsForge allows only exact redirect URLs, so Google always returns to /login and
+        // the login page forwards to `next` (see takeOAuthNext).
+        sessionStorage.setItem(OAUTH_NEXT_KEY, safeNext(next));
         const { error } = await getInsforge().auth.signInWithOAuth("google", {
-          redirectTo,
+          redirectTo: authReturnUrl(),
           additionalParams: { prompt: "select_account" },
         });
         return error ? { error: message(error, "Google sign-in isn't available.") } : {};
@@ -156,6 +158,24 @@ export function useAuth(): AuthValue {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error("useAuth must be used inside <AuthProvider>");
   return ctx;
+}
+
+const OAUTH_NEXT_KEY = "engage:oauth-next";
+
+/**
+ * The one URL InsForge sends people back to after Google sign-in or an email link. It must be
+ * listed exactly in InsForge's allowed redirect URLs (auth.allowed_redirect_urls).
+ */
+export function authReturnUrl(): string {
+  return `${window.location.origin}/login`;
+}
+
+/** Where to go after a Google sign-in that started on another page; read once, then cleared. */
+export function takeOAuthNext(): string | null {
+  if (typeof window === "undefined") return null;
+  const next = sessionStorage.getItem(OAUTH_NEXT_KEY);
+  sessionStorage.removeItem(OAUTH_NEXT_KEY);
+  return next ? safeNext(next) : null;
 }
 
 /** Only allow same-site relative paths as post-sign-in destinations. */
