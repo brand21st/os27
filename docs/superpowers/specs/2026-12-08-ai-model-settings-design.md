@@ -67,8 +67,9 @@ create table public.platform_ai_settings (
 );
 ```
 
-- RLS enabled. Platform admins (`engage_is_platform_admin()`) may `select` and `update`. No one
-  else has direct access. Seed the single row in the migration.
+- RLS enabled with no policies and no table grants: all access goes through `security definer`
+  functions (`engage_get_ai_settings`, `engage_update_ai_settings`, admin-only). Seed the single
+  row in the migration.
 - **Runtime read:** AI calls run as ordinary users (for example an org member planning a hunt),
   so the provider reads through a `security definer` function, `engage_ai_runtime_settings()`,
   granted to `engage_api`. It returns the models and the **encrypted** key; decryption happens
@@ -96,9 +97,10 @@ create table public.platform_ai_settings (
 
 ### API (NestJS, `apps/api/src/ai/` plus a new admin module)
 
-- **New `@PlatformAdmin()` decorator** handled by `AuthGuard`. It checks `platform_admins` for
-  the caller. Non-admins get 404, matching how inaccessible organizations already look. This is
-  the first admin route; later admin endpoints reuse it.
+- **Admin check follows the existing failed-jobs pattern** (`engage_list_failed_jobs`): admin-only
+  database functions raise `FORBIDDEN` (403) for non-admins, and endpoints that touch no table
+  (catalogue, test) check `engage_is_platform_admin()` first. *(Changed during planning from a
+  new guard with 404s, so there is one admin pattern.)*
 - **Endpoints** (`/api/v1/admin/ai-settings`, all `@PlatformAdmin()`, zod-validated like the
   others):
   - `GET /admin/ai-settings`: the three models (with whether each is stored or a fallback),
@@ -172,7 +174,8 @@ Last changed by ana@… · 2 min ago      Changes apply within 30 seconds.
   - The planner uses the new model after a save (with a stubbed fetch).
   - Removing the key falls back to env.
 - **Database:** the tenant-isolation suite covers the new table and function.
-- **Web:** a component test of the page in demo mode (dirty state, conflict message).
+- **Web:** unit tests of the page's pure logic (slot filtering, building the save body); the web
+  test setup has no DOM.
 
 ## Left to the builder
 
@@ -188,5 +191,5 @@ Last changed by ana@… · 2 min ago      Changes apply within 30 seconds.
   Removing it falls back to env.
 - Each change is recorded in `audit_logs` as a platform-level row.
 - Tests run on unsaved values; the image test costs one small generation.
-- Non-admins get 404. Concurrent saves use optimistic locking (409).
+- Non-admins get 403 `FORBIDDEN` (existing admin pattern). Concurrent saves use optimistic locking (409).
 - `generateImage` exists now, but only the test calls it.
