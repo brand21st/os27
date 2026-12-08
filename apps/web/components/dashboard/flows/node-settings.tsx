@@ -8,12 +8,14 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { StepIcon } from "./flow-icons";
 import { CATEGORY_STYLE, def, portsOf, type StepNode } from "./flow-model";
+import { CheckpointPicker, RewardPicker } from "./step-pickers";
 
 const selectClass =
   "h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50";
 
 /** Settings for the selected step, generated from its registry definition. */
 export function NodeSettings({
+  campaignId,
   node,
   readOnly,
   onChange,
@@ -21,6 +23,7 @@ export function NodeSettings({
   onDuplicate,
   onClose,
 }: {
+  campaignId: string;
   node: StepNode;
   readOnly: boolean;
   onChange: (patch: { label?: string; config?: Record<string, unknown> }) => void;
@@ -92,6 +95,7 @@ export function NodeSettings({
           d.fields.map((f) => (
             <Field
               key={f.key}
+              campaignId={campaignId}
               field={f}
               value={node.data.config[f.key]}
               issue={fieldIssue(f.key)}
@@ -157,12 +161,14 @@ export function IssueLine({ issue, onSelect }: { issue: FlowIssue; onSelect?: ()
 }
 
 function Field({
+  campaignId,
   field,
   value,
   issue,
   disabled,
   onChange,
 }: {
+  campaignId: string;
   field: ConfigField;
   value: unknown;
   issue?: FlowIssue;
@@ -250,6 +256,27 @@ function Field({
                 : parts,
             );
           }}
+        />
+      );
+      break;
+    case "reward":
+      control = (
+        <RewardPicker
+          id={id}
+          value={value}
+          invalid={invalid}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      );
+      break;
+    case "checkpoints":
+      control = (
+        <CheckpointPicker
+          campaignId={campaignId}
+          value={value}
+          disabled={disabled}
+          onChange={onChange}
         />
       );
       break;

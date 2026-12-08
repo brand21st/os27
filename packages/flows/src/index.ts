@@ -2,6 +2,7 @@ export * from "./graph.js";
 export * from "./runtime.js";
 export * from "./registry.js";
 export {
+  consentPurposes,
   createDefaultRegistry,
   defaultRegistry,
   evaluateRule,
@@ -15,3 +16,4 @@ export * from "./templates.js";
 export * from "./layout.js";
 export * from "./diff.js";
 export * from "./ai.js";
+export * from "./journey.js";

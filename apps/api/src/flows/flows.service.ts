@@ -21,6 +21,9 @@ import {
   type FlowGraph,
   type FlowIssue,
   flowTemplates,
+  type JourneyInput,
+  type JourneyView,
+  journeyView,
   starterFlow,
   validateFlow,
 } from "@engage/flows";
@@ -57,6 +60,15 @@ const invalidGraph = (issues: FlowIssue[]) =>
     details: { issues },
   });
 
+/** What `engage_my_flow_journey` returns. */
+interface JourneyRow {
+  status: JourneyInput["state"]["status"];
+  state: Omit<JourneyInput["state"], "status">;
+  graph: FlowGraph;
+  steps: JourneyInput["steps"];
+  grants: JourneyInput["grants"];
+}
+
 @Injectable()
 export class FlowsService {
   constructor(@Inject(DATABASE) private readonly database: DatabaseHandle) {}
@@ -77,6 +89,29 @@ export class FlowsService {
   validate(graph: unknown, forPublish: boolean) {
     const result = validateFlow(graph, { forPublish });
     return { ok: result.ok, issues: result.issues };
+  }
+
+  /**
+   * The signed-in participant's own journey in a campaign, as plain progress: what to do next,
+   * milestones reached and the closing message. Internal steps and the graph never leave the
+   * server. `journey` is null when the campaign has no flow or the caller hasn't joined.
+   */
+  async myJourney(user: AuthUser, campaignId: string): Promise<{ journey: JourneyView | null }> {
+    const row = await withTenant(this.database.db, { userId: user.id }, async (tx) => {
+      const r = await tx.execute<{ j: JourneyRow | null }>(
+        sql`select public.engage_my_flow_journey(${campaignId}::uuid) as j`,
+      );
+      return r.rows[0]?.j ?? null;
+    });
+    if (!row) return { journey: null };
+    return {
+      journey: journeyView({
+        graph: row.graph,
+        state: { ...row.state, status: row.status },
+        steps: row.steps,
+        grants: row.grants,
+      }),
+    };
   }
 
   async get(user: AuthUser, tenant: TenantAccess, campaignId: string): Promise<FlowView> {

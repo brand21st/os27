@@ -72,6 +72,7 @@ import {
   edgeStyle,
   isTrigger,
   newId,
+  portsOf,
   type StepNode,
   toCanvas,
   toGraph,
@@ -330,10 +331,7 @@ function Editor({
       const sel = nodes.find((n) => n.id === selectedId);
       if (sel && !position && d.category !== "trigger") {
         const sd = def(sel.data.type);
-        const ports =
-          sd?.availability === "live"
-            ? sd.ports(sd.schema.safeParse(sel.data.config).data ?? sd.schema.parse(sd.defaults))
-            : [];
+        const ports = sd?.availability === "live" && !sd.terminal ? portsOf(sel.data) : [];
         const free = ports.find(
           (p) => !edges.some((e) => e.source === sel.id && (e.sourceHandle ?? "out") === p.id),
         );
@@ -799,6 +797,7 @@ function Editor({
           selected && (
             <NodeSettings
               key={selected.id}
+              campaignId={campaignId}
               node={selected}
               readOnly={readOnly}
               onChange={updateSelected}

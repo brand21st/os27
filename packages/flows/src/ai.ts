@@ -3,6 +3,7 @@ import { FlowId, type FlowGraph } from "./graph.js";
 import { layoutGraph } from "./layout.js";
 import { defaultRegistry } from "./nodes.js";
 import type { NodeRegistry } from "./registry.js";
+import { defaultPorts } from "./validate.js";
 
 // What an AI model may see of the node library, and the only shape it may answer with.
 // The model's answer is data: it is parsed here, converted to a graph and then checked by
@@ -18,14 +19,13 @@ export function aiCatalogue(registry: NodeRegistry = defaultRegistry) {
     .all()
     .flatMap((d) => (d.availability === "live" ? [d] : []))
     .map((d) => {
-      const defaults = d.schema.parse(d.defaults);
       return {
         type: d.type,
         category: d.category,
         title: d.title,
         description: d.description,
         ...(d.trigger ? { trigger: true } : {}),
-        ...(d.terminal ? { terminal: true } : { paths: d.ports(defaults).map((p) => p.id) }),
+        ...(d.terminal ? { terminal: true } : { paths: defaultPorts(d).map((p) => p.id) }),
         defaults: d.defaults as Record<string, unknown>,
         settings: d.fields.map((f) => ({
           key: f.key,

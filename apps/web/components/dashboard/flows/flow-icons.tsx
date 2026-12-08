@@ -12,8 +12,11 @@ import {
   Gauge,
   GitBranch,
   Hourglass,
+  LockOpen,
   type LucideIcon,
   MessageCircle,
+  PartyPopper,
+  ShieldCheck,
   Sparkles,
   Store,
   Tag,
@@ -41,6 +44,9 @@ const BY_NAME: Record<string, LucideIcon> = {
   Flag,
   CircleCheck,
   CircleX,
+  ShieldCheck,
+  LockOpen,
+  PartyPopper,
 };
 
 const BY_CATEGORY: Record<NodeCategory, LucideIcon> = {

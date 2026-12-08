@@ -3,6 +3,7 @@
 import { Handle, type NodeProps, Position } from "@xyflow/react";
 import { AlertCircle, AlertTriangle, Clock } from "lucide-react";
 import { memo } from "react";
+import { useRewardOptions } from "@/lib/dashboard/flow-queries";
 import { cn } from "@/lib/utils";
 import { StepIcon } from "./flow-icons";
 import { CATEGORY_STYLE, def, isTrigger, portsOf, type StepNode } from "./flow-model";
@@ -44,7 +45,13 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
             {data.label || d?.title || data.type}
           </p>
           <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-            {data.label ? d?.title : summary(data)}
+            {data.label ? (
+              d?.title
+            ) : data.type === "reward.unlock" ? (
+              <RewardSummary rewardId={data.config.rewardId} />
+            ) : (
+              summary(data)
+            )}
           </p>
         </div>
         {errors > 0 ? (
@@ -109,9 +116,26 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
   );
 }
 
+/** The chosen reward's name, from the (cached) rewards list. */
+function RewardSummary({ rewardId }: { rewardId: unknown }) {
+  const { options } = useRewardOptions();
+  if (typeof rewardId !== "string" || !rewardId) return <>Choose a reward</>;
+  return <>{options?.find((o) => o.id === rewardId)?.name ?? "Unlock a reward"}</>;
+}
+
 function summary(data: StepNode["data"]): string {
   const c = data.config;
   switch (data.type) {
+    case "customer.consent": {
+      const d = def(data.type);
+      const field =
+        d?.availability === "live" ? d.fields.find((f) => f.key === "purpose") : undefined;
+      const option =
+        field?.kind === "select" ? field.options.find((o) => o.value === c.purpose) : undefined;
+      return `Consent: ${option?.label ?? String(c.purpose ?? "")}`;
+    }
+    case "end.thank_you":
+      return `“${String(c.title ?? "")}”`;
     case "engagement.shop_checkin":
       return `${c.count ?? 1} shop${c.count === 1 ? "" : "s"}${c.timeoutHours ? ` · within ${c.timeoutHours} h` : ""}`;
     case "reward.loyalty_points":

@@ -20,6 +20,7 @@ const facts = (over: Partial<ParticipantFacts> = {}): ParticipantFacts => ({
   uniqueCheckpoints: 0,
   uniqueBusinesses: 0,
   tags: [],
+  consents: [],
   ...over,
 });
 
@@ -40,7 +41,7 @@ const NOW = new Date("2027-01-15T10:00:00Z");
 describe("registry", () => {
   it("lists live and planned nodes, with every brief category covered", () => {
     const entries = catalogue(defaultRegistry);
-    expect(entries.filter((e) => e.availability === "live").length).toBe(13);
+    expect(entries.filter((e) => e.availability === "live").length).toBe(16);
     const categories = new Set(entries.map((e) => e.category));
     expect(categories.size).toBe(10);
     expect(entries.every((e) => e.availability === "live" || e.phase)).toBe(true);

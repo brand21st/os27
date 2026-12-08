@@ -6,11 +6,17 @@ import {
   CampaignFlowController,
   FlowAiStatusController,
   FlowNodesController,
+  MyJourneyController,
 } from "./flows.controller.js";
 import { FlowsService } from "./flows.service.js";
 
 @Module({
-  controllers: [FlowNodesController, FlowAiStatusController, CampaignFlowController],
+  controllers: [
+    FlowNodesController,
+    FlowAiStatusController,
+    MyJourneyController,
+    CampaignFlowController,
+  ],
   providers: [
     FlowsService,
     FlowAiService,

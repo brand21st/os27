@@ -352,6 +352,46 @@ describe("AI flow design", () => {
     expect(bad.status).toBe(422);
   });
 
+  it("offers the organization's active rewards for reward-unlock steps", async () => {
+    const reward = async (name: string, status: string, organizationId = org) =>
+      (
+        await admin.query<{ id: string }>(
+          `insert into public.rewards (organization_id, name, type, status)
+           values ($1, $2, 'physical_gift', $3) returning id`,
+          [organizationId, name, status],
+        )
+      ).rows[0]!.id;
+    const chai = await reward("Free masala chai", "active");
+    await reward("Secret draft gift", "draft");
+    await reward("Rival's mug", "active", otherOrg);
+
+    fake.queue.push({
+      kind: "flow",
+      summary: "Consenting visitors get a free chai and a thank-you message.",
+      nodes: [
+        { id: "join", type: "trigger.customer_registered", config: {} },
+        { id: "consent", type: "customer.consent", config: { purpose: "marketing_whatsapp" } },
+        { id: "chai", type: "reward.unlock", label: "Free chai", config: { rewardId: chai } },
+        { id: "thanks", type: "end.thank_you", config: { title: "Enjoy your chai!" } },
+        { id: "done", type: "end.completed", config: {} },
+      ],
+      edges: [
+        { source: "join", target: "consent" },
+        { source: "consent", sourcePort: "yes", target: "chai" },
+        { source: "consent", sourcePort: "no", target: "done" },
+        { source: "chai", target: "thanks" },
+      ],
+    });
+    const res = await generate({ brief: "Give a free chai to people who opt in to WhatsApp." });
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ kind: "proposal", ok: true });
+    const prompt = fake.calls.at(-1)!.messages[0]!.content;
+    expect(prompt).toContain(chai);
+    expect(prompt).toContain("Free masala chai");
+    expect(prompt).not.toContain("Secret draft gift");
+    expect(prompt).not.toContain("Rival's mug");
+  });
+
   it("needs campaigns.manage and stays inside the organization", async () => {
     const body = { brief: "A hunt across three shops." };
     const calls = fake.calls.length;

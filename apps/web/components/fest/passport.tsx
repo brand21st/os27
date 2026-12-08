@@ -16,6 +16,7 @@ import {
 } from "@/lib/fest/queries";
 import { cn } from "@/lib/utils";
 import { festError } from "./errors";
+import { JourneyCard } from "./journey-card";
 import { FestButton, FestLoading, FestNotice, FestShell } from "./shell";
 import { Stamp } from "./stamp";
 
@@ -133,6 +134,8 @@ function PassportBody({ campaign }: { campaign: FestCampaign }) {
           </div>
         )}
       </section>
+
+      <JourneyCard campaignId={campaign.id} joined={joined} />
 
       <section aria-labelledby="stamps-title" className="mt-8">
         <h2 id="stamps-title" className="font-display text-lg font-bold text-forest">

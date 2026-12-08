@@ -3,6 +3,7 @@ import {
   type FlowGraph,
   type FlowIssue,
   type NodeCategory,
+  defaultPorts,
   type NodeDefinition,
   nodePorts,
   type PortDefinition,
@@ -23,12 +24,32 @@ export type StepNode = Node<StepData, "step">;
 export const CATEGORY_STYLE: Record<NodeCategory, { dot: string; ring: string; chip: string }> = {
   trigger: { dot: "bg-violet", ring: "ring-violet/40", chip: "bg-violet-soft text-violet-deep" },
   customer: { dot: "bg-sky-500", ring: "ring-sky-500/40", chip: "bg-sky-500/10 text-sky-700" },
-  engagement: { dot: "bg-turmeric", ring: "ring-turmeric/40", chip: "bg-turmeric/10 text-turmeric-deep" },
-  condition: { dot: "bg-slate-500", ring: "ring-slate-500/40", chip: "bg-slate-500/10 text-slate-700" },
+  engagement: {
+    dot: "bg-turmeric",
+    ring: "ring-turmeric/40",
+    chip: "bg-turmeric/10 text-turmeric-deep",
+  },
+  condition: {
+    dot: "bg-slate-500",
+    ring: "ring-slate-500/40",
+    chip: "bg-slate-500/10 text-slate-700",
+  },
   reward: { dot: "bg-moss", ring: "ring-moss/40", chip: "bg-mist text-moss" },
-  communication: { dot: "bg-emerald-500", ring: "ring-emerald-500/40", chip: "bg-emerald-500/10 text-emerald-700" },
-  automation: { dot: "bg-indigo-500", ring: "ring-indigo-500/40", chip: "bg-indigo-500/10 text-indigo-700" },
-  ai: { dot: "bg-fuchsia-500", ring: "ring-fuchsia-500/40", chip: "bg-fuchsia-500/10 text-fuchsia-700" },
+  communication: {
+    dot: "bg-emerald-500",
+    ring: "ring-emerald-500/40",
+    chip: "bg-emerald-500/10 text-emerald-700",
+  },
+  automation: {
+    dot: "bg-indigo-500",
+    ring: "ring-indigo-500/40",
+    chip: "bg-indigo-500/10 text-indigo-700",
+  },
+  ai: {
+    dot: "bg-fuchsia-500",
+    ring: "ring-fuchsia-500/40",
+    chip: "bg-fuchsia-500/10 text-fuchsia-700",
+  },
   analytics: { dot: "bg-cyan-600", ring: "ring-cyan-600/40", chip: "bg-cyan-600/10 text-cyan-700" },
   end: { dot: "bg-ink", ring: "ring-ink/30", chip: "bg-ink/5 text-ink" },
 };
@@ -43,14 +64,17 @@ export function portsOf(data: Pick<StepData, "type" | "config">): PortDefinition
   const ports = nodePorts(defaultRegistry, data);
   if (ports) return ports;
   // Config is invalid right now: fall back to the defaults' ports.
-  return d.ports(d.schema.parse(d.defaults));
+  return defaultPorts(d);
 }
 
 export function isTrigger(type: string) {
   return def(type)?.category === "trigger";
 }
 
-export function toCanvas(graph: FlowGraph, issues: FlowIssue[]): { nodes: StepNode[]; edges: Edge[] } {
+export function toCanvas(
+  graph: FlowGraph,
+  issues: FlowIssue[],
+): { nodes: StepNode[]; edges: Edge[] } {
   return {
     nodes: graph.nodes.map((n) => ({
       id: n.id,
@@ -123,7 +147,9 @@ export function autoLayout(nodes: StepNode[], edges: Edge[]): StepNode[] {
     indegree.set(e.target, (indegree.get(e.target) ?? 0) + 1);
   }
   const depth = new Map<string, number>();
-  const queue = nodes.filter((n) => (indegree.get(n.id) ?? 0) === 0 && isTrigger(n.data.type)).map((n) => n.id);
+  const queue = nodes
+    .filter((n) => (indegree.get(n.id) ?? 0) === 0 && isTrigger(n.data.type))
+    .map((n) => n.id);
   queue.forEach((id) => depth.set(id, 0));
   const remaining = new Map(indegree);
   while (queue.length) {

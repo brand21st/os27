@@ -187,6 +187,13 @@ on runs, steps or tags to `engage_app` or `engage_api`.
 list of effects (`award_points`, `add_tag`, `track_conversion`, `goal_reached`); points go through
 `engage_post_points` with the key `flow:<run>:<node>`, so a replayed step never pays twice.
 
+**Phase 3** (`20261208090000_flows-phase3.sql`). `flow_reward_grants` records each reward-unlock
+step a run passed (`unlocked` with its `claim_id`, or `unavailable` with a reason); readable with
+`campaigns.manage` or `analytics.read`. `engage_flow_apply` gains the `unlock_reward` effect, which
+calls the private `engage_flow_unlock_reward` (no grants to any role). `engage_flow_run_json` adds
+the `consents` fact. `engage_my_flow_journey(campaign)` (granted to `engage_app`) returns only the
+caller's own run, pinned graph, step log and grants.
+
 ## Writing migrations
 
 - Additive only on the production database (decision D5).

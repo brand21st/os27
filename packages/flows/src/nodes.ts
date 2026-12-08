@@ -75,8 +75,7 @@ const shopCheckin = live({
     {
       key: "checkpointIds",
       label: "Only these checkpoints",
-      kind: "list",
-      placeholder: "Checkpoint id",
+      kind: "checkpoints",
       help: "Leave empty to accept any checkpoint in the campaign.",
     },
     {
@@ -535,6 +534,97 @@ const failed = live({
   }),
 });
 
+/* ------------------------------------------------------------------ phase 3 */
+
+export const consentPurposes = [
+  "marketing_email",
+  "marketing_sms",
+  "marketing_whatsapp",
+  "analytics",
+] as const;
+
+const ConsentConfig = z.object({ purpose: z.enum(consentPurposes) });
+
+const consentCheck = live({
+  type: "customer.consent",
+  category: "customer",
+  title: "Consent check",
+  description:
+    "Checks whether the customer currently allows a kind of marketing (given when they joined or later).",
+  icon: "ShieldCheck",
+  version: 1,
+  schema: ConsentConfig,
+  defaults: { purpose: "marketing_whatsapp" },
+  fields: [
+    {
+      key: "purpose",
+      label: "Consent to",
+      kind: "select",
+      options: [
+        { value: "marketing_whatsapp", label: "WhatsApp marketing" },
+        { value: "marketing_sms", label: "SMS marketing" },
+        { value: "marketing_email", label: "Email marketing" },
+        { value: "analytics", label: "Analytics" },
+      ],
+    },
+  ],
+  ports: () => YES_NO,
+  execute: (ctx: ExecContext<z.infer<typeof ConsentConfig>>) =>
+    branch(ctx.facts.consents.includes(ctx.config.purpose), { purpose: ctx.config.purpose }),
+});
+
+const UnlockConfig = z.object({
+  rewardId: z.uuid({ error: "Choose a reward." }).toLowerCase(),
+});
+
+const unlockReward = live({
+  type: "reward.unlock",
+  category: "reward",
+  title: "Unlock reward",
+  description:
+    "Gives the customer one of your rewards at no points cost. Stock, dates and per-customer limits still apply; if it isn't available the journey carries on.",
+  icon: "LockOpen",
+  version: 1,
+  schema: UnlockConfig,
+  defaults: { rewardId: "" },
+  fields: [{ key: "rewardId", label: "Reward", kind: "reward" }],
+  ports: () => OUT,
+  execute: (ctx: ExecContext<z.infer<typeof UnlockConfig>>) => ({
+    kind: "next",
+    port: "out",
+    effects: [
+      {
+        kind: "unlock_reward",
+        nodeId: ctx.nodeId,
+        rewardId: ctx.config.rewardId,
+      },
+    ],
+  }),
+});
+
+const ThankYouConfig = z.object({
+  title: z.string().trim().min(1).max(80),
+  message: z.string().trim().max(400),
+});
+
+const thankYou = live({
+  type: "end.thank_you",
+  category: "end",
+  title: "Thank-you message",
+  description: "Completes the journey and shows a closing message on the campaign page.",
+  icon: "PartyPopper",
+  version: 1,
+  terminal: true,
+  schema: ThankYouConfig,
+  defaults: { title: "You did it!", message: "Thanks for taking part." },
+  fields: [
+    { key: "title", label: "Title", kind: "text" },
+    { key: "message", label: "Message", kind: "text" },
+  ],
+  ports: () => [],
+  execute: () => ({ kind: "end", status: "completed", detail: { thankYou: true } }),
+});
+
 /* ------------------------------------------------------------------ roadmap */
 
 type Planned = Omit<PlannedNodeDefinition, "availability">;
@@ -644,14 +734,6 @@ const planned: Planned[] = [
     description: "Adds the customer to a segment.",
     icon: "Users",
     phase: 5,
-  },
-  {
-    type: "customer.consent",
-    category: "customer",
-    title: "Consent",
-    description: "Asks for marketing consent.",
-    icon: "ShieldCheck",
-    phase: 3,
   },
   // Engagement
   {
@@ -790,14 +872,6 @@ const planned: Planned[] = [
     title: "Digital voucher",
     description: "A voucher with a unique code.",
     icon: "Wallet",
-    phase: 3,
-  },
-  {
-    type: "reward.unlock",
-    category: "reward",
-    title: "Unlock reward",
-    description: "Makes a catalogue reward claimable.",
-    icon: "LockOpen",
     phase: 3,
   },
   {
@@ -957,14 +1031,6 @@ const planned: Planned[] = [
     icon: "ExternalLink",
     phase: 3,
   },
-  {
-    type: "end.thank_you",
-    category: "end",
-    title: "Thank-you page",
-    description: "Shows a closing page.",
-    icon: "PartyPopper",
-    phase: 3,
-  },
 ];
 
 export function createDefaultRegistry(): NodeRegistry {
@@ -983,6 +1049,9 @@ export function createDefaultRegistry(): NodeRegistry {
     goal,
     completed,
     failed,
+    consentCheck,
+    unlockReward,
+    thankYou,
   ]) {
     registry.register(def);
   }

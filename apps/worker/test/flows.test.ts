@@ -293,6 +293,166 @@ describe("Bathery Fest treasure hunt journey", () => {
   });
 });
 
+describe("phase 3: consent, reward unlock and thank-you", () => {
+  const node = (id: string, type: string, config: Record<string, unknown> = {}) => ({
+    id,
+    type,
+    typeVersion: 1,
+    position: { x: 0, y: 0 },
+    config,
+  });
+  const edge = (source: string, target: string, sourcePort = "out") => ({
+    id: `${source}-${sourcePort}-${target}`,
+    source,
+    sourcePort,
+    target,
+  });
+  const unlockFlow = (rewardId: string): FlowGraph => ({
+    schemaVersion: 1,
+    nodes: [
+      node("join", "trigger.customer_registered"),
+      node("consent", "customer.consent", { purpose: "marketing_whatsapp" }),
+      node("unlock", "reward.unlock", { rewardId }),
+      node("thanks", "end.thank_you", { title: "Well done!", message: "Show this at the stall." }),
+      node("plain", "end.completed"),
+    ],
+    edges: [
+      edge("join", "consent"),
+      edge("consent", "unlock", "yes"),
+      edge("consent", "plain", "no"),
+      edge("unlock", "thanks"),
+    ],
+  });
+  async function createReward(name: string, extra: Record<string, unknown> = {}) {
+    const cols = { type: "physical_gift", status: "active", per_customer_limit: 1, ...extra };
+    const keys = Object.keys(cols);
+    const { rows } = await admin.query<{ id: string }>(
+      `insert into public.rewards (organization_id, name, ${keys.join(", ")})
+       values ($1, $2, ${keys.map((_, i) => `$${i + 3}`).join(", ")}) returning id`,
+      [org, name, ...Object.values(cols)],
+    );
+    return rows[0]!.id;
+  }
+  async function joinWithConsent(name: string, campaignId: string, consents: string[]) {
+    const visitor = await createUser(name);
+    const joined = await asUser(visitor, async (tx) => {
+      const r = await tx.execute<{ participation_id: string; customer_id: string }>(
+        sql`select * from public.engage_join_campaign(${campaignId}::uuid, ${`{${consents.join(",")}}`}::text[])`,
+      );
+      return r.rows[0]!;
+    });
+    await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
+    return { visitor, ...joined };
+  }
+  const grants = async (customerId: string) =>
+    (
+      await admin.query<{
+        status: string;
+        reason: string | null;
+        claim_status: string | null;
+        points_spent: number | null;
+      }>(
+        `select g.status, g.reason, rc.status as claim_status, rc.points_spent
+         from public.flow_reward_grants g
+         join public.flow_runs r on r.id = g.run_id
+         left join public.reward_claims rc on rc.id = g.claim_id
+         where r.customer_id = $1`,
+        [customerId],
+      )
+    ).rows;
+
+  it("unlocks a free reward for consenting participants and ends on the thank-you step", async () => {
+    const reward = await createReward("Free chai", { inventory_total: 1 });
+    const hunt = await createHunt("Unlock hunt", unlockFlow(reward));
+
+    const yes = await joinWithConsent("Uma Unlock", hunt.campaignId, ["marketing_whatsapp"]);
+    expect(await runOf(yes.participation_id)).toMatchObject({ status: "completed", node: "thanks" });
+    expect(await grants(yes.customer_id)).toEqual([
+      { status: "unlocked", reason: null, claim_status: "claimed", points_spent: 0 },
+    ]);
+    const stock = await admin.query("select inventory_used from public.rewards where id = $1", [reward]);
+    expect(stock.rows).toEqual([{ inventory_used: 1 }]);
+    const claimed = await admin.query<{ metadata: Record<string, unknown> }>(
+      `select metadata from public.domain_events where type = 'reward.claimed' and customer_id = $1`,
+      [yes.customer_id],
+    );
+    expect(claimed.rows[0]!.metadata).toMatchObject({ source: "flow", nodeId: "unlock", pointsSpent: 0 });
+
+    // The participant sees their own journey, with the reward.
+    const mine = await asUser(yes.visitor, (tx) =>
+      tx.execute<{ j: { status: string; grants: unknown[] } }>(
+        sql`select public.engage_my_flow_journey(${hunt.campaignId}::uuid) as j`,
+      ),
+    );
+    expect(mine.rows[0]!.j.status).toBe("completed");
+    expect(mine.rows[0]!.j.grants).toEqual([
+      { nodeId: "unlock", rewardName: "Free chai", status: "unlocked" },
+    ]);
+
+    // Out of stock: recorded as unavailable, and the journey still finishes.
+    const late = await joinWithConsent("Leo Late", hunt.campaignId, ["marketing_whatsapp"]);
+    expect(await runOf(late.participation_id)).toMatchObject({ status: "completed", node: "thanks" });
+    expect(await grants(late.customer_id)).toEqual([
+      { status: "unavailable", reason: "out_of_stock", claim_status: null, points_spent: null },
+    ]);
+
+    // No consent: the "no" path, nothing issued.
+    const no = await joinWithConsent("Nina No", hunt.campaignId, []);
+    expect(await runOf(no.participation_id)).toMatchObject({ status: "completed", node: "plain" });
+    expect(await grants(no.customer_id)).toEqual([]);
+  });
+
+  it("fulfils points rewards at once and never issues a reward twice for one step", async () => {
+    const reward = await createReward("Bonus 40", {
+      type: "points",
+      points_amount: 40,
+      fulfilment: "automatic",
+    });
+    const hunt = await createHunt("Points unlock", unlockFlow(reward));
+    const p = await joinWithConsent("Pia Points", hunt.campaignId, ["marketing_whatsapp"]);
+    expect(await grants(p.customer_id)).toEqual([
+      { status: "unlocked", reason: null, claim_status: "redeemed", points_spent: 0 },
+    ]);
+    expect(await balance(p.customer_id)).toBe(40);
+
+    // Calling the private function again for the same run and step does nothing.
+    const run = (await runOf(p.participation_id))!;
+    await admin.query("select public.engage_flow_unlock_reward($1, $2, $3, $4, 'unlock', $5)", [
+      run.id,
+      org,
+      p.customer_id,
+      hunt.campaignId,
+      reward,
+    ]);
+    expect(await grants(p.customer_id)).toHaveLength(1);
+    expect(await balance(p.customer_id)).toBe(40);
+  });
+
+  it("records paused rewards as unavailable and keeps unlocks and journeys private", async () => {
+    const reward = await createReward("Paused gift", { status: "paused" });
+    const hunt = await createHunt("Paused unlock", unlockFlow(reward));
+    const p = await joinWithConsent("Paul Paused", hunt.campaignId, ["marketing_whatsapp"]);
+    expect(await grants(p.customer_id)).toEqual([
+      { status: "unavailable", reason: "not_active", claim_status: null, points_spent: null },
+    ]);
+    expect(
+      await pgMessage(
+        asUser(p.visitor, (tx) =>
+          tx.execute(sql`select public.engage_flow_unlock_reward(gen_random_uuid(), ${org}::uuid,
+            ${p.customer_id}::uuid, ${hunt.campaignId}::uuid, 'x', ${reward}::uuid)`),
+        ),
+      ),
+    ).toMatch(/permission denied/);
+    const other = await createUser("Olga Other");
+    const r = await asUser(other, (tx) =>
+      tx.execute<{ j: unknown }>(
+        sql`select public.engage_my_flow_journey(${hunt.campaignId}::uuid) as j`,
+      ),
+    );
+    expect(r.rows[0]!.j).toBeNull();
+  });
+});
+
 describe("reliability", () => {
   it("never applies an event twice, even when delivered concurrently", async () => {
     const hunt = await createHunt("Duplicate delivery");

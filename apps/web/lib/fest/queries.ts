@@ -1,5 +1,6 @@
 "use client";
 
+import type { JourneyView } from "@engage/flows";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth/auth-context";
 import { apiFetch } from "@/lib/dashboard/api";
@@ -104,6 +105,19 @@ export function useFestRewards(campaignId: string) {
           : `/public/campaigns/${campaignId}/rewards`,
         customer,
       ),
+  });
+}
+
+/** The signed-in visitor's progress in the campaign's journey (null without a flow). */
+export function useMyJourney(campaignId: string, joined: boolean) {
+  const { status } = useAuth();
+  return useQuery({
+    queryKey: ["fest", "journey", campaignId],
+    enabled: status === "signed-in" && joined,
+    queryFn: () =>
+      apiFetch<{ journey: JourneyView | null }>(`/me/campaigns/${campaignId}/journey`, customer),
+    // The worker moves journeys a moment after a visit is verified.
+    refetchInterval: (q) => (q.state.data?.journey?.status === "in_progress" ? 15_000 : false),
   });
 }
 

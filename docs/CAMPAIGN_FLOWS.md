@@ -1,6 +1,6 @@
 # Campaign Flow Builder — plan and design
 
-Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5) implemented on the same branch. Phases 3–5 not started.
+Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5) and Phase 3 (rewards, consent and the participant's journey, §6, 2026-12-08) implemented on the same branch. Phases 4–5 not started.
 
 This plan is based on the code as it is today (M0–M8). It extends what exists instead of rebuilding it.
 
@@ -100,7 +100,8 @@ fields, validation badges on nodes, and a top bar with save status, undo/redo, v
 
 Live (executable): Customer Registered (trigger), Shop Check-in (waits for verified visits), If / Else,
 Points Threshold, Number of Visits, Date and Time, Loyalty Points, Delay, Add Customer Tag, Conversion Event,
-Campaign Goal, Campaign Completed, Campaign Failed.
+Campaign Goal, Campaign Completed, Campaign Failed. Phase 3 adds Consent check, Unlock reward and
+Thank-you message (§6).
 
 Every other node in the brief is registered as `planned` with the phase it ships in, so the library shows the
 full roadmap without pretending those nodes run.
@@ -132,3 +133,36 @@ The AI drafts and edits flows. It never saves, publishes or touches participant 
 **Routes** (`campaigns.manage`): `POST /campaigns/:id/flow/ai/generate` (`{ brief, answers? }`)
 and `POST /campaigns/:id/flow/ai/edit` (`{ instruction, graph }`). `GET /flow-ai` reports whether
 AI is available and which model is configured.
+
+## 6. Phase 3: rewards, consent and the participant's journey
+
+Migration `20261208090000_flows-phase3.sql` (additive). New live steps:
+
+| Step              | Type               | What it does                                                                                                                                                                                                                   |
+| ----------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Consent check     | `customer.consent` | Yes / No on the customer's current consent for one purpose (`marketing_whatsapp`, `marketing_sms`, `marketing_email`, `analytics`). Facts now include `consents` (granted purposes from `consent_current`).                    |
+| Unlock reward     | `reward.unlock`    | Issues one of the organization's rewards at no points cost. Stock, dates, status and the per-customer limit still apply. If it can't be issued the step is recorded as `unavailable` with a reason and the journey carries on. |
+| Thank-you message | `end.thank_you`    | Ends the journey as completed and shows a title and message to the participant.                                                                                                                                                |
+
+**How an unlock runs.** The interpreter emits an `unlock_reward` effect; `engage_flow_apply` passes
+it to the private `engage_flow_unlock_reward`, inside the same locked transaction. That function
+locks the reward, checks it, inserts a `reward_claims` row (`points_spent` 0, a staff code, no
+token; points rewards are redeemed at once), increments `inventory_used`, records a row in
+`flow_reward_grants` keyed by run and step (so a step never issues twice) and emits
+`reward.claimed` with `source: "flow"`. The customer finds the claim and its staff code under
+"My rewards" like any other.
+
+**Participant's journey.** `GET /me/campaigns/:id/journey` returns `journeyView(…)`: the next
+step (check-in progress, deadline, or when a delay opens), milestones reached (check-ins, points,
+rewards actually unlocked, goals) and the thank-you message. Conditions, tags and analytics steps
+are never shown, and the graph itself doesn't leave the server. The campaign passport page
+(`/c/:id`) shows it as "Your journey" once the visitor has joined.
+
+**Editor.** Unlock reward has a reward picker (the organization's rewards; paused or draft ones are
+flagged). Shop check-in has a checkpoint picker for the campaign's checkpoints. The AI receives the
+organization's active rewards (id, name and type, up to 30) so it can fill in `reward.unlock`, and
+is told not to invent ids.
+
+**Not in this phase.** `trigger.qr_scan` stays planned: an anonymous scan has no customer to start a
+journey for, so QR scans keep entering journeys through verified visits (Shop check-in). Landing
+pages generated from a flow are not built; the existing passport page shows the journey instead.

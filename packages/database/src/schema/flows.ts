@@ -113,3 +113,19 @@ export const customerTags = pgTable(
   },
   (t) => [primaryKey({ columns: [t.customerId, t.tag] })],
 );
+
+// Phase 3 (20261208090000_flows-phase3.sql): rewards issued by reward-unlock steps.
+export const flowRewardGrants = pgTable(
+  "flow_reward_grants",
+  {
+    runId: uuid("run_id").notNull(),
+    nodeId: text("node_id").notNull(),
+    organizationId: uuid("organization_id").notNull(),
+    rewardId: uuid("reward_id").notNull(),
+    claimId: uuid("claim_id"),
+    status: text("status").notNull(),
+    reason: text("reason"),
+    createdAt,
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.nodeId] })],
+);

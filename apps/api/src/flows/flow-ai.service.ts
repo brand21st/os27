@@ -8,7 +8,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from "@nestjs/common";
-import { campaigns, type DatabaseHandle, withTenant } from "@engage/database";
+import { campaigns, type DatabaseHandle, rewards, withTenant } from "@engage/database";
 import {
   AI_MAX_STEPS,
   AiAnswer,
@@ -23,7 +23,7 @@ import {
   keepPositions,
   validateFlow,
 } from "@engage/flows";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import {
   AI_PROVIDER,
   type AiProvider,
@@ -53,7 +53,11 @@ interface CampaignContext {
   type: string;
   startsAt: string | null;
   endsAt: string | null;
+  /** The organization's active rewards, for reward.unlock steps. Names and types only. */
+  rewards: { id: string; name: string; type: string }[];
 }
+
+const AI_MAX_REWARDS = 30;
 
 const TOOL = {
   name: "submit_flow",
@@ -79,6 +83,10 @@ Rules:
 - No loops. At most ${AI_MAX_STEPS} steps. Step ids are short snake_case words (e.g. "welcome").
 - Prefer the simplest flow that meets the goal. Give steps short, plain labels.
 - Leave checkpointIds empty: you don't know the campaign's checkpoint ids.
+- reward.unlock needs a rewardId from the campaign's "rewards" list. Never invent an id. If the
+  list is empty or nothing fits, use reward.loyalty_points instead and say so in the summary.
+- customer.consent checks a consent the customer gave when joining; use it before marketing steps.
+- End a journey with end.thank_you when the organiser wants a closing message for participants.
 - Never invent capabilities: if the organiser asks for something no step can do (for example
   sending a WhatsApp message), build the rest and say what is missing in the summary.
 - The summary is two or three plain sentences for a non-technical organiser.
@@ -244,11 +252,11 @@ export class FlowAiService {
   ): Promise<CampaignContext> {
     // Checked before any database work so an unconfigured API answers fast.
     if (!this.ai.available) throw aiUnavailable();
-    const [row] = await withTenant(
+    const { row, offered } = await withTenant(
       this.database.db,
       { userId: user.id, organizationId: tenant.organizationId },
-      (tx) =>
-        tx
+      async (tx) => {
+        const [row] = await tx
           .select({
             name: campaigns.name,
             type: campaigns.type,
@@ -259,7 +267,19 @@ export class FlowAiService {
           .from(campaigns)
           .where(
             and(eq(campaigns.organizationId, tenant.organizationId), eq(campaigns.id, campaignId)),
-          ),
+          );
+        const offered = row
+          ? await tx
+              .select({ id: rewards.id, name: rewards.name, type: rewards.type })
+              .from(rewards)
+              .where(
+                and(eq(rewards.organizationId, tenant.organizationId), eq(rewards.status, "active")),
+              )
+              .orderBy(asc(rewards.name))
+              .limit(AI_MAX_REWARDS)
+          : [];
+        return { row, offered };
+      },
     );
     if (!row) throw new NotFoundException("Campaign not found.");
     if (row.lifecycle === "archived") {
@@ -273,6 +293,7 @@ export class FlowAiService {
       type: row.type,
       startsAt: row.startsAt?.toISOString().slice(0, 10) ?? null,
       endsAt: row.endsAt?.toISOString().slice(0, 10) ?? null,
+      rewards: offered,
     };
   }
 

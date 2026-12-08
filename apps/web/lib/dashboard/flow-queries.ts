@@ -7,10 +7,13 @@ import {
   starterFlow,
   validateFlow,
 } from "@engage/flows";
+import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspace } from "@/components/dashboard/workspace-context";
 import { ApiError, apiFetch } from "./api";
+import { demoNetworkSnapshot } from "./network-queries";
+import { useRewards } from "./reward-queries";
 
 /** Matches `FlowView` in apps/api/src/flows/flows.service.ts. */
 export interface CampaignFlow {
@@ -248,5 +251,84 @@ export function useEditFlowWithAi(id: string) {
         method: "POST",
         body: JSON.stringify(v),
       }),
+  });
+}
+
+/* ---------- pickers for step settings ---------- */
+
+export interface StepOption {
+  id: string;
+  name: string;
+  detail: string;
+  /** False when the step would be recorded as "unavailable" (paused, draft, …). */
+  usable: boolean;
+}
+
+/**
+ * Demo records use short ids ("r-coffee"); flow settings need UUIDs. This maps a demo id to a
+ * stable, valid UUID so demo drafts validate like real ones. Demo only.
+ */
+export function demoUuid(id: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (const ch of id) {
+    h1 = Math.imul(h1 ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ch.charCodeAt(0), 0x811c9dc5) >>> 0;
+  }
+  const hex = (h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0")).slice(0, 12);
+  return `00000000-0000-4000-8000-${hex}`;
+}
+
+/** The organization's rewards for the reward-unlock step (archived ones left out). */
+export function useRewardOptions() {
+  const { demo } = useMode();
+  const rewards = useRewards({ q: "", type: "all", status: "all" });
+  const options = useMemo<StepOption[] | undefined>(
+    () =>
+      rewards.data
+        ?.filter((r) => r.status !== "archived")
+        .map((r) => ({
+          id: demo ? demoUuid(r.id) : r.id,
+          name: r.name,
+          detail: r.status === "active" ? r.type.replaceAll("_", " ") : r.status,
+          usable: r.status === "active",
+        })),
+    [rewards.data, demo],
+  );
+  return { options, isPending: rewards.isPending, isError: rewards.isError };
+}
+
+interface CheckpointRow {
+  id: string;
+  name: string;
+  status: string;
+  location: { name: string };
+  business: { name: string };
+}
+
+/** The campaign's checkpoints for check-in steps. Demo mode offers its places. */
+export function useCheckpointOptions(campaignId: string) {
+  const { demo, orgKey, orgId } = useMode();
+  return useQuery({
+    queryKey: ["campaign-checkpoints", orgKey, campaignId],
+    queryFn: async (): Promise<StepOption[]> => {
+      if (demo) {
+        return demoNetworkSnapshot(orgId)
+          .locations.filter((l) => l.campaigns.some((c) => c.id === campaignId))
+          .map((l) => ({
+            id: demoUuid(l.id),
+            name: l.name,
+            detail: l.businessName,
+            usable: l.status === "active",
+          }));
+      }
+      const r = await apiFetch<{ items: CheckpointRow[] }>(`/campaigns/${campaignId}/checkpoints`);
+      return r.items.map((c) => ({
+        id: c.id,
+        name: c.name,
+        detail: `${c.business.name} · ${c.location.name}`,
+        usable: c.status === "active",
+      }));
+    },
   });
 }

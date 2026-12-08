@@ -169,7 +169,7 @@ describe("campaign flows", () => {
     const res = await call("GET", "/flow-nodes", { as: "organizer" });
     expect(res.status).toBe(200);
     const live = res.json.nodes.filter((n: { availability: string }) => n.availability === "live");
-    expect(live.length).toBe(13);
+    expect(live.length).toBe(16);
     expect(res.json.nodes.find((n: { type: string }) => n.type === "communication.whatsapp")).toMatchObject({
       availability: "planned",
       phase: 4,
@@ -275,6 +275,15 @@ describe("campaign flows", () => {
       [org],
     );
     expect(events.rows.map((r) => r.type)).toContain("campaign_flow.published");
+  });
+
+  it("shows participants only their own journey", async () => {
+    // Organizer hasn't joined: no journey. (The worker tests cover a running journey.)
+    const mine = await call("GET", `/me/campaigns/${campaignId}/journey`, { as: "organizer" });
+    expect(mine.status).toBe(200);
+    expect(mine.json).toEqual({ journey: null });
+    expect((await call("GET", `/me/campaigns/${campaignId}/journey`)).status).toBe(401);
+    expect((await call("GET", "/me/campaigns/not-a-uuid/journey", { as: "organizer" })).status).toBe(404);
   });
 
   it("validates without saving", async () => {

@@ -56,6 +56,15 @@ export function nodePorts(
   return parsed.success ? def.ports(parsed.data) : null;
 }
 
+/**
+ * Ports a step has with its default settings. Defaults may be deliberately incomplete (e.g. no
+ * reward chosen yet), so they are used as they are when they don't pass the schema.
+ */
+export function defaultPorts(def: LiveNodeDefinition): PortDefinition[] {
+  const parsed = def.schema.safeParse(def.defaults);
+  return def.ports((parsed.success ? parsed.data : def.defaults) as never);
+}
+
 export function validateFlow(input: unknown, options: ValidateOptions = {}): ValidationResult {
   const registry = options.registry ?? defaultRegistry;
   const issues: FlowIssue[] = [];

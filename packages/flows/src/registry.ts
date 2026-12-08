@@ -42,7 +42,11 @@ export type ConfigField =
     }
   | { key: string; label: string; kind: "datetime"; help?: string }
   | { key: string; label: string; kind: "list"; placeholder?: string; help?: string }
-  | { key: string; label: string; kind: "rules"; help?: string };
+  | { key: string; label: string; kind: "rules"; help?: string }
+  /** One of the organization's rewards (the editor shows a picker). */
+  | { key: string; label: string; kind: "reward"; help?: string }
+  /** Checkpoints of this campaign (the editor shows a multi-select). */
+  | { key: string; label: string; kind: "checkpoints"; help?: string };
 
 export interface PortDefinition {
   id: string;

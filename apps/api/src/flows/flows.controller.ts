@@ -39,6 +39,22 @@ export class FlowNodesController {
   }
 }
 
+/** Participant route: signed in, no organization header. */
+@ApiTags("flows")
+@ApiBearerAuth()
+@Controller("me/campaigns/:id/journey")
+export class MyJourneyController {
+  constructor(private readonly flows: FlowsService) {}
+
+  @Get()
+  @ApiOperation({
+    summary: "The caller's progress in a campaign's journey: next step, milestones, closing message.",
+  })
+  get(@CurrentUser() user: AuthUser, @UuidParam("id") id: string) {
+    return this.flows.myJourney(user, id);
+  }
+}
+
 @ApiTags("flows")
 @ApiBearerAuth()
 @Controller("flow-ai")

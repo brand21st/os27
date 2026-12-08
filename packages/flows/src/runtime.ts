@@ -28,6 +28,8 @@ export interface ParticipantFacts {
   uniqueBusinesses: number;
   /** The customer's tags. */
   tags: string[];
+  /** Consent purposes the customer has currently granted (e.g. `marketing_whatsapp`). */
+  consents: string[];
 }
 
 export type WaitState =
@@ -65,7 +67,9 @@ export type FlowEffect =
   | { kind: "award_points"; nodeId: string; points: number; label: string }
   | { kind: "add_tag"; nodeId: string; tag: string }
   | { kind: "track_conversion"; nodeId: string; name: string; value: number | null }
-  | { kind: "goal_reached"; nodeId: string; name: string };
+  | { kind: "goal_reached"; nodeId: string; name: string }
+  /** Issues an existing reward at no points cost, if it is available (checked in the database). */
+  | { kind: "unlock_reward"; nodeId: string; rewardId: string };
 
 export type StepOutcome = "entered" | "passed" | "waiting" | "resumed" | "completed" | "failed";
 
