@@ -96,6 +96,11 @@ describe("apiFetch request", () => {
     await apiFetch("/redemptions", { method: "POST", headers: { "Idempotency-Key": "k-1" } });
     expect(call().headers["Idempotency-Key"]).toBe("k-1");
   });
+
+  it("resolves 204 No Content without parsing a body", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    await expect(apiFetch("/members/u-1", { method: "DELETE" })).resolves.toBeUndefined();
+  });
 });
 
 describe("apiFetch errors", () => {

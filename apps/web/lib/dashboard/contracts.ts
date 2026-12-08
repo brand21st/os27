@@ -1223,8 +1223,14 @@ export interface CustomerSummary {
   lastActiveAt: string;
   /** new = first seen in the last 7 days; lapsed = nothing in the last 21 days. */
   activity: CustomerActivity;
-  /** null when the customer has never earned or spent points. */
-  loyalty: { tierId: LoyaltyTierId; tierName: string; balance: number; earned: number } | null;
+  /** null when the customer has never earned or spent points. Tier fields stay null until the
+   * organisation runs a loyalty programme. */
+  loyalty: {
+    tierId: LoyaltyTierId | null;
+    tierName: string | null;
+    balance: number;
+    earned: number;
+  } | null;
   counts: { verifiedActions: number; rewardsClaimed: number; couponsRedeemed: number };
   /** Current marketing consent per channel. */
   consent: Record<ConsentChannel, boolean>;

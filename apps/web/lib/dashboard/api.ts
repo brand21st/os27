@@ -105,6 +105,8 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
       body.error?.requestId ?? res.headers.get("x-request-id") ?? undefined,
     );
   }
+  // 204 No Content (deletes) has no body to parse.
+  if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
 

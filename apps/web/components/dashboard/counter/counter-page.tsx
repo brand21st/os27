@@ -269,7 +269,7 @@ function CheckIn({ locationId }: { locationId: string }) {
       <CodeForm
         id="member-code"
         label="Member code"
-        placeholder="M-XXXXX"
+        placeholder="M-XXXXXX"
         pending={lookup.isPending}
         value={code}
         setValue={(v) => {
@@ -326,7 +326,9 @@ function CheckIn({ locationId }: { locationId: string }) {
             <Button
               disabled={!can.allowed || checkIn.isPending}
               title={can.reason}
-              onClick={() => checkIn.mutate({ customerId: c.id, locationId })}
+              onClick={() =>
+                checkIn.mutate({ customerId: c.id, memberCode: c.memberCode, locationId })
+              }
             >
               <UserCheck /> {checkIn.isPending ? "Checking in…" : "Check in"}
             </Button>

@@ -16,11 +16,11 @@ import {
 } from "./demo-counter";
 
 /*
- * Proposed API (M5). All need redemptions.verify at the location's business; the API checks the
- * staff member belongs there and records who did what.
- *   GET  /counter/visits?locationId           POST /counter/visits/:id/decision { decision, reason }
- *   GET  /counter/members/:code?locationId    POST /counter/check-ins { customerId, locationId }
- *   GET  /counter/pickups/:code?locationId    POST /counter/pickups/:code/redeem { locationId }
+ * API. All need redemptions.verify at the location's business; the API checks the staff member
+ * works there and records who did what.
+ *   GET  /counter/visits?locationId           POST /visit-claims/:id/(confirm|reject) { reason }
+ *   GET  /counter/members/:code?locationId    POST /counter/check-ins { code, locationId }
+ *   GET  /redemptions/lookup?code&locationId  POST /redemptions { staffCode, locationId }
  *   GET  /counter/activity?locationId
  * Redeeming is atomic and idempotent per claim, so a code can't be accepted twice.
  */
@@ -116,12 +116,14 @@ export function useCheckIn() {
   const { demo, orgId } = useMode();
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: (v: { customerId: string; locationId: string }) =>
+    mutationFn: (v: { customerId: string; memberCode: string; locationId: string }) =>
       demo
         ? demoCall(() => checkInDemo(orgId, v.customerId, v.locationId))
         : apiFetch<{ label: string }>("/counter/check-ins", {
             method: "POST",
-            body: JSON.stringify(v),
+            // The API checks the member code again, so staff can only check in who they looked up.
+            body: JSON.stringify({ code: v.memberCode, locationId: v.locationId }),
+            headers: { "Idempotency-Key": crypto.randomUUID() },
           }),
     onSuccess: (r) => {
       invalidate("customers", "customer");
