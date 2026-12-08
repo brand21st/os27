@@ -116,7 +116,7 @@ export function FestivalConsole() {
         <PageHeader title="Festival workspace" />
         <EmptyState title="The festival workspace shows live data only">
           Exit demo mode and sign in to an organisation with a festival passport, or set up the
-          Bathery Fest sample from a new organisation.
+          sample festival from a new organisation.
         </EmptyState>
       </div>
     );
