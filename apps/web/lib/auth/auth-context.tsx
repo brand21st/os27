@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { clearStoredSession, endSession, startSession } from "@/lib/dashboard/api";
 import { getInsforge, insforgeConfigured } from "@/lib/insforge";
 
 export interface SignedInUser {
@@ -75,6 +76,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const u = data?.user as SdkUser | null | undefined;
     setUser(u ? toUser(u) : null);
     setStatus(u ? "signed-in" : "signed-out");
+    // Record this device's sign-in with the API (no-op if it already has a live session).
+    if (u) void startSession();
   }, []);
 
   useEffect(() => {
@@ -83,6 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queueMicrotask(() => void load());
     const off = getInsforge().auth.onAuthStateChange((event) => {
       if (event === "signedOut") {
+        clearStoredSession();
         setUser(null);
         setStatus("signed-out");
         qc.removeQueries();
@@ -104,6 +108,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(toUser(data.user as SdkUser));
         setStatus("signed-in");
         qc.removeQueries();
+        void startSession();
         return {};
       },
       async signUp(name, email, password, redirectTo) {
@@ -142,6 +147,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return error ? { error: message(error, "Google sign-in isn't available.") } : {};
       },
       async signOut() {
+        // End the session on the API first, while the access token is still valid.
+        await endSession();
         await getInsforge().auth.signOut();
         setUser(null);
         setStatus("signed-out");

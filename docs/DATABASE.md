@@ -214,6 +214,16 @@ caller's own run, pinned graph, step log and grants.
 
 **Phase 13** (`20261217090000_flows-phase13.sql`). New tables `flow_otp_codes` (per participation and step: E.164 number, template, salt and SHA-256 hash of the code, the plain code only until the worker claims it, status, attempts, expiry and delivery outcome; one pending code at a time), `flow_contest_entries` (one entry per participation and step, `shortlisted`, `place` `place1`-`place5`, who judged it), `flow_contest_results` (one announcement per campaign and step), `flow_referral_codes` (one 12-hex code per participation and step) and `flow_referrals` (each friend counted once). `engage_app` can't read OTP or referral codes; it reads entries and referrals with `customers.read` and announcements with `campaigns.read`. Participant functions `engage_flow_otp_request` (3 codes per step, a minute apart), `engage_flow_otp_verify` (saves the verified number on the customer, emits `flow.otp_checked`), `engage_flow_contest_enter`, `engage_flow_referral_link` and `engage_flow_referral_credit` (only within 10 minutes of the friend joining, never self) are granted to `engage_app` for the caller's own participation; organiser functions `engage_flow_contest_judge` and `engage_flow_contest_announce` check `campaigns.manage` (and `customers.read` to judge). `engage_flow_claim_otps` (clears each plain code as it hands it out, and forgets unusable ones) and `engage_flow_otp_delivered` are granted to `engage_worker`. `engage_flow_insights` adds `otp`, `contests` and `referrals`.
 
+## Sign-in sessions
+
+`user_sessions` (migration `20261220120000_user-sessions`) has one row per device sign-in:
+user agent, IP, `created_at`, `last_seen_at`, and `ended_at` + `end_reason`
+(`signed_out`, `revoked`, `revoked_others`). Row-level security limits every read and write to
+the signed-in user's own rows (`engage_current_user_id()`); a session can be ended but never
+reopened, and the API role can only update `last_seen_at`, `ended_at` and `end_reason`.
+InsForge's `anon` and `authenticated` roles have no access. How the API uses it is in
+[API.md](API.md#sign-in-sessions).
+
 ## Writing migrations
 
 - Additive only on the production database (decision D5).

@@ -51,6 +51,7 @@ import { Panel } from "../overview/panels";
 import { DemoBadge, PageHeader, QueryErrorState } from "../states";
 import { useWorkspace } from "../workspace-context";
 import { AuditTarget } from "./audit-shared";
+import { SessionsPanel } from "./sessions-panel";
 
 const TYPE_LABEL: Record<OrganizationSettings["type"], string> = {
   business: "Business",
@@ -426,6 +427,7 @@ function Security({ s, now }: { s: OrganizationSettings; now: number }) {
   return (
     <div className="grid items-start gap-3 lg:grid-cols-3">
       <div className="space-y-3 lg:col-span-2">
+        <SessionsPanel now={now} />
         <DomainsPanel key={s.security.allowedEmailDomains.join()} s={s} />
         <RecentActivity now={now} />
       </div>

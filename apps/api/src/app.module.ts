@@ -16,6 +16,7 @@ import { AnalyticsModule } from "./analytics/analytics.module.js";
 import { RewardsModule } from "./rewards/rewards.module.js";
 import { PushModule } from "./push/push.module.js";
 import { SegmentsModule } from "./segments/segments.module.js";
+import { SessionsModule } from "./sessions/sessions.module.js";
 import { TreasureHuntsModule } from "./treasure-hunts/treasure-hunts.module.js";
 
 @Module({})
@@ -66,6 +67,7 @@ export class AppModule {
         }),
         DatabaseModule,
         AuthModule,
+        SessionsModule,
         HealthModule,
         OrganizationsModule,
         BusinessesModule,
