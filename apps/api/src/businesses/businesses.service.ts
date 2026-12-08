@@ -30,6 +30,7 @@ import type {
   UpdateBusinessMemberBody,
   UpdateLocationBody,
 } from "./businesses.schemas.js";
+import { businessActivity, locationActivity } from "./place-activity.js";
 
 type BusinessStatus = (typeof businesses.$inferSelect)["status"];
 
@@ -154,6 +155,14 @@ export class BusinessesService {
 
   async get(user: AuthUser, tenant: TenantAccess, id: string): Promise<BusinessView> {
     return this.tx(user, tenant, (tx) => this.find(tx, tenant, id));
+  }
+
+  /** Rewards, coupons and customers across the business's locations. */
+  async activity(user: AuthUser, tenant: TenantAccess, id: string) {
+    return this.tx(user, tenant, async (tx) => {
+      await this.find(tx, tenant, id);
+      return businessActivity(tx, tenant.organizationId, id);
+    });
   }
 
   async create(user: AuthUser, tenant: TenantAccess, meta: RequestMeta, body: CreateBusinessBody) {
@@ -372,6 +381,14 @@ export class BusinessesService {
 
   async getLocation(user: AuthUser, tenant: TenantAccess, id: string) {
     return this.tx(user, tenant, (tx) => this.findLocation(tx, tenant, id));
+  }
+
+  /** QR codes, pickup rewards, recent pickups and coupon uses, and customers at one location. */
+  async locationActivity(user: AuthUser, tenant: TenantAccess, id: string) {
+    return this.tx(user, tenant, async (tx) => {
+      await this.findLocation(tx, tenant, id);
+      return locationActivity(tx, tenant.organizationId, id);
+    });
   }
 
   async createLocation(

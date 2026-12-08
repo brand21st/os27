@@ -69,7 +69,7 @@ function EventList({
     key: string;
     what: { href: string; name: string };
     detail?: string;
-    customer: { id: string; label: string };
+    customer: { id: string; label: string } | null;
     at: string;
   }[];
 }) {
@@ -91,12 +91,16 @@ function EventList({
                   </Link>
                   {i.detail && <span className="text-xs text-muted-foreground"> · {i.detail}</span>}
                 </span>
-                <Link
-                  href={`/dashboard/customers/${i.customer.id}`}
-                  className="shrink-0 text-xs hover:underline"
-                >
-                  {i.customer.label}
-                </Link>
+                {i.customer ? (
+                  <Link
+                    href={`/dashboard/customers/${i.customer.id}`}
+                    className="shrink-0 text-xs hover:underline"
+                  >
+                    {i.customer.label}
+                  </Link>
+                ) : (
+                  <span className="shrink-0 text-xs text-muted-foreground">No member code</span>
+                )}
                 <span className="w-20 shrink-0 text-right text-xs text-muted-foreground">
                   {relativeTime(i.at, now)}
                 </span>

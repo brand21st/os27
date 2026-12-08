@@ -1325,7 +1325,8 @@ export interface LocationActivity {
     items: {
       coupon: { id: string; name: string };
       code: string;
-      customer: { id: string; label: string };
+      /** null when a single-use code was taken without a member code. */
+      customer: { id: string; label: string } | null;
       redeemedAt: string;
     }[];
   };

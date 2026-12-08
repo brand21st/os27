@@ -29,7 +29,7 @@ export const LIVE_WRITES = {
   challenges: { live: false, milestone: "Later" },
   leaderboards: { live: false, milestone: "M6" },
   gamification: { live: false, milestone: "Later" },
-  sponsors: { live: false, milestone: "M6" },
+  sponsors: { live: true, milestone: "M6" },
   intelligence: { live: false, milestone: "Later" },
   automations: { live: false, milestone: "Later" },
   experiments: { live: false, milestone: "Later" },

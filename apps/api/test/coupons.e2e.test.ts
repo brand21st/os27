@@ -620,3 +620,65 @@ describe("reporting", () => {
     expect(res.json.error.code).toBe("FEATURE_NOT_AVAILABLE");
   });
 });
+
+describe("location and business activity", () => {
+  it("rolls up QR codes, coupon uses and customers at a location", async () => {
+    const res = await call("GET", `/locations/${tea}/activity`, { as: "owner", org });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    const a = res.json;
+    expect(a.qrCodes.map((q: { name: string }) => q.name)).toContain("Chai counter");
+    expect(a.checkpoints).toEqual([]);
+    expect(a.couponUses.total).toBeGreaterThan(0);
+    expect(a.couponUses.items.length).toBeLessThanOrEqual(10);
+    expect(a.couponUses.items.map((u: { coupon: { name: string } }) => u.coupon.name)).toContain(
+      "₹50 off chai",
+    );
+    const asha = await customerId("asha");
+    const seen = a.customers.top.find((c: { id: string }) => c.id === asha.id);
+    expect(seen).toBeTruthy();
+    expect(seen.label).not.toBe("Asha Menon"); // masked
+    expect(seen.visits).toBeGreaterThan(0);
+    expect(a.customers.total).toBeGreaterThanOrEqual(a.customers.top.length);
+
+    // The other stall has its own QR code and none of the chai uses.
+    const other = await call("GET", `/locations/${books}/activity`, { as: "owner", org });
+    expect(other.json.qrCodes.map((q: { name: string }) => q.name)).toEqual(["Book counter"]);
+    expect(
+      other.json.couponUses.items.every(
+        (u: { coupon: { name: string } }) => u.coupon.name !== "₹50 off chai",
+      ),
+    ).toBe(true);
+  });
+
+  it("lists the coupons valid at a business", async () => {
+    const chai = await call("GET", `/businesses/${teaBiz}/activity`, { as: "owner", org });
+    expect(chai.status, JSON.stringify(chai.json)).toBe(200);
+    const scopes = Object.fromEntries(
+      chai.json.coupons.map((c: { name: string; scope: string }) => [c.name, c.scope]),
+    );
+    expect(scopes["₹50 off chai"]).toBe("business");
+    expect(scopes["Fair week 10%"]).toBe("all");
+    expect(chai.json.customers.total).toBeGreaterThan(0);
+
+    const nook = await call("GET", `/businesses/${booksBiz}/activity`, { as: "owner", org });
+    const names = nook.json.coupons.map((c: { name: string }) => c.name);
+    expect(names).toContain("Fair week 10%");
+    expect(names).not.toContain("₹50 off chai");
+  });
+
+  it("shows business staff only their own places", async () => {
+    const own = await call("GET", `/locations/${tea}/activity`, { as: "clerk", org });
+    expect(own.status, JSON.stringify(own.json)).toBe(200);
+    // Staff can't read coupons, so the coupon list holds only what row-level security allows.
+    expect(own.json.qrCodes.length).toBeGreaterThan(0);
+    expect((await call("GET", `/locations/${books}/activity`, { as: "clerk", org })).status).toBe(
+      404,
+    );
+    expect(
+      (await call("GET", `/businesses/${booksBiz}/activity`, { as: "clerk", org })).status,
+    ).toBe(404);
+    expect((await call("GET", `/locations/${tea}/activity`, { as: "rival", org })).status).toBe(
+      404,
+    );
+  });
+});

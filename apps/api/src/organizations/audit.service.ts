@@ -36,6 +36,8 @@ const CATEGORY_OF: Record<string, string> = {
   reward_claim: "rewards",
   loyalty: "rewards",
   coupon: "rewards",
+  sponsor: "sponsors",
+  sponsor_package: "sponsors",
   points: "customers",
   customer: "customers",
   consent: "customers",
@@ -59,6 +61,8 @@ const TARGET_LABEL: Record<string, string> = {
   reward: "Reward",
   reward_claim: "Reward claim",
   coupon: "Coupon",
+  sponsor: "Sponsor",
+  sponsor_package: "Sponsorship package",
   visit_claim: "Visit request",
   invitation: "Invitation",
   user: "Team member",
@@ -279,6 +283,24 @@ export function summarize(
       return `Ended the coupon ${name}`;
     case "coupon.codes_issued":
       return `Added ${Number(m.quantity ?? 0).toLocaleString("en-IN")} codes to ${name}`;
+    case "sponsor.created":
+      return `Added the sponsor ${name}`;
+    case "sponsor.updated":
+      return `Updated the sponsor ${name}`;
+    case "sponsor.active":
+      return `Marked ${name} as active`;
+    case "sponsor.prospect":
+      return `Marked ${name} as a prospect`;
+    case "sponsor.ended":
+      return `Marked ${name} as ended`;
+    case "sponsor.deleted":
+      return `Deleted the prospect ${name}`;
+    case "sponsor_package.created":
+      return `Created the sponsorship package ${name}`;
+    case "sponsor_package.updated":
+      return `Updated the sponsorship package ${name}`;
+    case "sponsor_package.deleted":
+      return `Deleted the sponsorship package ${name}`;
     case "points.adjusted":
       return `Adjusted ${name}'s points`;
     default: {

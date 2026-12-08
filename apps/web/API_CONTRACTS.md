@@ -4,13 +4,13 @@ Every call the web app makes goes through `apiFetch` (`lib/dashboard/api.ts`) to
 This file records how those calls line up with the NestJS routes in `apps/api/src` as of
 2026-12-08. It's checked by comparing every `apiFetch` path with every controller route.
 
-**Summary:** 80 calls hit routes the API serves today. 68 calls are proposed contracts for
+**Summary:** 85 calls hit routes the API serves today. 63 calls are proposed contracts for
 modules the API hasn't built yet; those pages show the "not available yet" error state in live
 mode and work in demo mode. Demo mode never calls the API.
 
 Settings, Team, Customers, the Counter, Businesses, Locations, Smart QR codes, Campaigns,
-Rewards, Loyalty and Coupons are fully live: reads and writes go to the API (`LIVE_WRITES` in
-`lib/dashboard/capabilities.ts`).
+Rewards, Loyalty, Coupons and Sponsors are fully live: reads and writes go to the API
+(`LIVE_WRITES` in `lib/dashboard/capabilities.ts`).
 
 ## The spec's required endpoints
 
@@ -24,7 +24,7 @@ Rewards, Loyalty and Coupons are fully live: reads and writes go to the API (`LI
 | `GET /rewards`                      | ✅ served                                    | Rewards         |
 | `GET /businesses`                   | ✅ served                                    | Businesses      |
 | `GET /locations`                    | ✅ served                                    | Locations       |
-| `GET /sponsors`                     | ❌ proposed                                  | Sponsors        |
+| `GET /sponsors`                     | ✅ served                                    | Sponsors        |
 | `GET /intelligence/recommendations` | ❌ proposed                                  | AI Intelligence |
 | `GET /automations`                  | ❌ proposed as `/automations/workflows`      | Automations     |
 | `GET /experiments`                  | ❌ proposed                                  | A/B Experiments |
@@ -76,6 +76,21 @@ the existing route.
   job writes `expiry` entries. Customers return `loyalty.tierId`/`tierName` as null when the
   organisation has no programme. `counts.couponsRedeemed` counts the customer's coupon uses.
 
+- **Location and business activity:** `GET /locations/:id/activity` and
+  `GET /businesses/:id/activity` roll up QR codes, pickup rewards, recent pickups and coupon
+  uses, and the customers seen there (visits, check-ins, pickups and coupon uses each count).
+  Each list holds only what the caller may read. `checkpoints` is empty until treasure hunts
+  ship. A coupon use's `customer` is null when a single-use code was taken without a member code.
+- **Sponsors:** need the new `sponsors.read`/`sponsors.manage` permissions (owners, admins and
+  festival admins). Business staff and the Sponsor role get 403; the Sponsor role keeps the
+  aggregate `GET /analytics/sponsor-report`. An active sponsor takes one of its package's slots
+  (`PACKAGE_FULL`, 409), packages can't drop below their active sponsors
+  (`PACKAGE_SLOTS_IN_USE`) and only prospects can be deleted (`SPONSOR_NOT_PROSPECT`). The
+  report withholds people, claims, redemptions and participants under 5 (the same threshold as
+  the analytics sponsor report). Placement views aren't tracked yet, so `impressions` is null
+  and reported as unavailable rather than estimated. Funded rewards are sponsor rewards whose
+  sponsor field matches the sponsor's name.
+
 ## API routes the dashboard doesn't call
 
 - Customer-side routes used by the festival app and the player app: `/me/*`, `/public/campaigns/:id/rewards`,
@@ -102,6 +117,4 @@ Calls with no API route yet, from the query hooks named in the first column.
 | integration  | `GET /api-keys`<br>`GET /webhooks/:id`<br>`GET /webhooks/:id/deliveries`<br>`POST /webhooks/:id/deliveries`                                                                                                                                                                                                             |
 | intelligence | `GET /intelligence/answers`<br>`POST /intelligence/answers/:id/proposal`<br>`POST /intelligence/ask`<br>`GET /intelligence/growth-plan`<br>`GET /intelligence/recommendations`<br>`POST /intelligence/recommendations/:id/decision`<br>`GET /intelligence/summary`                                                      |
 | leaderboard  | `GET /leaderboards`                                                                                                                                                                                                                                                                                                     |
-| place        | `GET /businesses/:id/activity`<br>`GET /locations/:id/activity`                                                                                                                                                                                                                                                         |
 | play         | `POST /public/actions/verify`<br>`POST /public/campaigns/:id/join`<br>`GET /public/campaigns/:id/leaderboard`<br>`GET /public/campaigns/:id/me`<br>`POST /public/campaigns/:id/reward-claim`                                                                                                                            |
-| sponsor      | `GET /sponsor-packages`<br>`DELETE /sponsor-packages/:id`<br>`GET /sponsors`                                                                                                                                                                                                                                            |
