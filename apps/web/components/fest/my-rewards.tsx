@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth/auth-context";
+import { pushSupported, usePushConfig, usePushStatus, useSetPush } from "@/lib/fest/push";
 import { useMyClaims, useMyWallets, useRotateClaimToken, type FestClaim } from "@/lib/fest/queries";
 import { festError } from "./errors";
 import { FestButton, FestLinkButton, FestLoading, FestNotice, FestShell } from "./shell";
@@ -82,6 +83,13 @@ export function MyRewards() {
           </ul>
         )}
       </section>
+
+      <Notifications
+        organizations={wallets.data.items.map((w) => ({
+          id: w.organizationId,
+          name: w.organizationName,
+        }))}
+      />
 
       <section aria-labelledby="ready" className="mt-8">
         <h2 id="ready" className="font-display text-lg font-bold text-forest">
@@ -167,5 +175,65 @@ function ReadyClaim({ claim }: { claim: FestClaim }) {
         </p>
       ) : null}
     </li>
+  );
+}
+
+/**
+ * Notifications per organization, off until the customer turns them on. Hidden when this
+ * browser can't do web push or the platform has no push keys.
+ */
+function Notifications({ organizations }: { organizations: { id: string; name: string }[] }) {
+  const config = usePushConfig();
+  const available = pushSupported() && config.data?.available === true;
+  const status = usePushStatus(available);
+  const setPush = useSetPush(config.data?.publicKey ?? null);
+  if (!available || organizations.length === 0) return null;
+  const on = new Set(status.data ?? []);
+  return (
+    <section aria-labelledby="notifications" className="mt-8">
+      <h2 id="notifications" className="font-display text-lg font-bold text-forest">
+        Notifications
+      </h2>
+      <p className="mt-1 text-sm text-forest-ink/70">
+        Get updates on this device about your passports. Turn them off here or from any
+        notification.
+      </p>
+      <ul className="mt-3 space-y-2">
+        {organizations.map((o) => {
+          const checked = on.has(o.id);
+          const busy = setPush.isPending && setPush.variables?.organizationId === o.id;
+          return (
+            <li
+              key={o.id}
+              className="flex items-center justify-between gap-3 rounded-2xl border border-forest/15 px-4 py-3"
+            >
+              <span className="truncate text-sm">{o.name}</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={checked}
+                aria-label={`Notifications from ${o.name}`}
+                disabled={status.isPending || busy}
+                onClick={() => setPush.mutate({ organizationId: o.id, on: !checked })}
+                className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
+                  checked ? "bg-forest" : "bg-forest/20"
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow transition-transform ${
+                    checked ? "translate-x-5" : ""
+                  }`}
+                />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {setPush.isError ? (
+        <p className="mt-2 text-sm text-red-700" role="alert">
+          {setPush.error instanceof Error ? setPush.error.message : "Something went wrong."}
+        </p>
+      ) : null}
+    </section>
   );
 }

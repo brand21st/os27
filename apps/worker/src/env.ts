@@ -35,6 +35,58 @@ export const envSchema = z.object({
   CONSUMER_CONCURRENCY: int(1, 50, 5),
   /** Scheduled roll-up of today's and yesterday's aggregates (QR scans have no events). */
   STATS_REFRESH_MS: int(10_000, 86_400_000, 300_000),
+  /** How often due flow timers (delays, check-in deadlines) are fired. */
+  FLOW_TIMER_MS: int(1000, 3_600_000, 15_000),
+  FLOW_TIMER_BATCH: int(1, 500, 100),
+  /**
+   * Who delivers flow messages. "log" writes a line per message and delivers nothing (the only
+   * sender until a provider is configured; WhatsApp OTP codes use it too); "off" leaves messages
+   * and codes queued.
+   */
+  MESSAGE_SENDER: z.enum(["log", "off"]).default("log"),
+  MESSAGE_INTERVAL_MS: int(1000, 3_600_000, 10_000),
+  MESSAGE_BATCH: int(1, 200, 50),
+  /** Base URL of the web app, for unsubscribe links in messages. */
+  PUBLIC_WEB_URL: z.url({ protocol: /^https?$/ }).default("http://localhost:3000"),
+
+  /**
+   * Web push (VAPID). With both keys set, push messages are delivered to browsers; without
+   * them they go to MESSAGE_SENDER like other channels. The public key is also served to the
+   * web app by the API (VAPID_PUBLIC_KEY there).
+   */
+  VAPID_PUBLIC_KEY: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{80,100}$/)
+    .optional(),
+  VAPID_PRIVATE_KEY: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{40,50}$/)
+    .optional(),
+  /** Contact for push services: a mailto: address or https URL. */
+  VAPID_SUBJECT: z
+    .string()
+    .regex(/^(mailto:\S+@\S+|https:\/\/\S+)$/)
+    .default("mailto:support@engage.local"),
+
+  /**
+   * OpenRouter key for AI steps in journeys (server-side only). Without it every AI step takes
+   * its fallback straight away.
+   */
+  OPENROUTER_API_KEY: z.string().min(20).optional(),
+  /** Model for AI steps (`provider/model`, must support tool calling). A small, fast one suits. */
+  AI_STEP_MODEL: z
+    .string()
+    .regex(/^[a-z0-9-]+\/[A-Za-z0-9._:-]+$/)
+    .default("anthropic/claude-haiku-5.5"),
+  AI_STEP_TIMEOUT_MS: int(2000, 120_000, 20_000),
+  /** AI choices per organization per hour (all workers); beyond it steps use their fallback. */
+  AI_STEP_PER_ORG_HOUR: int(1, 100_000, 500),
+  AI_STEP_INTERVAL_MS: int(1000, 600_000, 5000),
+  AI_STEP_BATCH: int(1, 100, 10),
+  /** Outgoing "Webhook request" calls (phase 10): how often, how many at once, time limit. */
+  WEBHOOK_INTERVAL_MS: int(1000, 600_000, 5000),
+  WEBHOOK_BATCH: int(1, 100, 20),
+  WEBHOOK_TIMEOUT_MS: int(1000, 30_000, 10_000),
   SHUTDOWN_TIMEOUT_MS: int(1000, 120_000, 25_000),
 });
 

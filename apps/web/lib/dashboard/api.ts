@@ -27,6 +27,8 @@ export class ApiError extends Error {
     public readonly status?: number,
     public readonly code?: string,
     public readonly requestId?: string,
+    /** Structured details from the error envelope (e.g. flow validation issues). */
+    public readonly details?: unknown,
   ) {
     super(message);
     this.name = "ApiError";
@@ -34,7 +36,7 @@ export class ApiError extends Error {
 }
 
 interface ErrorEnvelope {
-  error?: { code?: string; message?: string; requestId?: string };
+  error?: { code?: string; message?: string; requestId?: string; details?: unknown };
 }
 
 function kindForStatus(status: number): ApiErrorKind {
@@ -103,6 +105,7 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
       res.status,
       body.error?.code,
       body.error?.requestId ?? res.headers.get("x-request-id") ?? undefined,
+      body.error?.details,
     );
   }
   return (await res.json()) as T;
