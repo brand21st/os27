@@ -1,4 +1,6 @@
+import { isFormStep, type PublicForm, publicForm } from "./forms.js";
 import type { FlowGraph } from "./graph.js";
+import { findTrigger } from "./interpreter.js";
 import { defaultRegistry } from "./nodes.js";
 import type { NodeRegistry } from "./registry.js";
 import type { RunState } from "./runtime.js";
@@ -23,10 +25,13 @@ export interface JourneyInput {
   grants: JourneyRewardGrant[];
   /** Codes "Generate code" steps created for the participant (phase 9). */
   codes?: { nodeId: string; code: string }[];
+  /** Quiz scores of answered quiz steps (phase 11). */
+  responses?: { nodeId: string; score: number | null; total: number | null }[];
 }
 
 export interface JourneyView {
-  status: "in_progress" | "completed" | "ended";
+  /** `not_started`: the participant joined and the journey starts with their form (phase 11). */
+  status: "not_started" | "in_progress" | "completed" | "ended";
   /** What the participant should do or wait for now. */
   next: {
     title: string;
@@ -36,11 +41,13 @@ export interface JourneyView {
     deadline?: string;
     /** ISO time the next step opens (after a delay). */
     opensAt?: string;
+    /** A form to fill in now (phase 11): quiz answers are never included. */
+    form?: PublicForm;
   } | null;
   /** Visible milestones so far, oldest first. */
   milestones: {
     nodeId: string;
-    kind: "visits" | "points" | "reward" | "goal" | "code";
+    kind: "visits" | "points" | "reward" | "goal" | "code" | "quiz";
     title: string;
     /** `code` milestones: the participant's code. */
     code?: string;
@@ -65,6 +72,7 @@ const VISIBLE = new Set([
   ...REWARD_STEPS,
   "automation.unique_code",
   "analytics.goal",
+  "engagement.quiz",
 ]);
 
 export function journeyView(
@@ -74,6 +82,7 @@ export function journeyView(
   const nodes = new Map(input.graph.nodes.map((n) => [n.id, n]));
   const grants = new Map(input.grants.map((g) => [g.nodeId, g]));
   const codes = new Map((input.codes ?? []).map((c) => [c.nodeId, c.code]));
+  const scores = new Map((input.responses ?? []).map((r) => [r.nodeId, r]));
   const title = (id: string) => {
     const n = nodes.get(id);
     return n?.label || (n ? (registry.get(n.type)?.title ?? n.type) : id);
@@ -106,6 +115,15 @@ export function journeyView(
       const code = codes.get(n.id);
       if (code)
         milestones.push({ nodeId: n.id, kind: "code", title: n.label || "Your code", code });
+    } else if (n.type === "engagement.quiz") {
+      const r = scores.get(n.id);
+      if (r && r.score !== null && r.total !== null && n.config.showScore === true) {
+        milestones.push({
+          nodeId: n.id,
+          kind: "quiz",
+          title: `${n.label || String(n.config.title || "Quiz")}: ${r.score} of ${r.total} right`,
+        });
+      }
     } else if (n.type === "engagement.shop_checkin") {
       const count = Number(c.count) || 1;
       milestones.push({
@@ -177,6 +195,13 @@ export function journeyView(
     } else if (at.type === "automation.webhook_request") {
       // Internal: never show the step's name or address.
       next = { title: "Getting your next step ready" };
+    } else if (isFormStep(at.type) && state.wait?.kind === "event") {
+      const form = publicForm(at);
+      next = {
+        title: form?.title ?? title(at.id),
+        ...(state.wait.timeoutAt ? { deadline: state.wait.timeoutAt } : {}),
+        ...(form ? { form } : {}),
+      };
     } else if (at.type === "condition.campaign_completion") {
       next = {
         title: at.label || "Finish the other campaign to carry on",
@@ -189,4 +214,24 @@ export function journeyView(
     }
   }
   return { status: "in_progress", next, milestones, thankYou: null, redirect: null };
+}
+
+/**
+ * A participant who joined but has no journey yet: when the journey starts with "Form
+ * submitted", they see its form; otherwise there is nothing to show (null).
+ */
+export function notStartedView(
+  graph: FlowGraph,
+  registry: NodeRegistry = defaultRegistry,
+): JourneyView | null {
+  const trigger = findTrigger(graph, registry);
+  if (trigger?.node.type !== "trigger.form_submission") return null;
+  const form = publicForm(trigger.node)!;
+  return {
+    status: "not_started",
+    next: { title: form.title, form },
+    milestones: [],
+    thankYou: null,
+    redirect: null,
+  };
 }

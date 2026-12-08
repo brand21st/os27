@@ -325,6 +325,36 @@ function summary(data: StepNode["data"]): string {
       return c.approved === true
         ? `${String(c.channel ?? "sms").toUpperCase()}: ${String(c.subject || c.body || "")}`
         : "Draft and approve the message";
+    case "trigger.link_click":
+      try {
+        return c.url ? `Link, then ${new URL(String(c.url)).host}` : "Link to the campaign page";
+      } catch {
+        return "Link to the campaign page";
+      }
+    case "trigger.form_submission":
+    case "customer.custom_form":
+    case "engagement.survey": {
+      const n = Array.isArray(c.questions) ? c.questions.length : 0;
+      return `${String(c.title ?? "")} · ${n} question${n === 1 ? "" : "s"}`;
+    }
+    case "customer.registration_form":
+      return c.phone === "off"
+        ? "Name"
+        : `Name and mobile${c.phone === "optional" ? " (optional)" : ""}`;
+    case "customer.phone":
+      return "Mobile number";
+    case "customer.profile": {
+      const keys = Array.isArray(c.questions)
+        ? (c.questions as { saveAs?: string }[]).map((q) => q.saveAs).filter(Boolean)
+        : [];
+      return keys.length ? `Saves ${keys.join(", ")}` : "Name the profile fields";
+    }
+    case "engagement.quiz": {
+      const n = Array.isArray(c.questions) ? c.questions.length : 0;
+      return `${n} question${n === 1 ? "" : "s"} · pass with ${c.passCount ?? 1}`;
+    }
+    case "engagement.poll":
+      return `${String(c.question ?? "")}${c.branchByAnswer === true ? " · splits by answer" : ""}`;
     default:
       return def(data.type)?.description ?? "";
   }

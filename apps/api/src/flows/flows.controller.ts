@@ -27,6 +27,7 @@ import { OrgHeader } from "../organizations/organizations.controller.js";
 import { FlowAiService } from "./flow-ai.service.js";
 import { FlowRecommendationsService } from "./flow-recommendations.service.js";
 import {
+  AnswerFormBody,
   DraftContentBody,
   EditFlowBody,
   GenerateFlowBody,
@@ -111,6 +112,30 @@ export class MyJourneyController {
   })
   get(@CurrentUser() user: AuthUser, @UuidParam("id") id: string) {
     return this.flows.myJourney(user, id);
+  }
+
+  @Post("answers")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "Answer the form the journey waits at, or the start form (phase 11). Checked and scored on the server.",
+  })
+  answer(
+    @CurrentUser() user: AuthUser,
+    @UuidParam("id") id: string,
+    @Body({ schema: AnswerFormBody }) body: AnswerFormBody,
+  ) {
+    return this.flows.answer(user, id, body.nodeId, body.answers);
+  }
+
+  @Post("link")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "The caller opened the campaign's tracked link: starts a Link click journey (phase 11).",
+  })
+  link(@CurrentUser() user: AuthUser, @UuidParam("id") id: string) {
+    return this.flows.linkClick(user, id);
   }
 }
 

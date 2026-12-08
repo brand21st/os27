@@ -24,6 +24,7 @@ import { useSegments } from "@/lib/dashboard/segment-queries";
 import { Panel } from "../overview/panels";
 import { useWorkspace } from "../workspace-context";
 import { def } from "./flow-model";
+import { FormResults } from "./form-results";
 import { stepName } from "./journeys-page";
 
 const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0);
@@ -90,6 +91,7 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
         rewards: s.rewards[n.id],
         codes: s.codes?.[n.id],
         webhooks: s.webhooks?.[n.id],
+        answered: s.forms?.[n.id]?.responses,
       };
     });
   const testOnly = Object.values(s.messages).reduce((a, m) => a + m.testOnly, 0);
@@ -156,6 +158,7 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
                   {st.rewards && ` · ${st.rewards.unlocked} unlocked`}
                   {st.rewards?.redeemed ? ` · ${st.rewards.redeemed} redeemed` : ""}
                   {st.codes ? ` · ${st.codes} codes` : ""}
+                  {st.answered ? ` · ${st.answered} answered` : ""}
                   {st.webhooks &&
                     ` · ${st.webhooks.delivered} delivered${st.webhooks.failed ? `, ${st.webhooks.failed} failed` : ""}${st.webhooks.pending ? `, ${st.webhooks.pending} sending` : ""}`}
                 </span>
@@ -209,6 +212,7 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
           </ul>
         </div>
       )}
+      <FormResults graph={graph} forms={s.forms ?? {}} linkClicks={s.linkClicks} />
       {total > 0 && <AbTests graph={graph} variants={s.variants ?? {}} />}
       {total > 0 && <AiSteps graph={graph} ai={s.ai ?? {}} />}
       {total > 0 && <BySegment campaignId={campaignId} />}

@@ -50,6 +50,17 @@ export function TriggerPanel({
       />
     );
   }
+  if (nodeType === "trigger.link_click") {
+    return <TrackedLinkPanel campaignId={campaignId} />;
+  }
+  if (nodeType === "trigger.form_submission") {
+    return (
+      <p className="rounded-lg bg-muted p-2.5 text-xs text-muted-foreground">
+        People who joined see this form on the campaign page. Each person can send it once, and
+        their journey starts when they do.
+      </p>
+    );
+  }
   if (nodeType === "automation.webhook_request") {
     return <SigningSecretPanel campaignId={campaignId} readOnly={readOnly} />;
   }
@@ -132,6 +143,39 @@ function ManualStartPanel({ campaignId, readOnly }: { campaignId: string; readOn
           Only campaign managers can start journeys.
         </p>
       )}
+    </Section>
+  );
+}
+
+/** The campaign's tracked link (phase 11): share it in posts, messages or printed codes. */
+function TrackedLinkPanel({ campaignId }: { campaignId: string }) {
+  const { demo } = useWorkspace();
+  const flow = useCampaignFlow(campaignId);
+  const live = !!flow.data?.publishedVersion;
+  const address =
+    typeof window === "undefined" ? "" : `${window.location.origin}/c/${campaignId}/go`;
+  return (
+    <Section title="Tracked link">
+      <div className="flex items-center gap-1.5">
+        <code className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 text-[11px]">
+          {address}
+        </code>
+        <CopyButton text={address} label="Copy the tracked link" />
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        Opening it starts the journey for someone signed in who joined the campaign, once each, then
+        takes them on. Anyone else lands on the campaign page, where they can join and open the link
+        again.
+      </p>
+      {demo ? (
+        <p className="text-[11px] text-muted-foreground">
+          In demo mode, everyone who joined is shown as having opened it an hour later.
+        </p>
+      ) : !live ? (
+        <p className="text-[11px] text-muted-foreground">
+          It works once the flow and the campaign are published.
+        </p>
+      ) : null}
     </Section>
   );
 }

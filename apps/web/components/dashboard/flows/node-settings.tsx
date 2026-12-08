@@ -18,6 +18,7 @@ import {
   withFallback,
 } from "./ai-step-editors";
 import { AiContentEditor, AttributesEditor, CampaignPicker } from "./automation-editors";
+import { OptionsEditor, QuestionsEditor } from "./form-editors";
 import { CheckpointPicker, RewardPicker, SegmentPicker, VariantsEditor } from "./step-pickers";
 import { TriggerPanel } from "./trigger-panels";
 
@@ -424,6 +425,27 @@ function Field({
       break;
     case "attributes":
       control = <AttributesEditor value={value} disabled={disabled} onChange={onChange} />;
+      break;
+    case "questions":
+      control = (
+        <QuestionsEditor
+          variant={field.variant}
+          value={value}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      );
+      break;
+    case "options":
+      control = (
+        <OptionsEditor
+          value={value}
+          max={field.max}
+          label="Option"
+          disabled={disabled}
+          onChange={(options) => onChange(options)}
+        />
+      );
       break;
     case "ai_content":
       // Has its own labels: channel, brief, subject, message and approval.

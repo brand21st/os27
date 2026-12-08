@@ -342,3 +342,33 @@ export const flowWebhookRequests = pgTable(
     index("flow_webhook_requests_campaign_idx").on(t.organizationId, t.campaignId, t.nodeId),
   ],
 );
+
+/**
+ * A participant's answer to a form step (phase 11): one per participation and step.
+ * `tally` holds closed answers (`question=value`) for counting; free text stays in `answers`.
+ */
+export const flowFormResponses = pgTable(
+  "flow_form_responses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    participationId: uuid("participation_id").notNull(),
+    customerId: uuid("customer_id").notNull(),
+    runId: uuid("run_id"),
+    nodeId: text("node_id").notNull(),
+    nodeType: text("node_type").notNull(),
+    flowVersion: integer("flow_version").notNull(),
+    answers: jsonb("answers").$type<Record<string, unknown>>().notNull(),
+    tally: text("tally").array().notNull().default([]),
+    port: text("port").notNull(),
+    score: integer("score"),
+    total: integer("total"),
+    createdAt,
+  },
+  (t) => [
+    unique("flow_form_responses_participation_node_key").on(t.participationId, t.nodeId),
+    index("flow_form_responses_campaign_idx").on(t.organizationId, t.campaignId, t.nodeId),
+    index("flow_form_responses_run_idx").on(t.runId),
+  ],
+);

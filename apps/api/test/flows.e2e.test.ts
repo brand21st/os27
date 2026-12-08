@@ -172,12 +172,12 @@ describe("campaign flows", () => {
     const res = await call("GET", "/flow-nodes", { as: "organizer" });
     expect(res.status).toBe(200);
     const live = res.json.nodes.filter((n: { availability: string }) => n.availability === "live");
-    expect(live.length).toBe(48);
+    expect(live.length).toBe(57);
     expect(
-      res.json.nodes.find((n: { type: string }) => n.type === "engagement.quiz"),
+      res.json.nodes.find((n: { type: string }) => n.type === "engagement.spin_win"),
     ).toMatchObject({
       availability: "planned",
-      phase: 11,
+      phase: 12,
     });
     // Phase 9 reward steps tell the editor which rewards fit.
     expect(res.json.nodes.find((n: { type: string }) => n.type === "reward.coupon")).toMatchObject({
@@ -238,7 +238,7 @@ describe("campaign flows", () => {
     const graph = treasureHuntFlow();
     graph.nodes.push({
       id: "wa",
-      type: "engagement.quiz",
+      type: "engagement.spin_win",
       typeVersion: 1,
       position: { x: 0, y: 0 },
       config: {},
@@ -794,5 +794,285 @@ describe("campaign flows", () => {
       [id],
     );
     expect(stored.rows[0].secret).toBe(rotated.json.secret);
+  });
+  it("lets participants answer forms, and starts journeys from forms and links (phase 11)", async () => {
+    const step = (id: string, type: string, y: number, cfg: Record<string, unknown> = {}) => ({
+      id,
+      type,
+      typeVersion: 1,
+      position: { x: 0, y },
+      config: cfg,
+    });
+    const startForm = {
+      title: "Tell us about you",
+      intro: "",
+      submitLabel: "Start",
+      questions: [
+        {
+          id: "q1",
+          label: "Favourite stall?",
+          kind: "choice",
+          options: ["Spice", "Sweets"],
+          required: true,
+          saveAs: "favourite_stall",
+        },
+        {
+          id: "q2",
+          label: "Anything else?",
+          kind: "text",
+          options: [],
+          required: false,
+          saveAs: "",
+        },
+      ],
+    };
+    const quiz = {
+      title: "Fest quiz",
+      intro: "",
+      submitLabel: "Check",
+      questions: [
+        { id: "q1", label: "Which road?", options: ["Main", "Hill"], correct: 0 },
+        { id: "q2", label: "How many stalls?", options: ["1", "2"], correct: 0 },
+      ],
+      passCount: 2,
+      showScore: true,
+      timeoutHours: 24,
+    };
+    const graph = {
+      schemaVersion: 1,
+      nodes: [
+        step("start", "trigger.form_submission", 0, startForm),
+        step("quiz", "engagement.quiz", 120, quiz),
+        step("done", "end.completed", 240),
+        step("other", "end.failed", 360, { reason: "" }),
+      ],
+      edges: [
+        { id: "e1", source: "start", sourcePort: "out", target: "quiz" },
+        { id: "e2", source: "quiz", sourcePort: "passed", target: "done" },
+        { id: "e3", source: "quiz", sourcePort: "failed", target: "other" },
+      ],
+    };
+    const created = await call("POST", "/campaigns", {
+      as: "organizer",
+      org,
+      body: { config: config({ name: "Quiz trail", locationIds: [location] }) },
+    });
+    const id = created.json.id as string;
+    const saved = await call("PUT", `/campaigns/${id}/flow`, {
+      as: "organizer",
+      org,
+      body: { revision: 0, graph },
+    });
+    expect(saved.status).toBe(200);
+    expect(
+      (
+        await call("POST", `/campaigns/${id}/flow/publish`, {
+          as: "organizer",
+          org,
+          body: { revision: saved.json.revision },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await call("POST", `/campaigns/${id}/publish`, { as: "organizer", org })).status,
+    ).toBeLessThan(300);
+
+    const journey = (as: string) => call("GET", `/me/campaigns/${id}/journey`, { as });
+    const answer = (as: string, nodeId: string, answers: object) =>
+      call("POST", `/me/campaigns/${id}/journey/answers`, { as, body: { nodeId, answers } });
+
+    // Not joined: nothing to show or answer.
+    expect((await journey("priya")).json).toEqual({ journey: null });
+    const early = await answer("priya", "start", { q1: "Spice" });
+    expect(early.status).toBe(404);
+    expect(early.json.error.code).toBe("FORM_NOT_JOINED");
+
+    expect(
+      (await call("POST", `/campaigns/${id}/join`, { as: "priya", body: {} })).status,
+    ).toBeLessThan(300);
+    const notStarted = await journey("priya");
+    expect(notStarted.json.journey).toMatchObject({
+      status: "not_started",
+      next: { title: "Tell us about you", form: { nodeId: "start", submitLabel: "Start" } },
+    });
+    expect(notStarted.json.journey.next.form.questions.map((q: { id: string }) => q.id)).toEqual([
+      "q1",
+      "q2",
+    ]);
+    // The start form only: other steps can't be answered yet.
+    expect((await answer("priya", "quiz", { q1: "Main", q2: "1" })).json.error.code).toBe(
+      "FORM_NOT_OPEN",
+    );
+    const invalid = await answer("priya", "start", { q1: "Noodles" });
+    expect(invalid.status).toBe(422);
+    expect(invalid.json.error).toMatchObject({
+      code: "FORM_INVALID",
+      details: { errors: { q1: "Choose one of the options." } },
+    });
+    expect((await answer("priya", "start", { q1: 3 })).status).toBe(422);
+    const sent = await answer("priya", "start", { q1: "Sweets", q2: "Loved the music" });
+    expect(sent.status).toBe(200);
+    expect(sent.json).toEqual({ status: "recorded" });
+    // Sent once: the form is replaced until the worker opens the journey.
+    expect((await journey("priya")).json.journey).toEqual({
+      status: "in_progress",
+      next: { title: "Getting your journey ready" },
+      milestones: [],
+      thankYou: null,
+      redirect: null,
+    });
+    expect((await answer("priya", "start", { q1: "Spice" })).json.error.code).toBe("FORM_NOT_OPEN");
+    const started = await admin.query<{ customer_id: string; metadata: Record<string, unknown> }>(
+      "select customer_id, metadata from public.domain_events where campaign_id = $1 and type = 'flow.form_submitted'",
+      [id],
+    );
+    expect(started.rows).toHaveLength(1);
+    expect(started.rows[0]!.metadata).toMatchObject({ nodeId: "start", port: "out" });
+    const customer = started.rows[0]!.customer_id;
+    const saves = await admin.query(
+      "select key, value from public.customer_attributes where customer_id = $1",
+      [customer],
+    );
+    expect(saves.rows).toEqual([{ key: "favourite_stall", value: "Sweets" }]);
+
+    // As the worker would: the journey started and waits at the quiz.
+    const p = await admin.query<{ id: string; organization_id: string }>(
+      "select id, organization_id from public.participations where campaign_id = $1 and customer_id = $2",
+      [id, customer],
+    );
+    const timeoutAt = new Date(Date.now() + 86_400_000).toISOString();
+    const run = await admin.query<{ id: string }>(
+      `insert into public.flow_runs (organization_id, campaign_id, flow_version, participation_id,
+         customer_id, status, state, waiting_for)
+       values ($1, $2, 1, $3, $4, 'waiting', $5, '{flow.form_answered}') returning id`,
+      [
+        p.rows[0]!.organization_id,
+        id,
+        p.rows[0]!.id,
+        customer,
+        JSON.stringify({
+          status: "waiting",
+          nodeId: "quiz",
+          wait: { kind: "event", eventTypes: ["flow.form_answered"], timeoutAt },
+          memory: {},
+          stepCount: 2,
+        }),
+      ],
+    );
+    const runId = run.rows[0]!.id;
+    const atQuiz = await journey("priya");
+    expect(atQuiz.json.journey).toMatchObject({
+      status: "in_progress",
+      next: { title: "Fest quiz", deadline: timeoutAt, form: { nodeId: "quiz" } },
+    });
+    // The right answers never reach the participant.
+    expect(JSON.stringify(atQuiz.json)).not.toContain('"correct"');
+    expect((await answer("priya", "start", { q1: "Spice" })).json.error.code).toBe("FORM_NOT_OPEN");
+    const scored = await answer("priya", "quiz", { q1: "Main", q2: "1" });
+    expect(scored.json).toEqual({ status: "recorded", score: 2, total: 2 });
+    const twice = await answer("priya", "quiz", { q1: "Main", q2: "2" });
+    expect(twice.status).toBe(409);
+    expect(twice.json.error.code).toBe("FORM_ALREADY_ANSWERED");
+    const moved = await admin.query<{ metadata: Record<string, unknown> }>(
+      "select metadata from public.domain_events where campaign_id = $1 and type = 'flow.form_answered'",
+      [id],
+    );
+    expect(moved.rows.map((r) => r.metadata)).toEqual([
+      expect.objectContaining({
+        targetId: runId,
+        nodeId: "quiz",
+        port: "passed",
+        score: 2,
+        total: 2,
+      }),
+    ]);
+    // A step whose wait ran out can't be answered.
+    await admin.query(
+      `update public.flow_runs set state = jsonb_set(state, '{wait,timeoutAt}', to_jsonb(now() - interval '1 minute'))
+       where id = $1`,
+      [runId],
+    );
+    await admin.query("delete from public.flow_form_responses where run_id = $1", [runId]);
+    expect((await answer("priya", "quiz", { q1: "Main", q2: "1" })).json.error.code).toBe(
+      "FORM_NOT_OPEN",
+    );
+
+    // Results: counts of closed answers only; free text stays in the journey detail.
+    const stats = await call("GET", `/campaigns/${id}/flow/stats`, { as: "organizer", org });
+    expect(stats.json.forms.start).toEqual({
+      responses: 1,
+      passed: 0,
+      avgScore: null,
+      tally: { "q1=Sweets": 1 },
+    });
+    expect(JSON.stringify(stats.json)).not.toContain("Loved the music");
+    expect(stats.json.linkClicks).toBe(0);
+    const detail = await call("GET", `/campaigns/${id}/flow/runs/${runId}`, {
+      as: "organizer",
+      org,
+    });
+    expect(detail.json.answers).toEqual([
+      expect.objectContaining({
+        nodeId: "start",
+        nodeType: "trigger.form_submission",
+        port: "out",
+        items: [
+          { question: "Favourite stall?", value: "Sweets" },
+          { question: "Anything else?", value: "Loved the music" },
+        ],
+      }),
+    ]);
+    // Someone else can't answer Priya's journey.
+    expect((await answer("ravi", "quiz", { q1: "Main", q2: "1" })).status).toBe(404);
+
+    // Tracked link: starts a Link click journey once per participant.
+    const linkCampaign = await call("POST", "/campaigns", {
+      as: "organizer",
+      org,
+      body: { config: config({ name: "Link trail", locationIds: [location] }) },
+    });
+    const linkId = linkCampaign.json.id as string;
+    const linkSaved = await call("PUT", `/campaigns/${linkId}/flow`, {
+      as: "organizer",
+      org,
+      body: {
+        revision: 0,
+        graph: {
+          schemaVersion: 1,
+          nodes: [
+            step("start", "trigger.link_click", 0, { url: "https://shop.example/offer" }),
+            step("done", "end.completed", 120),
+          ],
+          edges: [{ id: "e1", source: "start", sourcePort: "out", target: "done" }],
+        },
+      },
+    });
+    await call("POST", `/campaigns/${linkId}/flow/publish`, {
+      as: "organizer",
+      org,
+      body: { revision: linkSaved.json.revision },
+    });
+    await call("POST", `/campaigns/${linkId}/publish`, { as: "organizer", org });
+    const click = (as: string, campaign = linkId) =>
+      call("POST", `/me/campaigns/${campaign}/journey/link`, { as });
+    expect((await click("ravi")).json).toEqual({
+      status: "not_joined",
+      url: "https://shop.example/offer",
+    });
+    await call("POST", `/campaigns/${linkId}/join`, { as: "ravi", body: {} });
+    expect((await click("ravi")).json).toEqual({
+      status: "started",
+      url: "https://shop.example/offer",
+    });
+    expect((await click("ravi")).json).toEqual({
+      status: "already_started",
+      url: "https://shop.example/offer",
+    });
+    expect((await click("priya", id)).json).toEqual({ status: "not_link", url: null });
+    const linkStats = await call("GET", `/campaigns/${linkId}/flow/stats`, {
+      as: "organizer",
+      org,
+    });
+    expect(linkStats.json.linkClicks).toBe(1);
   });
 });

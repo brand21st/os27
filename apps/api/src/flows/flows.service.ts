@@ -14,6 +14,7 @@ import {
   flowMessages,
   flowWebhookRequests,
   flowCodes,
+  flowFormResponses,
   flowRewardGrants,
   rewardClaims,
   rewards,
@@ -28,7 +29,11 @@ import {
 } from "@engage/database";
 import {
   catalogue,
+  checkResponse,
   defaultRegistry,
+  isFormStep,
+  notStartedView,
+  publicForm,
   type FlowGraph,
   type FlowIssue,
   flowTemplates,
@@ -194,6 +199,16 @@ export interface FlowInsights {
   engagement?: { name: string; journeys: number }[];
   /** "Webhook request" steps: calls delivered, failed and still being tried (phase 10). */
   webhooks?: Record<string, { delivered: number; failed: number; pending: number }>;
+  /**
+   * Form steps (phase 11): answers, quiz passes and average score, and counts of closed
+   * answers keyed `question=value` (never free text).
+   */
+  forms?: Record<
+    string,
+    { responses: number; passed: number; avgScore: number | null; tally: Record<string, number> }
+  >;
+  /** Journeys started from the tracked link (phase 11). */
+  linkClicks?: number;
 }
 
 export interface SegmentStats {
@@ -208,20 +223,41 @@ export interface SegmentStats {
   }[];
 }
 
+/** An answer as text for the journey detail. */
+function answerText(value: unknown): string {
+  if (Array.isArray(value)) return value.join(", ");
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  return String(value);
+}
+
 /** A participant's name, or a stable short label when they didn't give one. */
 function participantLabel(name: string | null, customerId: string) {
   return name?.trim() || `Participant ${customerId.slice(0, 4).toUpperCase()}`;
 }
 
 /** What `engage_my_flow_journey` returns. */
-interface JourneyRow {
-  status: JourneyInput["state"]["status"];
-  state: Omit<JourneyInput["state"], "status">;
-  graph: FlowGraph;
-  steps: JourneyInput["steps"];
-  grants: JourneyInput["grants"];
-  codes?: JourneyInput["codes"];
-}
+type JourneyRow =
+  | {
+      status: JourneyInput["state"]["status"];
+      state: Omit<JourneyInput["state"], "status">;
+      version: number;
+      graph: FlowGraph;
+      steps: JourneyInput["steps"];
+      grants: JourneyInput["grants"];
+      codes?: JourneyInput["codes"];
+      responses?: JourneyInput["responses"];
+    }
+  /** Joined, no journey yet (phase 11): the live flow, to show a start form. */
+  | { status: "not_started"; version: number; graph: FlowGraph; answered: boolean };
+
+const formNotOpen = () =>
+  new ConflictException({
+    message: "This form isn't open any more. Reload the page to see your next step.",
+    errorCode: "FORM_NOT_OPEN",
+  });
+
+const notJoined = () =>
+  new NotFoundException({ message: "Join the campaign first.", errorCode: "FORM_NOT_JOINED" });
 
 @Injectable()
 export class FlowsService {
@@ -251,13 +287,23 @@ export class FlowsService {
    * server. `journey` is null when the campaign has no flow or the caller hasn't joined.
    */
   async myJourney(user: AuthUser, campaignId: string): Promise<{ journey: JourneyView | null }> {
-    const row = await withTenant(this.database.db, { userId: user.id }, async (tx) => {
-      const r = await tx.execute<{ j: JourneyRow | null }>(
-        sql`select public.engage_my_flow_journey(${campaignId}::uuid) as j`,
-      );
-      return r.rows[0]?.j ?? null;
-    });
+    const row = await this.myJourneyRow(user, campaignId);
     if (!row) return { journey: null };
+    if (row.status === "not_started") {
+      // A start form already sent: the worker opens the journey in a moment.
+      if (row.answered) {
+        return {
+          journey: {
+            status: "in_progress",
+            next: { title: "Getting your journey ready" },
+            milestones: [],
+            thankYou: null,
+            redirect: null,
+          },
+        };
+      }
+      return { journey: notStartedView(row.graph) };
+    }
     return {
       journey: journeyView({
         graph: row.graph,
@@ -265,8 +311,90 @@ export class FlowsService {
         steps: row.steps,
         grants: row.grants,
         codes: row.codes ?? [],
+        responses: row.responses ?? [],
       }),
     };
+  }
+
+  private async myJourneyRow(user: AuthUser, campaignId: string) {
+    return withTenant(this.database.db, { userId: user.id }, async (tx) => {
+      const r = await tx.execute<{ j: JourneyRow | null }>(
+        sql`select public.engage_my_flow_journey(${campaignId}::uuid) as j`,
+      );
+      return r.rows[0]?.j ?? null;
+    });
+  }
+
+  /**
+   * The participant answers the form their journey waits at, or the start form (phase 11).
+   * Answers are checked and quizzes scored here; the database checks again that the step is
+   * still open, stores the answer once and moves the journey on.
+   */
+  async answer(
+    user: AuthUser,
+    campaignId: string,
+    nodeId: string,
+    answers: Record<string, unknown>,
+  ): Promise<{ status: "recorded"; score?: number; total?: number }> {
+    const row = await this.myJourneyRow(user, campaignId);
+    if (!row) throw notJoined();
+    const node = row.graph.nodes.find((n) => n.id === nodeId);
+    const open =
+      !!node &&
+      isFormStep(node.type) &&
+      (row.status === "not_started"
+        ? node.type === "trigger.form_submission" && !row.answered
+        : row.status === "waiting" && row.state.nodeId === nodeId);
+    if (!node || !open) throw formNotOpen();
+    const checked = checkResponse(node, answers);
+    if (!checked.ok) {
+      throw new UnprocessableEntityException({
+        message: "Check your answers.",
+        errorCode: "FORM_INVALID",
+        details: { errors: checked.errors },
+      });
+    }
+    const r = await withTenant(this.database.db, { userId: user.id }, async (tx) => {
+      const res = await tx.execute<{ r: { status: string } }>(
+        sql`select public.engage_flow_submit_form(${campaignId}::uuid, ${nodeId}, ${row.version}::int,
+          ${JSON.stringify(checked.answers)}::jsonb, array(select jsonb_array_elements_text(${JSON.stringify(checked.tally)}::jsonb)), ${checked.port},
+          ${checked.score}::int, ${checked.total}::int, ${JSON.stringify(checked.saves)}::jsonb,
+          ${checked.contact.name ?? null}::text, ${checked.contact.phone ?? null}::text) as r`,
+      );
+      return res.rows[0]!.r;
+    });
+    switch (r.status) {
+      case "recorded":
+        return node.type === "engagement.quiz" && node.config.showScore === true
+          ? { status: "recorded", score: checked.score!, total: checked.total! }
+          : { status: "recorded" };
+      case "duplicate":
+        throw new ConflictException({
+          message: "You've already answered this.",
+          errorCode: "FORM_ALREADY_ANSWERED",
+        });
+      case "not_joined":
+        throw notJoined();
+      default:
+        throw formNotOpen();
+    }
+  }
+
+  /**
+   * The participant opened the campaign's tracked link (phase 11). Starts their journey when
+   * it begins with "Link click"; `url` is where to send them (null: the campaign page).
+   */
+  async linkClick(user: AuthUser, campaignId: string) {
+    const r = await withTenant(this.database.db, { userId: user.id }, async (tx) => {
+      const res = await tx.execute<{
+        r: {
+          status: "started" | "already_started" | "not_link" | "not_joined";
+          url: string | null;
+        };
+      }>(sql`select public.engage_flow_link_click(${campaignId}::uuid) as r`);
+      return res.rows[0]!.r;
+    });
+    return { status: r.status, url: r.url ?? null };
   }
 
   async get(user: AuthUser, tenant: TenantAccess, campaignId: string): Promise<FlowView> {
@@ -557,6 +685,7 @@ export class FlowsService {
           nodeId: sql<string | null>`${flowRuns.state} ->> 'nodeId'`,
           flowVersion: flowRuns.flowVersion,
           customerId: flowRuns.customerId,
+          participationId: flowRuns.participationId,
           customerName: customers.displayName,
           lastError: flowRuns.lastError,
           startedAt: flowRuns.startedAt,
@@ -681,6 +810,40 @@ export class FlowsService {
           ),
         )
         .orderBy(customerAttributes.key);
+      // Form answers (phase 11), labelled from the version they were given on. Empty for
+      // members without customers.read (row-level security).
+      const responses = await tx
+        .select({
+          nodeId: flowFormResponses.nodeId,
+          nodeType: flowFormResponses.nodeType,
+          flowVersion: flowFormResponses.flowVersion,
+          answers: flowFormResponses.answers,
+          port: flowFormResponses.port,
+          score: flowFormResponses.score,
+          total: flowFormResponses.total,
+          createdAt: flowFormResponses.createdAt,
+        })
+        .from(flowFormResponses)
+        .where(
+          and(
+            eq(flowFormResponses.organizationId, tenant.organizationId),
+            eq(flowFormResponses.participationId, run.participationId),
+          ),
+        )
+        .orderBy(flowFormResponses.createdAt);
+      const graphs = new Map<number, FlowGraph>();
+      for (const v of new Set(responses.map((x) => x.flowVersion))) {
+        const [g] = await tx
+          .select({ graph: campaignFlowVersions.graph })
+          .from(campaignFlowVersions)
+          .where(
+            and(
+              eq(campaignFlowVersions.campaignId, campaignId),
+              eq(campaignFlowVersions.version, v),
+            ),
+          );
+        if (g) graphs.set(v, g.graph as FlowGraph);
+      }
       return {
         id: run.id,
         status: run.status,
@@ -712,6 +875,22 @@ export class FlowsService {
           completedAt: w.completedAt?.toISOString() ?? null,
         })),
         attributes,
+        answers: responses.map((x) => {
+          const node = graphs.get(x.flowVersion)?.nodes.find((n) => n.id === x.nodeId);
+          const form = node ? publicForm(node) : null;
+          return {
+            nodeId: x.nodeId,
+            nodeType: x.nodeType,
+            port: x.port,
+            score: x.score,
+            total: x.total,
+            createdAt: x.createdAt.toISOString(),
+            items: Object.entries(x.answers).map(([id, value]) => ({
+              question: form?.questions.find((q) => q.id === id)?.label ?? id,
+              value: answerText(value),
+            })),
+          };
+        }),
       };
     });
   }

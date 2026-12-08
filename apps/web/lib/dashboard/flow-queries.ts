@@ -58,7 +58,18 @@ export interface FlowStats {
   engagement?: { name: string; journeys: number }[];
   /** "Webhook request" steps: calls per step (phase 10). */
   webhooks?: Record<string, WebhookCallCounts>;
+  /** Form steps: answers and counts of closed answers, keyed `question=value` (phase 11). */
+  forms?: Record<string, FormCounts>;
+  /** Journeys started from the tracked link (phase 11). */
+  linkClicks?: number;
 }
+
+export type FormCounts = {
+  responses: number;
+  passed: number;
+  avgScore: number | null;
+  tally: Record<string, number>;
+};
 
 export type WebhookCallCounts = { delivered: number; failed: number; pending: number };
 

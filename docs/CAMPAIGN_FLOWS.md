@@ -1,6 +1,6 @@
 # Campaign Flow Builder — plan and design
 
-Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5), Phase 3 (rewards, consent and the participant's journey, §6), Phase 4 (messages, §7), Phase 5 (segments, A/B tests and AI recommendations, §8) Phase 6 (push, managed segments and AI steps, §9) Phase 7 (AI segmentation and campaign recommendation, §10) Phase 8 (more triggers, §11), Phase 9 (rewards and codes, §12, 2026-12-08) and Phase 10 (automation and outputs, §13, 2026-12-08) implemented on the same branch. The remaining spec steps (link and form triggers, games, forms, location checks…) are planned for phase 11.
+Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5), Phase 3 (rewards, consent and the participant's journey, §6), Phase 4 (messages, §7), Phase 5 (segments, A/B tests and AI recommendations, §8) Phase 6 (push, managed segments and AI steps, §9) Phase 7 (AI segmentation and campaign recommendation, §10) Phase 8 (more triggers, §11), Phase 9 (rewards and codes, §12, 2026-12-08) Phase 10 (automation and outputs, §13, 2026-12-08) and Phase 11 (forms and questions, §14, 2026-12-08) implemented on the same branch. The remaining spec steps (games, location checks…) are planned for phase 12.
 
 This plan is based on the code as it is today (M0–M8). It extends what exists instead of rebuilding it.
 
@@ -100,6 +100,7 @@ fields, validation badges on nodes, and a top bar with save status, undo/redo, v
 | 8     | More triggers: check-in QR scan, manual start, scheduled start, journey webhook and purchases.                                                      |
 | 9     | Rewards and codes: coupon, discount, gift, digital voucher, prize redemption, generated codes, wait until, purchase status and revenue tracking.    |
 | 10    | Automation and outputs: signed outgoing webhooks, customer profile updates, campaign completion, engagement tracking, redirects, AI content.        |
+| 11    | Forms and questions: tracked link and form triggers, registration, phone, custom and profile forms, quizzes, polls and surveys.                     |
 
 ## 4. Phase 1 node catalogue
 
@@ -615,4 +616,56 @@ delivered at once (nothing is sent), profile fields and engagement are recorded,
 customers completes the campaign a "Campaign completed" step waits for, 12 hours in.
 
 **Not in this phase.** Link and form triggers, location checks, games, quizzes, polls, forms and the
-other planned steps (phase 11).
+other planned steps (phase 11, §14).
+
+## 14. Phase 11: forms and questions
+
+Migration `20261215090000_flows-phase11.sql` (additive: the `flow_form_responses` table, new
+functions, and create-or-replace of `engage_flow_run_json`, `engage_my_flow_journey` and
+`engage_flow_insights` with the same signatures). Nine more steps are live; the remaining 8
+planned steps (games, location checks…) move to phase 12.
+
+| Step              | Type                         | What it does                                                                                                         |
+| ----------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Tracked link      | `trigger.link_click`         | Starts the journey when a participant opens `/c/:id/go`; can then send them on to an https `url`.                    |
+| Form submission   | `trigger.form_submission`    | Starts the journey when the participant sends a start form (up to 10 questions) shown on their journey card.         |
+| Registration form | `customer.registration_form` | Asks for the name and, if chosen, an optional or required mobile number; saves them on the customer.                 |
+| Phone number      | `customer.phone`             | Asks for a mobile number with its country code.                                                                      |
+| Custom form       | `customer.custom_form`       | Up to 10 questions of any kind; answers can be saved as profile fields.                                              |
+| Customer profile  | `customer.profile`           | Questions whose answers are always saved as profile fields (`saveAs`).                                               |
+| Quiz              | `engagement.quiz`            | Choice questions with a right answer; "Passed" at `passCount` right answers, otherwise "Failed"; can show the score. |
+| Poll              | `engagement.poll`            | One question with 2-6 options; can branch by answer (`o1`…`o6`) and save the answer as a profile field.              |
+| Survey            | `engagement.survey`          | Ratings, yes / no, choices and short text.                                                                           |
+
+Every form step waits for `flow.form_answered` and has a "No answer" path after `timeoutHours`
+(default 168). Registration and phone steps can skip themselves (`skipIfKnown`) when the customer
+already has a name or number on file; the facts gain `contact {name, phone}`.
+
+**Answering.** The participant's journey card shows the form of the step their journey waits at
+(`next.form`, from `publicForm`: labels, kinds and options only; quiz answers are never sent). A
+participant who joined but has no journey yet sees the start form (`status: "not_started"`).
+`POST /me/campaigns/:id/journey/answers` checks and scores the answers in the API with
+`checkResponse` (required questions, kinds, options, lengths up to 500 characters, phone numbers
+normalised to `+` and 8-15 digits) and calls `engage_flow_submit_form`, which checks again that the
+journey is waiting at that step on that flow version and that the time hasn't run out, stores one
+response per participation and step, saves name, phone and profile fields (at most 50), and
+emits `flow.form_answered` (or `flow.form_submitted` for a start form) once, with the step, port,
+score and total.
+
+**Tracked link.** `/c/:id/go` (signed in, joined) calls `POST /me/campaigns/:id/journey/link`;
+`engage_flow_link_click` emits `flow.link_clicked`, starts the journey once and returns the
+step's `url`.
+
+**Privacy.** `flow_form_responses.tally` holds only closed answers (`question=value`, quiz
+`question=right|wrong`), which the results count. Free-text answers are only in the journey
+detail, readable with `customers.read`.
+
+**Results.** `GET /campaigns/:id/flow/stats` adds `forms` (per step: responses, passed, average
+score and the counts of closed answers) and `linkClicks`. The results show option bars, average
+ratings and the share of right answers per quiz question; the journey detail adds `answers`.
+
+**Demo mode.** Three in four demo customers answer a form three hours after it opens, quizzes are
+answered right three times in four, and journeys with link or form triggers start an hour after
+joining.
+
+**Not in this phase.** Games, location checks and the other planned steps (phase 12).

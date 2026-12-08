@@ -5,9 +5,16 @@ import {
   advanceRun,
   type AdvanceInput,
   assignVariant,
+  checkResponse,
   findTrigger,
   type FlowEvent,
   type FlowGraph,
+  type FlowNode,
+  FORM_ANSWERED_EVENT,
+  FORM_SUBMITTED_EVENT,
+  isFormStep,
+  LINK_CLICKED_EVENT,
+  publicForm,
   initialRunState,
   inputApplies,
   MESSAGE_CONSENT,
@@ -99,6 +106,16 @@ export interface JourneyDetail extends JourneySummary {
   }[];
   /** The customer's profile fields now (phase 10); empty without customers.read. */
   attributes?: { key: string; value: string }[];
+  /** Answers to form steps (phase 11); empty without customers.read. */
+  answers?: {
+    nodeId: string;
+    nodeType: string;
+    port: string;
+    score: number | null;
+    total: number | null;
+    createdAt: string;
+    items: { question: string; value: string }[];
+  }[];
 }
 
 /* ---------- demo mode: demo customers run through the real flow engine ---------- */
@@ -119,6 +136,8 @@ interface DemoExtras {
   claims: { rewardId: string; status: string }[];
   /** Profile fields "Update customer" steps set (phase 10). */
   attributes: Record<string, string>;
+  /** Whether the customer has a name and a mobile number on file (phase 11). */
+  contact?: { name: boolean; phone: boolean };
 }
 
 function factsFor(
@@ -134,6 +153,7 @@ function factsFor(
     rewardClaims: extras.claims.map((x) => ({ ...x })),
     attributes: { ...extras.attributes },
     completedCampaigns: [],
+    contact: { ...(extras.contact ?? { name: true, phone: false }) },
     customerId,
     segments: [
       ...segments.filter((s) => !s.managed && s.members.has(customerId)).map((s) => s.id),
@@ -158,6 +178,73 @@ const demoBuys = (index: number) => index % 2 === 1;
 const demoRedeems = (index: number) => index % 3 !== 0;
 /** Demo: one in three customers finishes the campaign a "Campaign completed" step waits for. */
 const demoCompletesOther = (index: number) => index % 3 === 1;
+/** Demo: three in four customers answer a form, three hours after it opens. */
+const demoAnswers = (index: number) => index % 4 !== 3;
+
+const DEMO_TEXT = ["Loved the food stalls", "More seating please", "Great music", "Easy to find"];
+
+/**
+ * A demo customer's answers to a form step: fixed per customer and question. Quizzes are
+ * answered right three times in four.
+ */
+function demoFormAnswers(node: FlowNode, c: CustomerSummary, index: number) {
+  const form = publicForm(node)!;
+  const pick = (q: string, n: number) =>
+    parseInt(demoUuid(`${c.id}-${node.id}-${q}`).slice(-6), 16) % Math.max(n, 1);
+  const quiz = new Map(
+    node.type === "engagement.quiz" && Array.isArray(node.config.questions)
+      ? (node.config.questions as { id: string; options: string[]; correct: number }[]).map((q) => [
+          q.id,
+          q,
+        ])
+      : [],
+  );
+  const answers: Record<string, unknown> = {};
+  for (const q of form.questions) {
+    const quizQ = quiz.get(q.id);
+    if (quizQ) {
+      answers[q.id] =
+        pick(q.id, 4) === 0
+          ? quizQ.options[(quizQ.correct + 1) % quizQ.options.length]
+          : quizQ.options[quizQ.correct];
+      continue;
+    }
+    switch (q.kind) {
+      case "name":
+        answers[q.id] = c.label;
+        break;
+      case "phone":
+        answers[q.id] = `+9198765${String(43210 + index)
+          .padStart(5, "0")
+          .slice(-5)}`;
+        break;
+      case "choice":
+        answers[q.id] = q.options[pick(q.id, q.options.length)];
+        break;
+      case "multi":
+        answers[q.id] = [q.options[pick(q.id, q.options.length)]];
+        break;
+      case "yes_no":
+        answers[q.id] = pick(q.id, 3) !== 0;
+        break;
+      case "rating":
+        answers[q.id] = 3 + pick(q.id, 3);
+        break;
+      case "number":
+        answers[q.id] = 18 + pick(q.id, 40);
+        break;
+      case "date":
+        answers[q.id] =
+          `19${80 + pick(q.id, 20)}-0${1 + pick(`${q.id}m`, 9)}-1${pick(`${q.id}d`, 9)}`;
+        break;
+      default:
+        if (q.required || pick(q.id, 2) === 0) {
+          answers[q.id] = DEMO_TEXT[pick(q.id, DEMO_TEXT.length)]!.slice(0, q.maxLength ?? 100);
+        }
+    }
+  }
+  return answers;
+}
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /** A stable demo code, shaped like the database's. */
@@ -231,6 +318,16 @@ function demoStart(
         usedVisit: false,
       };
     }
+    case "trigger.link_click":
+    case "trigger.form_submission": {
+      const when = joinedAt + hour;
+      if (when > now) return null;
+      const type =
+        trigger.node.type === "trigger.link_click" ? LINK_CLICKED_EVENT : FORM_SUBMITTED_EVENT;
+      const ev: FlowEvent = event(type, when, campaignId, c, 0);
+      ev.metadata = type === FORM_SUBMITTED_EVENT ? { nodeId: trigger.node.id, port: "out" } : {};
+      return { event: ev, at: when, usedVisit: false };
+    }
     case "trigger.manual":
     case "trigger.webhook":
     case "trigger.purchase": {
@@ -295,6 +392,9 @@ export function simulateDemoJourneys(
   );
   const revenue: { runId: string; amount: number; currency: string }[] = [];
   const engagement = new Map<string, Set<string>>();
+  /** Form answers per step (phase 11), counted as the database would. */
+  const forms: NonNullable<FlowStats["forms"]> = {};
+  let linkClicks = 0;
   /** Managed segment members this flow added (segment id -> customer ids). */
   const added = new Map<string, Set<string>>();
 
@@ -319,9 +419,55 @@ export function simulateDemoJourneys(
       rewards: [],
     };
     let visits = 0;
-    const extras: DemoExtras = { purchases: 0, claims: [], attributes: {} };
+    const extras: DemoExtras = {
+      purchases: 0,
+      claims: [],
+      attributes: {},
+      contact: { name: index % 2 === 0, phone: index % 4 === 0 },
+    };
     /** Later demo events (visits, purchases, redemptions), played in time order. */
     const queue: { at: number; event: () => FlowEvent | null }[] = [];
+    /** Records a demo answer like engage_flow_submit_form: once per step. */
+    const answered = new Set<string>();
+    const answer = (node: FlowNode, at: number) => {
+      if (answered.has(node.id)) return null;
+      const checked = checkResponse(node, demoFormAnswers(node, c, index));
+      if (!checked.ok) return null;
+      answered.add(node.id);
+      for (const f of checked.saves) extras.attributes[f.key] = f.value;
+      if (checked.contact.name) extras.contact = { ...extras.contact!, name: true };
+      if (checked.contact.phone) extras.contact = { ...extras.contact!, phone: true };
+      const form = publicForm(node)!;
+      (detail.answers ??= []).push({
+        nodeId: node.id,
+        nodeType: node.type,
+        port: checked.port,
+        score: checked.score,
+        total: checked.total,
+        createdAt: new Date(at).toISOString(),
+        items: Object.entries(checked.answers).map(([id, v]) => ({
+          question: form.questions.find((q) => q.id === id)?.label ?? id,
+          value: Array.isArray(v)
+            ? v.join(", ")
+            : typeof v === "boolean"
+              ? v
+                ? "Yes"
+                : "No"
+              : String(v),
+        })),
+      });
+      const k = (forms[node.id] ??= { responses: 0, passed: 0, avgScore: null, tally: {} });
+      k.responses++;
+      if (checked.port === "passed") k.passed++;
+      if (checked.score !== null) {
+        k.avgScore =
+          Math.round(
+            (((k.avgScore ?? 0) * (k.responses - 1) + checked.score) / k.responses) * 100,
+          ) / 100;
+      }
+      for (const t of checked.tally) k.tally[t] = (k.tally[t] ?? 0) + 1;
+      return checked;
+    };
     const apply = (input: AdvanceInput, at: number) => {
       const r = advanceRun(
         g,
@@ -446,6 +592,38 @@ export function simulateDemoJourneys(
         ev.metadata = { nodeId: hook.nodeId, ok: true, status: 200, reason: null };
         apply({ kind: "event", event: ev }, at);
       }
+      const at_ = state.nodeId ? g.nodes.find((n) => n.id === state.nodeId) : undefined;
+      if (
+        state.status === "waiting" &&
+        at_ &&
+        isFormStep(at_.type) &&
+        demoAnswers(index) &&
+        !answered.has(at_.id)
+      ) {
+        const when = at + 3 * HOUR;
+        queue.push({
+          at: when,
+          event: () => {
+            if (state.nodeId !== at_.id || state.status !== "waiting") return null;
+            const checked = answer(at_, when);
+            if (!checked) return null;
+            const ev: FlowEvent = event(
+              FORM_ANSWERED_EVENT,
+              when,
+              campaignId,
+              c,
+              4000 + answered.size,
+            );
+            ev.metadata = {
+              nodeId: at_.id,
+              port: checked.port,
+              score: checked.score,
+              total: checked.total,
+            };
+            return ev;
+          },
+        });
+      }
       for (const req of pendingAi) {
         aiEvents++;
         const ev: FlowEvent = event(AI_DECIDED_EVENT, at, campaignId, c, 1000 + aiEvents);
@@ -465,6 +643,11 @@ export function simulateDemoJourneys(
     t = begin.at;
     if (begin.usedVisit) visits = 1;
     if (begin.event.type === "purchase.recorded") extras.purchases = 1;
+    if (begin.event.type === LINK_CLICKED_EVENT) linkClicks++;
+    if (begin.event.type === FORM_SUBMITTED_EVENT) {
+      // Everyone the demo starts sent the start form.
+      answer(findTrigger(g)!.node, t);
+    }
     detail.startedAt = new Date(t).toISOString();
     if (!apply({ kind: "start", event: begin.event }, t)) continue;
     // Each recorded verified action becomes a verified visit, six hours apart (a check-in that
@@ -581,6 +764,8 @@ export function simulateDemoJourneys(
       .map(([name, runs]) => ({ name, journeys: runs.size }))
       .sort((a, b) => b.journeys - a.journeys || a.name.localeCompare(b.name)),
     webhooks: {},
+    forms,
+    linkClicks,
   };
   const byCurrency = new Map<string, { amount: number; runs: Set<string> }>();
   for (const x of revenue) {

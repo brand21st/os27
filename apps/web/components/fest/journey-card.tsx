@@ -1,8 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { CircleCheck, Clock, ExternalLink, Hash, PartyPopper, Sparkles } from "lucide-react";
+import {
+  CircleCheck,
+  CircleHelp,
+  Clock,
+  ExternalLink,
+  Hash,
+  PartyPopper,
+  Sparkles,
+} from "lucide-react";
 import { useMyJourney } from "@/lib/fest/queries";
+import { JourneyForm } from "./journey-form";
 
 const timeFmt = new Intl.DateTimeFormat("en-IN", {
   day: "numeric",
@@ -60,7 +69,9 @@ export function JourneyCard({ campaignId, joined }: { campaignId: string; joined
 
       {next ? (
         <div className="mt-3 rounded-2xl bg-white px-5 py-4">
-          <p className="text-xs font-semibold tracking-wide text-moss uppercase">Next step</p>
+          <p className="text-xs font-semibold tracking-wide text-moss uppercase">
+            {journey.status === "not_started" ? "Start here" : "Next step"}
+          </p>
           <p className="mt-1 font-display text-base font-bold text-forest">{next.title}</p>
           {next.detail ? <p className="mt-0.5 text-sm text-forest-ink/70">{next.detail}</p> : null}
           {next.progress && pct !== null ? (
@@ -88,6 +99,10 @@ export function JourneyCard({ campaignId, joined }: { campaignId: string; joined
                 : `Opens ${timeFmt.format(new Date(next.opensAt!))}`}
             </p>
           ) : null}
+          {next.form ? (
+            // Keyed by step: a new form starts empty.
+            <JourneyForm key={next.form.nodeId} campaignId={campaignId} form={next.form} />
+          ) : null}
         </div>
       ) : journey.status === "ended" ? (
         <p className="mt-3 text-sm text-forest-ink/70">This journey has ended.</p>
@@ -101,6 +116,8 @@ export function JourneyCard({ campaignId, joined }: { campaignId: string; joined
                 <Sparkles className="mt-0.5 size-4 shrink-0 text-moss" aria-hidden />
               ) : m.kind === "code" ? (
                 <Hash className="mt-0.5 size-4 shrink-0 text-moss" aria-hidden />
+              ) : m.kind === "quiz" ? (
+                <CircleHelp className="mt-0.5 size-4 shrink-0 text-moss" aria-hidden />
               ) : (
                 <CircleCheck className="mt-0.5 size-4 shrink-0 text-moss" aria-hidden />
               )}

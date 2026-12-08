@@ -10,6 +10,7 @@ import {
   MessageCircle,
   MessageSquare,
   Route,
+  ListChecks,
   UserPen,
   Webhook,
   Workflow,
@@ -526,6 +527,39 @@ function JourneyBody({ run, graph }: { run: JourneyDetail; graph: FlowGraph | un
                     {w.attempts > 1 ? ` · ${w.attempts} attempts` : ""}
                   </span>
                 </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {(run.answers?.length ?? 0) > 0 && (
+        <section className="space-y-2">
+          <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+            Answers
+          </h3>
+          <ul className="space-y-2.5">
+            {run.answers!.map((a) => (
+              <li key={a.nodeId} className="space-y-1 text-sm">
+                <p className="flex items-center gap-2 font-medium">
+                  <ListChecks className="size-4 shrink-0 text-muted-foreground" />
+                  {stepName(graph, a.nodeId)}
+                  {a.total !== null && (
+                    <span className="font-normal text-muted-foreground">
+                      {` · ${a.score} of ${a.total} right (${a.port === "passed" ? "passed" : "not passed"})`}
+                    </span>
+                  )}
+                </p>
+                {a.nodeType !== "engagement.quiz" && (
+                  <dl className="space-y-0.5 pl-6">
+                    {a.items.map((it, i) => (
+                      <div key={i} className="flex gap-2">
+                        <dt className="shrink-0 text-muted-foreground">{it.question}:</dt>
+                        <dd className="break-words whitespace-pre-line">{it.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
               </li>
             ))}
           </ul>

@@ -44,6 +44,8 @@ export interface ParticipantFacts {
   attributes?: Record<string, string>;
   /** Campaigns of the organization where the customer's journey completed (phase 10). */
   completedCampaigns?: string[];
+  /** Whether the customer has a name and a mobile number on file (phase 11). */
+  contact?: { name: boolean; phone: boolean };
 }
 
 export type WaitState =

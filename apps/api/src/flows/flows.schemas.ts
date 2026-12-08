@@ -104,6 +104,24 @@ export const DraftContentBody = z.object({
 });
 export type DraftContentBody = z.infer<typeof DraftContentBody>;
 
+/** A participant's answers to a form step (phase 11). Checked against the step's questions. */
+export const AnswerFormBody = z.object({
+  nodeId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  answers: z
+    .record(
+      z.string().max(40),
+      z.union([
+        z.string().max(600),
+        z.number(),
+        z.boolean(),
+        z.array(z.string().max(60)).max(8),
+        z.null(),
+      ]),
+    )
+    .refine((a) => Object.keys(a).length <= 12, { message: "Too many answers." }),
+});
+export type AnswerFormBody = z.infer<typeof AnswerFormBody>;
+
 export const ListFlowRunsQuery = z.object({
   status: z.enum(["active", "waiting", "completed", "failed", "cancelled"]).optional(),
   /** Journeys updated before this time (from the previous page's `nextBefore`). */

@@ -90,7 +90,20 @@ export type ConfigField =
    * The AI content editor (phase 10): channel, brief, "Draft with AI", the editable draft and
    * the approval box. It edits the whole step's settings.
    */
-  | { key: string; label: string; kind: "ai_content"; help?: string };
+  | { key: string; label: string; kind: "ai_content"; help?: string }
+  /**
+   * Questions a participant answers (phase 11). `form`: any kind, optionally saved as profile
+   * fields; `profile`: every answer saved; `quiz`: one right answer each; `survey`: as form.
+   */
+  | {
+      key: string;
+      label: string;
+      kind: "questions";
+      variant: "form" | "profile" | "quiz" | "survey";
+      help?: string;
+    }
+  /** 2 to `max` answer options, one row each (phase 11 polls). */
+  | { key: string; label: string; kind: "options"; max: number; help?: string };
 
 export interface PortDefinition {
   id: string;
@@ -135,7 +148,7 @@ export interface LiveNodeDefinition<S extends z.ZodType = z.ZodType> extends Bas
 export interface PlannedNodeDefinition extends BaseDefinition {
   availability: "planned";
   /** Delivery phase from docs/CAMPAIGN_FLOWS.md. */
-  phase: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
+  phase: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
 }
 
 export type NodeDefinition = LiveNodeDefinition | PlannedNodeDefinition;

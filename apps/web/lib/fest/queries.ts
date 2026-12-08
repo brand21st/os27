@@ -121,6 +121,37 @@ export function useMyJourney(campaignId: string, joined: boolean) {
   });
 }
 
+/** Answers the form the visitor's journey shows (phase 11). */
+export function useAnswerForm(campaignId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { nodeId: string; answers: Record<string, unknown> }) =>
+      apiFetch<{ status: "recorded"; score?: number; total?: number }>(
+        `/me/campaigns/${campaignId}/journey/answers`,
+        { ...customer, method: "POST", body: JSON.stringify(body) },
+      ),
+    // The worker moves the journey a moment later: look again shortly, then the card keeps
+    // polling while the journey is in progress.
+    onSuccess: () => {
+      setTimeout(
+        () => void qc.invalidateQueries({ queryKey: ["fest", "journey", campaignId] }),
+        2_500,
+      );
+    },
+  });
+}
+
+/** Records that the visitor opened the campaign's tracked link (phase 11). */
+export function useOpenTrackedLink(campaignId: string) {
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<{
+        status: "started" | "already_started" | "not_link" | "not_joined";
+        url: string | null;
+      }>(`/me/campaigns/${campaignId}/journey/link`, { ...customer, method: "POST" }),
+  });
+}
+
 export function useJoinCampaign(campaignId: string) {
   const qc = useQueryClient();
   return useMutation({

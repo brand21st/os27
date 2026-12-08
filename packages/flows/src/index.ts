@@ -16,6 +16,7 @@ export {
   WEBHOOK_DONE_EVENT,
 } from "./nodes.js";
 export * from "./net.js";
+export * from "./forms.js";
 export * from "./validate.js";
 export * from "./interpreter.js";
 export * from "./templates.js";

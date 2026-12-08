@@ -52,6 +52,14 @@ import {
   TicketPercent,
   Wallet,
   Flag as EndFlag,
+  Link as LinkIcon,
+  FileInput,
+  Phone,
+  FormInput,
+  IdCard,
+  CircleHelp,
+  Vote,
+  ListChecks,
 } from "lucide-react";
 
 /** Icons for live steps; everything else uses its category's icon. */
@@ -102,6 +110,15 @@ const BY_NAME: Record<string, LucideIcon> = {
   Activity,
   ExternalLink,
   PenLine,
+  Link: LinkIcon,
+  FileInput,
+  ClipboardList,
+  Phone,
+  FormInput,
+  IdCard,
+  CircleHelp,
+  Vote,
+  ListChecks,
 };
 
 const BY_CATEGORY: Record<NodeCategory, LucideIcon> = {

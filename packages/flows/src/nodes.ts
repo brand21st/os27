@@ -9,6 +9,17 @@ import { assignVariant, VARIANT_IDS } from "./experiments.js";
 import { AI_DECIDED_EVENT, type AiStepKind } from "./ai-steps.js";
 import { MESSAGE_PLACEHOLDERS, type OutgoingMessage, unknownPlaceholders } from "./messages.js";
 import { webhookUrlProblem } from "./net.js";
+import {
+  answerWait,
+  FORM_ANSWERED_EVENT,
+  FORM_SUBMITTED_EVENT,
+  formText,
+  LINK_CLICKED_EVENT,
+  MAX_QUESTIONS,
+  PROFILE_KINDS,
+  questionList,
+  QuizQuestion,
+} from "./forms.js";
 import type { ExecContext, FlowEffect, NodeResult, ParticipantFacts } from "./runtime.js";
 
 /* ------------------------------------------------------------------ helpers */
@@ -2360,100 +2371,564 @@ const aiContent = live({
   },
 });
 
+/* ------------------------------------------------------------------ phase 11: forms & questions */
+
+const ANSWER_PORTS: PortDefinition[] = [
+  { id: "answered", label: "Answered" },
+  { id: "no_answer", label: "No answer" },
+];
+
+const WAIT_FIELD = {
+  key: "timeoutHours",
+  label: "Wait for an answer (hours)",
+  kind: "number",
+  min: 1,
+  max: 2160,
+  help: "Then the journey takes 'No answer'.",
+} as const;
+
+const TEXT_FIELDS = [
+  { key: "title", label: "Title", kind: "text", placeholder: "Tell us about you" },
+  { key: "intro", label: "Intro (optional)", kind: "text", multiline: true },
+  { key: "submitLabel", label: "Button text", kind: "text", placeholder: "Send" },
+] as const;
+
+/**
+ * A step that shows the participant a form and waits for their answer. The API checks the
+ * answer (`checkResponse`) and the database emits `flow.form_answered` with the port to take.
+ * `known`: the step can be skipped because the facts already have what it asks.
+ */
+function waitForAnswer<C extends { timeoutHours: number }>(
+  ports: (c: C) => PortDefinition[],
+  known?: (c: C, facts: ParticipantFacts) => boolean,
+) {
+  return (ctx: ExecContext<C>): NodeResult => {
+    if (ctx.input.kind === "timer") {
+      return { kind: "next", port: "no_answer", detail: { reason: "timed_out" } };
+    }
+    if (ctx.input.kind === "event") {
+      const m = ctx.input.event.metadata;
+      const port = typeof m.port === "string" ? m.port : "";
+      const allowed = ports(ctx.config).some((p) => p.id === port && p.id !== "no_answer");
+      if (m.nodeId !== ctx.nodeId || !allowed) {
+        return { kind: "wait", wait: ctx.wait!, detail: { ignored: ctx.input.event.id } };
+      }
+      return {
+        kind: "next",
+        port,
+        detail: typeof m.score === "number" ? { score: m.score, total: m.total } : undefined,
+      };
+    }
+    if (known?.(ctx.config, ctx.facts)) {
+      return { kind: "next", port: "answered", detail: { skipped: "known" } };
+    }
+    return {
+      kind: "wait",
+      wait: {
+        kind: "event",
+        eventTypes: [FORM_ANSWERED_EVENT],
+        timeoutAt: new Date(ctx.now.getTime() + hours(ctx.config.timeoutHours)).toISOString(),
+      },
+    };
+  };
+}
+
+const LinkClickConfig = z.object({ url: z.union([z.literal(""), linkUrl]) });
+
+const linkClick = live({
+  type: "trigger.link_click",
+  category: "trigger",
+  title: "Link click",
+  description:
+    "Starts when someone who joined opens the campaign's tracked link, then sends them on to your page.",
+  icon: "Link",
+  version: 1,
+  trigger: { eventTypes: [LINK_CLICKED_EVENT] },
+  schema: LinkClickConfig,
+  defaults: { url: "" },
+  fields: [
+    {
+      key: "url",
+      label: "Send them to (optional)",
+      kind: "text",
+      placeholder: "https://example.com/offer",
+      help: "Leave empty to show the campaign page.",
+    },
+  ],
+  ports: () => OUT,
+  execute: () => ({ kind: "next", port: "out" }),
+});
+
+const FormSubmissionConfig = z.object({
+  title: formText.title,
+  intro: formText.intro,
+  submitLabel: formText.submitLabel,
+  questions: questionList(),
+});
+
+const formSubmission = live({
+  type: "trigger.form_submission",
+  category: "trigger",
+  title: "Form submitted",
+  description:
+    "Shows a form on the campaign page to people who joined; their answers start the journey.",
+  icon: "FileInput",
+  version: 1,
+  trigger: { eventTypes: [FORM_SUBMITTED_EVENT] },
+  schema: FormSubmissionConfig,
+  defaults: {
+    title: "Tell us about you",
+    intro: "",
+    submitLabel: "Start",
+    questions: [
+      {
+        id: "q1",
+        label: "What brings you here?",
+        kind: "text",
+        options: [],
+        required: false,
+        saveAs: "",
+      },
+    ],
+  },
+  fields: [
+    ...TEXT_FIELDS,
+    { key: "questions", label: "Questions", kind: "questions", variant: "form" },
+  ],
+  ports: () => OUT,
+  execute: () => ({ kind: "next", port: "out" }),
+});
+
+const RegistrationConfig = z.object({
+  title: formText.title,
+  intro: formText.intro,
+  submitLabel: formText.submitLabel,
+  phone: z.enum(["off", "optional", "required"]),
+  skipIfKnown: z.boolean(),
+  timeoutHours: answerWait,
+});
+type RegistrationConfig = z.infer<typeof RegistrationConfig>;
+
+const registrationForm = live({
+  type: "customer.registration_form",
+  category: "customer",
+  title: "Registration form",
+  description: "Asks for the participant's name and, if you choose, their mobile number.",
+  icon: "ClipboardList",
+  version: 1,
+  schema: RegistrationConfig,
+  defaults: {
+    title: "Complete your registration",
+    intro: "",
+    submitLabel: "Save",
+    phone: "optional",
+    skipIfKnown: true,
+    timeoutHours: 168,
+  },
+  fields: [
+    ...TEXT_FIELDS,
+    {
+      key: "phone",
+      label: "Mobile number",
+      kind: "select",
+      options: [
+        { value: "off", label: "Don't ask" },
+        { value: "optional", label: "Optional" },
+        { value: "required", label: "Required" },
+      ],
+    },
+    {
+      key: "skipIfKnown",
+      label: "Skip when we already have these details",
+      kind: "boolean",
+    },
+    WAIT_FIELD,
+  ],
+  ports: () => ANSWER_PORTS,
+  listensTo: [FORM_ANSWERED_EVENT],
+  execute: waitForAnswer<RegistrationConfig>(
+    () => ANSWER_PORTS,
+    (c, f) => c.skipIfKnown && !!f.contact?.name && (c.phone !== "required" || !!f.contact.phone),
+  ),
+});
+
+const PhoneConfig = z.object({
+  title: formText.title,
+  intro: formText.intro,
+  submitLabel: formText.submitLabel,
+  skipIfKnown: z.boolean(),
+  timeoutHours: answerWait,
+});
+type PhoneConfig = z.infer<typeof PhoneConfig>;
+
+const phoneNumber = live({
+  type: "customer.phone",
+  category: "customer",
+  title: "Phone number",
+  description:
+    "Asks for a mobile number (with country code). Messages still need the matching consent.",
+  icon: "Phone",
+  version: 1,
+  schema: PhoneConfig,
+  defaults: {
+    title: "Add your mobile number",
+    intro: "We'll text you when your next reward is ready.",
+    submitLabel: "Save",
+    skipIfKnown: true,
+    timeoutHours: 168,
+  },
+  fields: [
+    ...TEXT_FIELDS,
+    { key: "skipIfKnown", label: "Skip when we already have a number", kind: "boolean" },
+    WAIT_FIELD,
+  ],
+  ports: () => ANSWER_PORTS,
+  listensTo: [FORM_ANSWERED_EVENT],
+  execute: waitForAnswer<PhoneConfig>(
+    () => ANSWER_PORTS,
+    (c, f) => c.skipIfKnown && !!f.contact?.phone,
+  ),
+});
+
+const CustomFormConfig = z.object({
+  title: formText.title,
+  intro: formText.intro,
+  submitLabel: formText.submitLabel,
+  questions: questionList(),
+  timeoutHours: answerWait,
+});
+type CustomFormConfig = z.infer<typeof CustomFormConfig>;
+
+const customForm = live({
+  type: "customer.custom_form",
+  category: "customer",
+  title: "Custom form",
+  description:
+    "Your own questions. Answers can also be saved as profile fields for If / Else rules.",
+  icon: "FormInput",
+  version: 1,
+  schema: CustomFormConfig,
+  defaults: {
+    title: "A few questions",
+    intro: "",
+    submitLabel: "Send",
+    questions: [
+      {
+        id: "q1",
+        label: "Which shop do you visit most?",
+        kind: "text",
+        options: [],
+        required: true,
+        saveAs: "",
+      },
+    ],
+    timeoutHours: 168,
+  },
+  fields: [
+    ...TEXT_FIELDS,
+    { key: "questions", label: "Questions", kind: "questions", variant: "form" },
+    WAIT_FIELD,
+  ],
+  ports: () => ANSWER_PORTS,
+  listensTo: [FORM_ANSWERED_EVENT],
+  execute: waitForAnswer<CustomFormConfig>(() => ANSWER_PORTS),
+});
+
+const ProfileConfig = z
+  .object({
+    title: formText.title,
+    intro: formText.intro,
+    submitLabel: formText.submitLabel,
+    questions: questionList(5),
+    skipIfKnown: z.boolean(),
+    timeoutHours: answerWait,
+  })
+  .superRefine((c, ctx) => {
+    c.questions.forEach((q, i) => {
+      if (!q.saveAs) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["questions", i, "saveAs"],
+          message: "Name the profile field each answer goes to.",
+        });
+      }
+      if (!PROFILE_KINDS.includes(q.kind)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["questions", i, "kind"],
+          message: "Profile fields hold one value: use text, number, one choice, yes / no or date.",
+        });
+      }
+    });
+  });
+type ProfileConfig = z.infer<typeof ProfileConfig>;
+
+const customerProfile = live({
+  type: "customer.profile",
+  category: "customer",
+  title: "Customer profile",
+  description:
+    "Asks the participant for profile fields, such as favourite category, and saves the answers.",
+  icon: "IdCard",
+  version: 1,
+  schema: ProfileConfig,
+  defaults: {
+    title: "Personalise your offers",
+    intro: "",
+    submitLabel: "Save",
+    questions: [
+      {
+        id: "q1",
+        label: "What do you shop for most?",
+        kind: "choice",
+        options: ["Food", "Fashion", "Electronics"],
+        required: true,
+        saveAs: "favourite_category",
+      },
+    ],
+    skipIfKnown: true,
+    timeoutHours: 168,
+  },
+  fields: [
+    ...TEXT_FIELDS,
+    { key: "questions", label: "Profile questions", kind: "questions", variant: "profile" },
+    { key: "skipIfKnown", label: "Skip when every field already has a value", kind: "boolean" },
+    WAIT_FIELD,
+  ],
+  ports: () => ANSWER_PORTS,
+  listensTo: [FORM_ANSWERED_EVENT],
+  execute: waitForAnswer<ProfileConfig>(
+    () => ANSWER_PORTS,
+    (c, f) => c.skipIfKnown && c.questions.every((q) => !!f.attributes?.[q.saveAs]),
+  ),
+});
+
+const QuizConfig = z
+  .object({
+    title: formText.title,
+    intro: formText.intro,
+    submitLabel: formText.submitLabel,
+    questions: z
+      .array(QuizQuestion)
+      .min(1, "Add at least one question.")
+      .max(MAX_QUESTIONS)
+      .refine((qs) => new Set(qs.map((q) => q.id)).size === qs.length, {
+        message: "Each question needs its own id.",
+      }),
+    passCount: z.number().int().min(1).max(MAX_QUESTIONS),
+    showScore: z.boolean(),
+    timeoutHours: answerWait,
+  })
+  .refine((c) => c.passCount <= c.questions.length, {
+    message: "The pass mark can't be more than the number of questions.",
+    path: ["passCount"],
+  });
+type QuizConfig = z.infer<typeof QuizConfig>;
+
+const QUIZ_PORTS: PortDefinition[] = [
+  { id: "passed", label: "Passed" },
+  { id: "failed", label: "Failed" },
+  { id: "no_answer", label: "No answer" },
+];
+
+const quiz = live({
+  type: "engagement.quiz",
+  category: "engagement",
+  title: "Quiz",
+  description:
+    "Multiple-choice questions, scored on the server. 'Passed' when enough answers are right.",
+  icon: "CircleHelp",
+  version: 1,
+  schema: QuizConfig,
+  defaults: {
+    title: "Fest quiz",
+    intro: "Answer correctly to unlock your reward.",
+    submitLabel: "Check my answers",
+    questions: [
+      {
+        id: "q1",
+        label: "How many shops take part this year?",
+        options: ["10", "25", "40"],
+        correct: 1,
+      },
+    ],
+    passCount: 1,
+    showScore: true,
+    timeoutHours: 168,
+  },
+  fields: [
+    ...TEXT_FIELDS,
+    { key: "questions", label: "Questions", kind: "questions", variant: "quiz" },
+    {
+      key: "passCount",
+      label: "Right answers to pass",
+      kind: "number",
+      min: 1,
+      max: MAX_QUESTIONS,
+    },
+    {
+      key: "showScore",
+      label: "Show the participant their score",
+      kind: "boolean",
+      help: "The right answers are never shown.",
+    },
+    WAIT_FIELD,
+  ],
+  ports: () => QUIZ_PORTS,
+  listensTo: [FORM_ANSWERED_EVENT],
+  execute: waitForAnswer<QuizConfig>(() => QUIZ_PORTS),
+});
+
+const PollConfig = z
+  .object({
+    title: formText.title,
+    intro: formText.intro,
+    submitLabel: formText.submitLabel,
+    question: z.string().trim().min(1, "Write the question.").max(150),
+    options: z.array(z.string().trim().min(1).max(60)).min(2, "Add at least two options.").max(6),
+    saveAs: z.union([
+      z.literal(""),
+      z
+        .string()
+        .trim()
+        .regex(ATTRIBUTE_KEY, "Field names use a-z, 0-9 and '_', starting with a letter."),
+    ]),
+    branchByAnswer: z.boolean(),
+    timeoutHours: answerWait,
+  })
+  .refine((c) => new Set(c.options.map((o) => o.toLowerCase())).size === c.options.length, {
+    message: "Options must be different.",
+    path: ["options"],
+  });
+type PollConfig = z.infer<typeof PollConfig>;
+
+const pollPorts = (c: PollConfig): PortDefinition[] =>
+  c.branchByAnswer
+    ? [
+        ...c.options.map((o, i) => ({
+          id: `o${i + 1}`,
+          label: o.slice(0, 24) || `Option ${i + 1}`,
+        })),
+        { id: "no_answer", label: "No answer" },
+      ]
+    : ANSWER_PORTS;
+
+const poll = live({
+  type: "engagement.poll",
+  category: "engagement",
+  title: "Poll",
+  description:
+    "One question with 2-6 options. Results are counted per option; the journey can split on the answer.",
+  icon: "Vote",
+  version: 1,
+  schema: PollConfig,
+  defaults: {
+    title: "Quick poll",
+    intro: "",
+    submitLabel: "Vote",
+    question: "Which event should we run next?",
+    options: ["Food walk", "Music night"],
+    saveAs: "",
+    branchByAnswer: false,
+    timeoutHours: 168,
+  },
+  fields: [
+    ...TEXT_FIELDS,
+    { key: "question", label: "Question", kind: "text" },
+    { key: "options", label: "Options", kind: "options", max: 6 },
+    {
+      key: "branchByAnswer",
+      label: "One path per answer",
+      kind: "boolean",
+      help: "Off: everyone who votes takes 'Answered'.",
+    },
+    {
+      key: "saveAs",
+      label: "Save the answer as profile field (optional)",
+      kind: "text",
+      placeholder: "favourite_event",
+    },
+    WAIT_FIELD,
+  ],
+  ports: pollPorts,
+  listensTo: [FORM_ANSWERED_EVENT],
+  execute: waitForAnswer<PollConfig>(pollPorts),
+});
+
+const SurveyConfig = z.object({
+  title: formText.title,
+  intro: formText.intro,
+  submitLabel: formText.submitLabel,
+  questions: questionList(),
+  timeoutHours: answerWait,
+});
+type SurveyConfig = z.infer<typeof SurveyConfig>;
+
+const survey = live({
+  type: "engagement.survey",
+  category: "engagement",
+  title: "Survey",
+  description:
+    "Several questions, such as ratings and comments. Results show counts and average ratings.",
+  icon: "ListChecks",
+  version: 1,
+  schema: SurveyConfig,
+  defaults: {
+    title: "How was the fest?",
+    intro: "",
+    submitLabel: "Send",
+    questions: [
+      {
+        id: "q1",
+        label: "How would you rate the fest?",
+        kind: "rating",
+        options: [],
+        required: true,
+        saveAs: "",
+      },
+      {
+        id: "q2",
+        label: "What could we do better?",
+        kind: "text",
+        options: [],
+        required: false,
+        saveAs: "",
+      },
+    ],
+    timeoutHours: 168,
+  },
+  fields: [
+    ...TEXT_FIELDS,
+    { key: "questions", label: "Questions", kind: "questions", variant: "survey" },
+    WAIT_FIELD,
+  ],
+  ports: () => ANSWER_PORTS,
+  listensTo: [FORM_ANSWERED_EVENT],
+  execute: waitForAnswer<SurveyConfig>(() => ANSWER_PORTS),
+});
+
 /* ------------------------------------------------------------------ roadmap */
 
 type Planned = Omit<PlannedNodeDefinition, "availability">;
 const planned: Planned[] = [
   // Triggers
-  {
-    type: "trigger.link_click",
-    category: "trigger",
-    title: "Link click",
-    description: "Starts when a tracked link is opened.",
-    icon: "Link",
-    phase: 11,
-  },
-  {
-    type: "trigger.form_submission",
-    category: "trigger",
-    title: "Form submitted",
-    description: "Starts when a campaign form is submitted.",
-    icon: "FileInput",
-    phase: 11,
-  },
   // Customer data
-  {
-    type: "customer.registration_form",
-    category: "customer",
-    title: "Registration form",
-    description: "Collects name and contact details.",
-    icon: "ClipboardList",
-    phase: 11,
-  },
-  {
-    type: "customer.phone",
-    category: "customer",
-    title: "Phone number",
-    description: "Asks for a phone number.",
-    icon: "Phone",
-    phase: 11,
-  },
   {
     type: "customer.whatsapp_otp",
     category: "customer",
     title: "WhatsApp OTP",
     description: "Verifies the phone number with a WhatsApp code.",
     icon: "MessageSquareLock",
-    phase: 11,
-  },
-  {
-    type: "customer.custom_form",
-    category: "customer",
-    title: "Custom form",
-    description: "Your own questions.",
-    icon: "FormInput",
-    phase: 11,
-  },
-  {
-    type: "customer.profile",
-    category: "customer",
-    title: "Customer profile",
-    description: "Updates profile fields.",
-    icon: "IdCard",
-    phase: 11,
+    phase: 12,
   },
   // Engagement
-  {
-    type: "engagement.quiz",
-    category: "engagement",
-    title: "Quiz",
-    description: "A short quiz.",
-    icon: "CircleHelp",
-    phase: 11,
-  },
-  {
-    type: "engagement.poll",
-    category: "engagement",
-    title: "Poll",
-    description: "A one-question poll.",
-    icon: "Vote",
-    phase: 11,
-  },
-  {
-    type: "engagement.survey",
-    category: "engagement",
-    title: "Survey",
-    description: "A multi-question survey.",
-    icon: "ListChecks",
-    phase: 11,
-  },
   {
     type: "engagement.contest",
     category: "engagement",
     title: "Contest",
     description: "Entries judged for prizes.",
     icon: "Trophy",
-    phase: 11,
+    phase: 12,
   },
   {
     type: "engagement.treasure_hunt",
@@ -2461,7 +2936,7 @@ const planned: Planned[] = [
     title: "Treasure hunt",
     description: "Clues that lead to shops.",
     icon: "Map",
-    phase: 11,
+    phase: 12,
   },
   {
     type: "engagement.spin_win",
@@ -2469,7 +2944,7 @@ const planned: Planned[] = [
     title: "Spin & win",
     description: "A prize wheel with odds and stock limits.",
     icon: "Disc3",
-    phase: 11,
+    phase: 12,
   },
   {
     type: "engagement.scratch_card",
@@ -2477,7 +2952,7 @@ const planned: Planned[] = [
     title: "Scratch card",
     description: "A digital scratch card.",
     icon: "Ticket",
-    phase: 11,
+    phase: 12,
   },
   {
     type: "engagement.challenge",
@@ -2485,7 +2960,7 @@ const planned: Planned[] = [
     title: "Challenge",
     description: "A task to complete.",
     icon: "Medal",
-    phase: 11,
+    phase: 12,
   },
   {
     type: "engagement.referral",
@@ -2493,7 +2968,7 @@ const planned: Planned[] = [
     title: "Referral",
     description: "Invite friends to join.",
     icon: "Share2",
-    phase: 11,
+    phase: 12,
   },
   // Conditions
   {
@@ -2502,7 +2977,7 @@ const planned: Planned[] = [
     title: "Location check",
     description: "Checks the customer is near a place (with permission).",
     icon: "MapPin",
-    phase: 11,
+    phase: 12,
   },
   // Rewards
   // Messages
@@ -2563,6 +3038,15 @@ export function createDefaultRegistry(): NodeRegistry {
     trackEngagement,
     redirect,
     aiContent,
+    linkClick,
+    formSubmission,
+    registrationForm,
+    phoneNumber,
+    customForm,
+    customerProfile,
+    quiz,
+    poll,
+    survey,
   ]) {
     registry.register(def);
   }
