@@ -4,13 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspace } from "@/components/dashboard/workspace-context";
 import { apiFetch } from "./api";
-import type {
-  CounterCustomer,
-  CounterEvent,
-  PickupLookup,
-  RewardClaim,
-  VisitRequest,
-} from "./contracts";
+import type { CounterCustomer, CounterEvent, PickupLookup, VisitRequest } from "./contracts";
 import {
   checkInDemo,
   decideDemoVisit,
@@ -81,17 +75,23 @@ export function useDecideVisit() {
   const { demo, orgId } = useMode();
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: (v: { id: string; decision: "confirmed" | "rejected"; reason: string | null }) =>
+    mutationFn: (v: {
+      id: string;
+      customer: string;
+      decision: "confirmed" | "rejected";
+      reason: string | null;
+    }) =>
       demo
         ? demoCall(() => decideDemoVisit(orgId, v.id, v.decision, v.reason))
-        : apiFetch<VisitRequest>(`/counter/visits/${enc(v.id)}/decision`, {
-            method: "POST",
-            body: JSON.stringify({ decision: v.decision, reason: v.reason }),
-          }),
-    onSuccess: (r) => {
+        : apiFetch<unknown>(
+            `/visit-claims/${enc(v.id)}/${v.decision === "confirmed" ? "confirm" : "reject"}`,
+            // The API doesn't take a reason yet; it's sent so the player can be told why.
+            { method: "POST", body: JSON.stringify({ reason: v.reason }) },
+          ),
+    onSuccess: (_r, v) => {
       invalidate("customers", "customer");
       toast.success(
-        r.status === "confirmed" ? `Visit confirmed for ${r.customer.label}` : "Visit rejected",
+        v.decision === "confirmed" ? `Visit confirmed for ${v.customer}` : "Visit rejected",
         demo ? DEMO_NOTE : undefined,
       );
     },
@@ -137,8 +137,8 @@ export function useLookupPickup() {
     mutationFn: (v: { code: string; locationId: string }) =>
       demo
         ? demoCall(() => lookupDemoPickup(orgId, v.code, v.locationId), 200)
-        : apiFetch<PickupLookup>(`/counter/pickups/${enc(v.code)}`, {
-            query: { locationId: v.locationId },
+        : apiFetch<PickupLookup>("/redemptions/lookup", {
+            query: { code: v.code, locationId: v.locationId },
           }),
   });
 }
@@ -147,16 +147,17 @@ export function useRedeemPickup() {
   const { demo, orgId } = useMode();
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: (v: { code: string; locationId: string }) =>
+    mutationFn: (v: { code: string; locationId: string; reward: string }) =>
       demo
         ? demoCall(() => redeemDemoPickup(orgId, v.code, v.locationId))
-        : apiFetch<RewardClaim>(`/counter/pickups/${enc(v.code)}/redeem`, {
+        : apiFetch<unknown>("/redemptions", {
             method: "POST",
-            body: JSON.stringify({ locationId: v.locationId }),
+            body: JSON.stringify({ staffCode: v.code, locationId: v.locationId }),
+            headers: { "Idempotency-Key": crypto.randomUUID() },
           }),
-    onSuccess: (c) => {
+    onSuccess: (_r, v) => {
       invalidate("reward-claims", "reward-redemptions", "rewards", "reward");
-      toast.success(`${c.reward.name} handed over`, demo ? DEMO_NOTE : undefined);
+      toast.success(`${v.reward} handed over`, demo ? DEMO_NOTE : undefined);
     },
     onError: (e) => toast.error("Couldn’t redeem it", { description: e.message }),
   });

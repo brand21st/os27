@@ -146,8 +146,8 @@ export function useRevokeInvite() {
     (invite: TeamInvite, { demo, orgId }) =>
       demo
         ? demoRun(() => revokeDemoInvite(orgId, invite.id))
-        : apiFetch<TeamInvite>(`/invitations/${encodeURIComponent(invite.id)}`, {
-            method: "DELETE",
+        : apiFetch<TeamInvite>(`/invitations/${encodeURIComponent(invite.id)}/revoke`, {
+            method: "POST",
           }),
     (_r, i) => `Invite to ${i.email} revoked`,
     "Couldn’t revoke the invite",

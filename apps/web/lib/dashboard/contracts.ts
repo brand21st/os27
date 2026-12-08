@@ -1273,7 +1273,7 @@ export const PointsAdjustmentInput = z.object({
     .int("Whole points only")
     .min(1, "At least 1 point")
     .max(10_000, "10,000 points at most per adjustment"),
-  reason: z.string().trim().min(8, "Say why, in a few words").max(200),
+  reason: z.string().trim().min(8, "Say why, in a few words").max(150, "150 characters at most"),
 });
 export type PointsAdjustmentInput = z.input<typeof PointsAdjustmentInput>;
 export type PointsAdjustmentParsed = z.output<typeof PointsAdjustmentInput>;

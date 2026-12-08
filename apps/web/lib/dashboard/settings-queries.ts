@@ -25,7 +25,7 @@ export function useOrgSettings() {
   return useQuery({
     queryKey: ["org-settings", orgKey],
     queryFn: () =>
-      demo ? delay(demoSettings(orgId)) : apiFetch<OrganizationSettings>("/organization"),
+      demo ? delay(demoSettings(orgId)) : apiFetch<OrganizationSettings>("/organizations/current"),
   });
 }
 
@@ -65,7 +65,7 @@ function useSettingsMutation<V>(
 export function useSaveOrgProfile() {
   return useSettingsMutation(
     (v: OrganizationProfileParsed, orgId) => saveDemoProfile(orgId, v),
-    "/organization",
+    "/organizations/current",
     "Organisation details saved",
   );
 }
@@ -73,7 +73,7 @@ export function useSaveOrgProfile() {
 export function useSaveSecurity() {
   return useSettingsMutation(
     (v: SecuritySettingsInput, orgId) => saveDemoSecurity(orgId, v.allowedEmailDomains),
-    "/organization/security",
+    "/organizations/current/security",
     "Security settings saved",
   );
 }

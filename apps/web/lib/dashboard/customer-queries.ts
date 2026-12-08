@@ -154,9 +154,9 @@ export function useAdjustPoints() {
     mutationFn: async (v: { id: string; input: PointsAdjustmentParsed }) => {
       const delta = v.input.direction === "add" ? v.input.points : -v.input.points;
       if (!demo) {
-        return apiFetch(`/customers/${v.id}/points-adjustments`, {
+        return apiFetch("/points/adjustments", {
           method: "POST",
-          body: JSON.stringify({ delta, reason: v.input.reason }),
+          body: JSON.stringify({ customerId: v.id, delta, note: v.input.reason }),
           headers: { "Idempotency-Key": crypto.randomUUID() },
         });
       }

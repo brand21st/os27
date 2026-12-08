@@ -142,7 +142,14 @@ function Visits({ locationId, now }: { locationId: string; now: number }) {
                   size="sm"
                   disabled={!can.allowed || decide.isPending}
                   title={can.reason}
-                  onClick={() => decide.mutate({ id: v.id, decision: "confirmed", reason: null })}
+                  onClick={() =>
+                    decide.mutate({
+                      id: v.id,
+                      customer: v.customer.label,
+                      decision: "confirmed",
+                      reason: null,
+                    })
+                  }
                 >
                   <Check /> Confirm visit
                 </Button>
@@ -179,7 +186,12 @@ function Visits({ locationId, now }: { locationId: string; now: number }) {
                 disabled={reason.trim().length < 3 || decide.isPending}
                 onClick={() =>
                   decide.mutate(
-                    { id: rejecting.id, decision: "rejected", reason: reason.trim() },
+                    {
+                      id: rejecting.id,
+                      customer: rejecting.customer.label,
+                      decision: "rejected",
+                      reason: reason.trim(),
+                    },
                     { onSettled: () => setRejecting(null) },
                   )
                 }
@@ -422,7 +434,7 @@ function Pickup({ locationId }: { locationId: string }) {
                 disabled={redeem.isPending}
                 onClick={() =>
                   redeem.mutate(
-                    { code: p.code, locationId },
+                    { code: p.code, locationId, reward: p.claim.reward.name },
                     { onSettled: () => setConfirm(false) },
                   )
                 }
