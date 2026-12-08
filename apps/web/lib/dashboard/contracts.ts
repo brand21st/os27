@@ -2987,3 +2987,55 @@ export interface Experiment extends Omit<ExperimentInputParsed, "a" | "b"> {
   /** Cumulative conversion rates by day, for the chart. */
   daily: { date: string; a: number | null; b: number | null }[];
 }
+
+/* ---------- Counter: merchant staff (M5, proposed) ---------- */
+/*
+ * What staff do at the counter. Every action is a server-side transaction: confirming a visit
+ * writes the verification and any points; redeeming marks the claim used once, atomically, so
+ * the same code can't be accepted twice at two counters.
+ */
+
+export interface VisitRequest {
+  id: string;
+  /** Six digits on the customer's phone, so staff can match the right person. */
+  code: string;
+  customer: { id: string; label: string };
+  campaign: { id: string; name: string };
+  checkpoint: string | null;
+  location: { id: string; name: string };
+  requestedAt: string;
+  status: "pending" | "confirmed" | "rejected";
+  decidedAt: string | null;
+  decidedBy: string | null;
+  reason: string | null;
+}
+
+export interface CounterCustomer {
+  id: string;
+  label: string;
+  memberCode: string;
+  tier: string | null;
+  points: number | null;
+  verifiedVisits: number;
+  lastActiveAt: string;
+  /** Already checked in at this location today (one check-in per location per day). */
+  checkedInToday: boolean;
+}
+
+export interface PickupLookup {
+  code: string;
+  claim: RewardClaim;
+  /** Locations where it can be handed over; empty means anywhere in the organisation. */
+  redeemAt: { id: string; name: string }[];
+  /** Why it can't be redeemed here, or null when it can. */
+  problem: string | null;
+}
+
+export interface CounterEvent {
+  id: string;
+  at: string;
+  kind: "visit_confirmed" | "visit_rejected" | "check_in" | "redeemed";
+  summary: string;
+  by: string;
+  location: { id: string; name: string };
+}

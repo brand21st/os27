@@ -6,8 +6,10 @@ import {
   FlaskConical,
   Flag,
   Gamepad2,
+  Gavel,
   Gift,
   Handshake,
+  HandCoins,
   Heart,
   KeyRound,
   LayoutDashboard,
@@ -15,6 +17,7 @@ import {
   MapPin,
   Map as MapIcon,
   Megaphone,
+  ScanLine,
   Plug,
   QrCode,
   Settings,
@@ -117,6 +120,46 @@ export const NAV_GROUPS: NavGroup[] = [
         endpoint: "GET /customers",
         permission: "customers.read",
         description: "Customer profiles, segments, consent history and activity timelines.",
+      }),
+      m({
+        id: "counter",
+        label: "Counter",
+        href: "/dashboard/counter",
+        icon: ScanLine,
+        status: "ready",
+        milestone: "M5",
+        endpoint: "POST /counter/redemptions/verify",
+        permission: "redemptions.verify",
+        description: "Confirm visits, check customers in and hand over rewards at the counter.",
+        keywords: ["staff", "verify", "redeem", "check-in", "pickup"],
+      }),
+    ],
+  },
+  {
+    id: "role",
+    label: "Your work",
+    modules: [
+      m({
+        id: "sponsor-portal",
+        label: "Sponsor portal",
+        href: "/dashboard/sponsor-portal",
+        icon: HandCoins,
+        status: "ready",
+        milestone: "M6",
+        endpoint: "GET /sponsor-portal",
+        permission: "analytics.aggregate.read",
+        description: "Your sponsored campaigns, funded rewards and combined results.",
+      }),
+      m({
+        id: "judging",
+        label: "Judging",
+        href: "/dashboard/judging",
+        icon: Gavel,
+        status: "ready",
+        milestone: "Later",
+        endpoint: "GET /judging/assignments",
+        permission: "contests.judge",
+        description: "Contest entries assigned to you, and your scores.",
       }),
     ],
   },
@@ -401,6 +444,8 @@ export interface NavViewer {
   orgType: OrgType;
   /** `null` means "no session yet" — show the full map so the product can be explored. */
   permissions: string[] | null;
+  /** Role-based view (§19). Shapes navigation only; the API enforces access. */
+  allow?: (moduleId: string) => boolean;
 }
 
 export function visibleGroups(viewer: NavViewer): NavGroup[] {
@@ -409,7 +454,8 @@ export function visibleGroups(viewer: NavViewer): NavGroup[] {
     modules: g.modules.filter(
       (mod) =>
         (!mod.orgTypes || mod.orgTypes.includes(viewer.orgType)) &&
-        (viewer.permissions === null || viewer.permissions.includes(mod.permission)),
+        (viewer.permissions === null || viewer.permissions.includes(mod.permission)) &&
+        (!viewer.allow || viewer.allow(mod.id)),
     ),
   })).filter((g) => g.modules.length > 0);
 }

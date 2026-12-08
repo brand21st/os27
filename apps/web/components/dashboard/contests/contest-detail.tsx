@@ -471,7 +471,7 @@ function ScoreDialog({
   );
 }
 
-function ScoringTab({ c, entries }: { c: Contest; entries: ContestEntry[] }) {
+export function ScoringTab({ c, entries }: { c: Contest; entries: ContestEntry[] }) {
   const me = c.judges.find((j) => j.isYou)!;
   const [open, setOpen] = useState<{ e: ContestEntry; n: number } | null>(null);
   // Fixed, neutral order so the entrant can't be guessed from position.

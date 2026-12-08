@@ -31,6 +31,8 @@ export const LIVE_WRITES = {
   intelligence: { live: false, milestone: "Later" },
   automations: { live: false, milestone: "Later" },
   experiments: { live: false, milestone: "Later" },
+  counter: { live: false, milestone: "M5" },
+  judging: { live: false, milestone: "Later" },
 } as const;
 
 export type WriteCapability = keyof typeof LIVE_WRITES;
