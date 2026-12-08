@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { StepIcon } from "./flow-icons";
 import { CATEGORY_STYLE, def, portsOf, type StepNode } from "./flow-model";
-import { CheckpointPicker, RewardPicker } from "./step-pickers";
+import { CheckpointPicker, RewardPicker, SegmentPicker, VariantsEditor } from "./step-pickers";
 
 const selectClass =
   "h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50";
@@ -295,6 +295,20 @@ function Field({
           onChange={onChange}
         />
       );
+      break;
+    case "segment":
+      control = (
+        <SegmentPicker
+          id={id}
+          value={value}
+          invalid={invalid}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      );
+      break;
+    case "variants":
+      control = <VariantsEditor value={value} disabled={disabled} onChange={onChange} />;
       break;
     case "rules":
       control = (

@@ -31,6 +31,10 @@ export interface ParticipantFacts {
   tags: string[];
   /** Consent purposes the customer has currently granted (e.g. `marketing_whatsapp`). */
   consents: string[];
+  /** Ids of the organization's active segments the customer is in (phase 5). */
+  segments?: string[];
+  /** The customer the journey belongs to; A/B tests assign variants by it (phase 5). */
+  customerId?: string;
 }
 
 export type WaitState =

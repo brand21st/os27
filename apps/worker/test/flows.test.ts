@@ -5,7 +5,15 @@ import {
   type Transaction,
   withTenant,
 } from "@engage/database";
-import { type FlowGraph, treasureHuntFlow, validateFlow } from "@engage/flows";
+import {
+  assignVariant,
+  type CustomerProfile,
+  type FlowGraph,
+  type SegmentDefinition,
+  segmentMatches,
+  treasureHuntFlow,
+  validateFlow,
+} from "@engage/flows";
 import { sql } from "drizzle-orm";
 import pg from "pg";
 import { pino } from "pino";
@@ -727,6 +735,323 @@ describe("phase 4: messages", () => {
       await pgMessage(
         inOrg(owner, (tx) =>
           tx.execute(sql`select * from public.engage_flow_claim_messages(1, 10)`),
+        ),
+      ),
+    ).toMatch(/permission denied/);
+  });
+});
+
+describe("phase 5: segments and A/B tests", () => {
+  const step = (id: string, type: string, config: Record<string, unknown> = {}) => ({
+    id,
+    type,
+    typeVersion: 1,
+    position: { x: 0, y: 0 },
+    config,
+  });
+  const link = (source: string, target: string, sourcePort = "out") => ({
+    id: `${source}-${sourcePort}-${target}`,
+    source,
+    sourcePort,
+    target,
+  });
+
+  async function createSegment(userId: string, name: string, definition: SegmentDefinition) {
+    return inOrg(userId, async (tx) => {
+      const r = await tx.execute<{ id: string }>(
+        sql`insert into public.customer_segments (organization_id, name, definition, created_by)
+            values (${org}::uuid, ${name}, ${JSON.stringify(definition)}::jsonb, ${userId}::uuid)
+            returning id`,
+      );
+      return r.rows[0]!.id;
+    });
+  }
+
+  it("routes by segment, splits stably by variant and reports both as aggregates", async () => {
+    const vip = await createSegment(owner, `VIP ${process.pid}`, {
+      match: "all",
+      rules: [{ field: "has_tag", op: "is", value: "vip" }],
+    });
+    await createSegment(owner, `Rare ${process.pid}`, {
+      match: "all",
+      rules: [{ field: "has_tag", op: "is", value: "rare" }],
+    });
+    const graph: FlowGraph = {
+      schemaVersion: 1,
+      nodes: [
+        step("join", "trigger.customer_registered"),
+        step("seg", "condition.segment", { segmentId: vip }),
+        step("ab", "analytics.ab_test", {
+          name: "Welcome",
+          variants: [
+            { label: "Short", weight: 50 },
+            { label: "Long", weight: 50 },
+          ],
+        }),
+        step("short", "end.completed"),
+        step("long", "end.completed"),
+        step("other", "end.completed"),
+      ],
+      edges: [
+        link("join", "seg"),
+        link("seg", "ab", "yes"),
+        link("seg", "other", "no"),
+        link("ab", "short", "a"),
+        link("ab", "long", "b"),
+      ],
+    };
+    const hunt = await createHunt("Segment hunt", graph);
+    const e = engine();
+    const people: { customer: string; participation: string; vip: boolean }[] = [];
+    for (let i = 0; i < 9; i++) {
+      const joined = await join(await createUser(`Seg ${i}`), hunt.campaignId);
+      const isVip = i < 6;
+      if (isVip) {
+        await admin.query(
+          `insert into public.customer_tags (organization_id, customer_id, tag, source)
+           values ($1, $2, 'vip', 'test')`,
+          [org, joined.customer_id],
+        );
+      }
+      await e.handleEvent(await lastEvent("participation.created", joined.customer_id));
+      people.push({
+        customer: joined.customer_id,
+        participation: joined.participation_id,
+        vip: isVip,
+      });
+    }
+
+    const counts: Record<string, number> = { a: 0, b: 0 };
+    for (const p of people) {
+      const run = (await runOf(p.participation))!;
+      expect(run.status).toBe("completed");
+      if (!p.vip) {
+        expect(run.node).toBe("other");
+        continue;
+      }
+      // The database hands the engine the customer id, so assignment is the shared stable hash.
+      const expected = assignVariant(p.customer, "ab:Welcome", [50, 50]).id;
+      expect(run.node).toBe(expected === "a" ? "short" : "long");
+      counts[expected] = (counts[expected] ?? 0) + 1;
+    }
+
+    const insights = await inOrg(owner, (tx) =>
+      tx.execute<{ i: Record<string, any> }>(
+        sql`select public.engage_flow_insights(${hunt.campaignId}::uuid) as i`,
+      ),
+    );
+    const variants = insights.rows[0]!.i.variants.ab;
+    expect(variants.a?.entered ?? 0).toBe(counts.a);
+    expect(variants.b?.entered ?? 0).toBe(counts.b);
+    expect((variants.a?.completed ?? 0) + (variants.b?.completed ?? 0)).toBe(6);
+
+    const sponsor = await createUser("Sia Segments");
+    await admin.query(
+      "insert into public.org_members (organization_id, user_id, role) values ($1, $2, 'sponsor')",
+      [org, sponsor],
+    );
+    const bySegment = await inOrg(sponsor, (tx) =>
+      tx.execute<{ i: { minGroup: number; items: Record<string, unknown>[] } }>(
+        sql`select public.engage_flow_segment_insights(${hunt.campaignId}::uuid) as i`,
+      ),
+    );
+    const items = bySegment.rows[0]!.i.items;
+    expect(items.find((x) => x.segmentId === vip)).toMatchObject({
+      suppressed: false,
+      journeys: 6,
+      completed: 6,
+    });
+    // Groups under five journeys never show their numbers.
+    expect(items.find((x) => String(x.name).startsWith("Rare"))).toMatchObject({
+      suppressed: true,
+      journeys: null,
+      completed: null,
+    });
+  });
+
+  it("evaluates segment rules in SQL exactly like the engine", async () => {
+    const now = new Date("2026-12-08T10:00:00Z");
+    const definitions: SegmentDefinition[] = [
+      {
+        match: "all",
+        rules: [
+          { field: "points_balance", op: "gte", value: 50 },
+          { field: "verified_visits", op: "lte", value: 3 },
+        ],
+      },
+      {
+        match: "any",
+        rules: [
+          { field: "has_tag", op: "is_not", value: "vip" },
+          { field: "consent", op: "is", value: "marketing_email" },
+        ],
+      },
+      {
+        match: "all",
+        rules: [
+          { field: "last_active_days", op: "within", value: 30 },
+          { field: "campaigns_joined", op: "gte", value: 2 },
+        ],
+      },
+      { match: "any", rules: [{ field: "last_active_days", op: "not_within", value: 7 }] },
+    ];
+    const profiles: CustomerProfile[] = [];
+    for (const points of [0, 50, 120])
+      for (const visits of [0, 3, 9])
+        for (const tags of [[], ["vip"]])
+          for (const consents of [[], ["marketing_email"]])
+            for (const lastActiveAt of [
+              null,
+              "2026-12-07T10:00:00Z",
+              "2026-11-20T10:00:00Z",
+              "2026-06-01T10:00:00Z",
+            ])
+              profiles.push({
+                pointsBalance: points,
+                verifiedVisits: visits,
+                campaignsJoined: visits % 4,
+                tags,
+                consents,
+                lastActiveAt,
+              });
+
+    const { rows } = await admin.query<{ d: number; p: number; m: boolean }>(
+      `select d.ord - 1 as d, p.ord - 1 as p,
+              public.engage_segment_matches(d.value, p.value, $3::timestamptz) as m
+         from jsonb_array_elements($1::jsonb) with ordinality d(value, ord),
+              jsonb_array_elements($2::jsonb) with ordinality p(value, ord)`,
+      [JSON.stringify(definitions), JSON.stringify(profiles), now.toISOString()],
+    );
+    expect(rows).toHaveLength(definitions.length * profiles.length);
+    const mismatches = rows.filter(
+      (r) => segmentMatches(definitions[r.d]!, profiles[r.p]!, now) !== r.m,
+    );
+    expect(mismatches).toEqual([]);
+
+    // Fields or operators outside the closed list never match.
+    const odd = await admin.query<{ m: boolean }>(
+      `select public.engage_segment_matches(
+         '{"match":"any","rules":[{"field":"sql","op":"is","value":"x"},{"field":"points_balance","op":"between","value":1}]}',
+         '{"pointsBalance":5,"tags":[],"consents":[]}', now()) as m`,
+    );
+    expect(odd.rows[0]!.m).toBe(false);
+  });
+
+  it("lets only customer managers edit segments and keeps profiles private", async () => {
+    const sponsor = await createUser("Sol Sponsor");
+    await admin.query(
+      "insert into public.org_members (organization_id, user_id, role) values ($1, $2, 'sponsor')",
+      [org, sponsor],
+    );
+    const id = await createSegment(owner, `Regulars ${process.pid}`, {
+      match: "all",
+      rules: [{ field: "verified_visits", op: "gte", value: 1 }],
+    });
+
+    const seen = await inOrg(sponsor, (tx) =>
+      tx.execute<{ n: number }>(sql`select count(*)::int as n from public.customer_segments`),
+    );
+    expect(seen.rows[0]).toEqual({ n: 0 });
+    expect(
+      await pgMessage(
+        createSegment(sponsor, "Sneaky", {
+          match: "all",
+          rules: [{ field: "points_balance", op: "gte", value: 1 }],
+        }),
+      ),
+    ).toMatch(/row-level security/);
+    const preview = await inOrg(sponsor, (tx) =>
+      tx.execute<{ r: unknown }>(
+        sql`select public.engage_segment_preview(${org}::uuid, '{"match":"all","rules":[{"field":"points_balance","op":"gte","value":0}]}'::jsonb) as r`,
+      ),
+    );
+    expect(preview.rows[0]!.r).toBeNull();
+
+    const ownerPreview = await inOrg(owner, (tx) =>
+      tx.execute<{ r: { matching: number; total: number } }>(
+        sql`select public.engage_segment_preview(${org}::uuid, '{"match":"all","rules":[{"field":"points_balance","op":"gte","value":0}]}'::jsonb) as r`,
+      ),
+    );
+    expect(ownerPreview.rows[0]!.r.matching).toBe(ownerPreview.rows[0]!.r.total);
+    expect(ownerPreview.rows[0]!.r.total).toBeGreaterThan(0);
+    const sizes = await inOrg(owner, (tx) =>
+      tx.execute<{ s: Record<string, number> }>(
+        sql`select public.engage_segment_sizes(${org}::uuid) as s`,
+      ),
+    );
+    expect(typeof sizes.rows[0]!.s[id]).toBe("number");
+
+    // Another organization sees nothing; profiles are never callable from the app.
+    const outsider = await inOrg(
+      otherOwner,
+      (tx) =>
+        tx.execute<{ n: number }>(sql`select count(*)::int as n from public.customer_segments`),
+      otherOrg,
+    );
+    expect(outsider.rows[0]).toEqual({ n: 0 });
+    expect(
+      await pgMessage(
+        inOrg(owner, (tx) =>
+          tx.execute(sql`select public.engage_customer_profile(${org}::uuid, gen_random_uuid())`),
+        ),
+      ),
+    ).toMatch(/permission denied/);
+    // Bad definitions are refused by the table itself.
+    expect(
+      await pgMessage(
+        inOrg(owner, (tx) =>
+          tx.execute(sql`insert into public.customer_segments (organization_id, name, definition)
+            values (${org}::uuid, 'Empty', '{"match":"all","rules":[]}'::jsonb)`),
+        ),
+      ),
+    ).toMatch(/customer_segments_definition_check/);
+  });
+
+  it("stores recommendations for managers only and records each decision", async () => {
+    const hunt = await createHunt("Recommendation hunt");
+    const analyst = await createUser("Ana Sponsor");
+    await admin.query(
+      "insert into public.org_members (organization_id, user_id, role) values ($1, $2, 'sponsor')",
+      [org, analyst],
+    );
+    const insert = (userId: string) =>
+      inOrg(userId, (tx) =>
+        tx.execute<{ id: string }>(sql`insert into public.flow_recommendations
+          (organization_id, campaign_id, batch_id, kind, title, evidence, action, expected_benefit,
+           confidence, period_end, metrics, created_by, model)
+          values (${org}::uuid, ${hunt.campaignId}::uuid, gen_random_uuid(), 'drop_off',
+            'Many journeys stop at the second shop', '[{"metric":"node.hunt.failed","value":12}]',
+            'Shorten the deadline reminder', 'Possibly more completions', 'low', now(),
+            '{"journeys":40}', ${userId}::uuid, 'test-model') returning id`),
+      );
+    const rec = (await insert(owner)).rows[0]!.id;
+    expect(await pgMessage(insert(analyst))).toMatch(/row-level security/);
+    const visible = await inOrg(analyst, (tx) =>
+      tx.execute<{ n: number }>(sql`select count(*)::int as n from public.flow_recommendations`),
+    );
+    expect(visible.rows[0]).toEqual({ n: 0 });
+
+    // A decision needs a time, and the content can't be rewritten afterwards.
+    expect(
+      await pgMessage(
+        inOrg(owner, (tx) =>
+          tx.execute(
+            sql`update public.flow_recommendations set status = 'applied' where id = ${rec}::uuid`,
+          ),
+        ),
+      ),
+    ).toMatch(/flow_recommendations_decision_check/);
+    await inOrg(owner, (tx) =>
+      tx.execute(sql`update public.flow_recommendations
+        set status = 'dismissed', decided_by = ${owner}::uuid, decided_at = now()
+        where id = ${rec}::uuid`),
+    );
+    expect(
+      await pgMessage(
+        inOrg(owner, (tx) =>
+          tx.execute(
+            sql`update public.flow_recommendations set title = 'Edited' where id = ${rec}::uuid`,
+          ),
         ),
       ),
     ).toMatch(/permission denied/);

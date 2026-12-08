@@ -153,3 +153,45 @@ export const flowMessages = pgTable("flow_messages", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   sentAt: timestamp("sent_at", { withTimezone: true }),
 });
+
+// Phase 5 (20261209090000_flows-phase5.sql): saved customer segments (a SegmentDefinition from
+// @engage/flows) and stored AI recommendations with the aggregate metrics they were based on.
+export const customerSegments = pgTable("customer_segments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  name: text("name").notNull(),
+  description: text("description"),
+  definition: jsonb("definition").notNull(),
+  status: text("status").notNull().default("active"),
+  createdBy: uuid("created_by"),
+  createdAt,
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const flowRecommendations = pgTable(
+  "flow_recommendations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").notNull(),
+    campaignId: uuid("campaign_id").notNull(),
+    batchId: uuid("batch_id").notNull(),
+    flowVersion: integer("flow_version"),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    evidence: jsonb("evidence").notNull(),
+    action: text("action").notNull(),
+    expectedBenefit: text("expected_benefit").notNull(),
+    confidence: text("confidence").notNull(),
+    changeInstruction: text("change_instruction"),
+    status: text("status").notNull().default("open"),
+    model: text("model"),
+    periodStart: timestamp("period_start", { withTimezone: true }),
+    periodEnd: timestamp("period_end", { withTimezone: true }).notNull(),
+    metrics: jsonb("metrics").notNull(),
+    createdBy: uuid("created_by"),
+    decidedBy: uuid("decided_by"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    createdAt,
+  },
+  (t) => [index("flow_recommendations_campaign_idx").on(t.organizationId, t.campaignId)],
+);

@@ -39,7 +39,8 @@ import {
   Undo2,
 } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
+import { toast } from "sonner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -63,6 +64,10 @@ import {
   useSaveFlow,
 } from "@/lib/dashboard/flow-queries";
 import { useFlowStats } from "@/lib/dashboard/flow-journeys";
+import {
+  useDecideRecommendation,
+  useRecommendations,
+} from "@/lib/dashboard/recommendation-queries";
 import { cn } from "@/lib/utils";
 import { DemoBadge, QueryErrorState } from "../states";
 import { useWorkspace } from "../workspace-context";
@@ -173,6 +178,23 @@ function Editor({
   const [aiWizard, setAiWizard] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const ai = useFlowAiStatus();
+
+  // Applying an AI recommendation: open the assistant with its change, and record the decision
+  // only once the resulting draft has been saved.
+  const recommendationId = useSearchParams().get("recommendation");
+  const recommendations = useRecommendations(recommendationId ? campaignId : undefined);
+  const recommendation = recommendations.data?.recommendations.find(
+    (r) => r.id === recommendationId && r.status === "open" && r.changeInstruction,
+  );
+  const decide = useDecideRecommendation(campaignId);
+  const pendingRecommendation = useRef<string | null>(null);
+  const openedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!recommendation || readOnly || !ai.available) return;
+    if (openedFor.current === recommendation.id) return;
+    openedFor.current = recommendation.id;
+    setAssistantOpen(true);
+  }, [recommendation, readOnly, ai.available]);
   const history = useRef<{ past: Snapshot[]; future: Snapshot[] }>({ past: [], future: [] });
   const [historySize, setHistorySize] = useState({ past: 0, future: 0 });
   const lastConfigEdit = useRef<{ id: string; at: number } | null>(null);
@@ -481,12 +503,23 @@ function Editor({
       setServer(result);
       // Changes made while the request was in flight stay dirty.
       setSaveState((s) => (s === "saving" ? "saved" : s));
+      const applied = pendingRecommendation.current;
+      if (applied) {
+        pendingRecommendation.current = null;
+        decide.mutate(
+          { id: applied, decision: "applied" },
+          {
+            onSuccess: () =>
+              toast.success("Recommendation applied as a draft. Publish when you’re ready."),
+          },
+        );
+      }
     } catch (e) {
       setSaveState(
         e instanceof ApiError && e.code === "FLOW_REVISION_CONFLICT" ? "conflict" : "error",
       );
     }
-  }, [readOnly, save, revision, graph]);
+  }, [readOnly, save, revision, graph, decide]);
 
   useEffect(() => {
     if (saveState !== "dirty") return;
@@ -805,7 +838,16 @@ function Editor({
             campaignId={campaignId}
             graph={graph}
             readOnly={readOnly}
-            onApply={applyAiEdit}
+            key={recommendation?.id ?? "assistant"}
+            seed={
+              recommendation
+                ? { title: recommendation.title, instruction: recommendation.changeInstruction! }
+                : undefined
+            }
+            onApply={(g) => {
+              if (recommendation) pendingRecommendation.current = recommendation.id;
+              applyAiEdit(g);
+            }}
             onClose={() => setAssistantOpen(false)}
           />
         ) : (

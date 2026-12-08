@@ -4,6 +4,7 @@ import { Handle, type NodeProps, Position } from "@xyflow/react";
 import { AlertCircle, AlertTriangle, Clock } from "lucide-react";
 import { memo } from "react";
 import { type MessageCounts, useRewardOptions } from "@/lib/dashboard/flow-queries";
+import { useSegments } from "@/lib/dashboard/segment-queries";
 import { cn } from "@/lib/utils";
 import { StepIcon } from "./flow-icons";
 import { CATEGORY_STYLE, def, isTrigger, portsOf, type StepNode } from "./flow-model";
@@ -49,6 +50,8 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
               d?.title
             ) : data.type === "reward.unlock" ? (
               <RewardSummary rewardId={data.config.rewardId} />
+            ) : data.type === "condition.segment" ? (
+              <SegmentSummary segmentId={data.config.segmentId} />
             ) : (
               summary(data)
             )}
@@ -154,6 +157,14 @@ function MessageCountsView({ m }: { m: MessageCounts }) {
   );
 }
 
+/** The chosen segment's name, from the (cached) segments list. */
+function SegmentSummary({ segmentId }: { segmentId: unknown }) {
+  const segments = useSegments("active");
+  if (typeof segmentId !== "string" || !segmentId) return <>Choose a segment</>;
+  if (segments.isPending) return <>Customer segment</>;
+  return <>{segments.data?.find((s) => s.id === segmentId)?.name ?? "Segment not active"}</>;
+}
+
 /** The chosen reward's name, from the (cached) rewards list. */
 function RewardSummary({ rewardId }: { rewardId: unknown }) {
   const { options } = useRewardOptions();
@@ -194,6 +205,15 @@ function summary(data: StepNode["data"]): string {
       return `≥ ${c.min ?? 0} ${c.measure ?? "visits"}`;
     case "condition.if_else":
       return `${Array.isArray(c.rules) ? c.rules.length : 0} rule(s), ${c.match === "any" ? "any" : "all"}`;
+    case "analytics.ab_test": {
+      const vs = Array.isArray(c.variants)
+        ? (c.variants as { label: string; weight: number }[])
+        : [];
+      const total = vs.reduce((a, v) => a + (Number(v.weight) || 0), 0);
+      return vs
+        .map((v) => `${v.label} ${total ? Math.round((v.weight / total) * 100) : 0}%`)
+        .join(" · ");
+    }
     case "analytics.goal":
     case "analytics.conversion":
       return String(c.name ?? "");

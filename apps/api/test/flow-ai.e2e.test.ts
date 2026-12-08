@@ -416,6 +416,278 @@ describe("AI flow design", () => {
   });
 });
 
+describe("segments and AI recommendations", () => {
+  let recOrg: string;
+  let recCampaign: string;
+  const recCall = (
+    method: "GET" | "POST" | "PUT" | "PATCH",
+    path: string,
+    as = "planner",
+    body?: unknown,
+    o = recOrg,
+  ) => call(method, path, { as, org: o, ...(body !== undefined && { body }) });
+
+  beforeAll(async () => {
+    await createUser("planner");
+    await createUser("backer");
+    await createUser("meera", "Meera Nair");
+    recOrg = (
+      await call("POST", "/organizations", {
+        as: "planner",
+        body: { name: "Lake Fest", slug: "rec-fest" },
+      })
+    ).json.id;
+    await admin.query(
+      `insert into public.org_members (organization_id, user_id, role) values ($1, $2, 'sponsor')`,
+      [recOrg, users.backer!.id],
+    );
+    const business = await recCall("POST", "/businesses", "planner", {
+      name: "Boat Cafe",
+      slug: "boat-cafe",
+    });
+    const loc = await recCall("POST", "/locations", "planner", {
+      businessId: business.json.id,
+      name: "Boat Cafe, Jetty",
+      timezone: "UTC",
+    });
+    recCampaign = (
+      await recCall("POST", "/campaigns", "planner", {
+        config: config({ name: "Lake hunt", locationIds: [loc.json.id] }),
+      })
+    ).json.id;
+  });
+
+  it("saves segments with plain-language rules and counts, for customer managers only", async () => {
+    const definition = {
+      match: "all",
+      rules: [{ field: "verified_visits", op: "gte", value: 2 }],
+    };
+    const preview = await recCall("POST", "/segments/preview", "planner", { definition });
+    expect(preview.status).toBe(200);
+    expect(preview.json).toMatchObject({ matching: 0, total: 0 });
+    expect(preview.json.summary).toBe("Customers who have at least 2 verified visits");
+
+    const created = await recCall("POST", "/segments", "planner", {
+      name: "Regulars",
+      definition,
+    });
+    expect(created.status).toBe(201);
+    expect(created.json).toMatchObject({ name: "Regulars", status: "active", size: 0 });
+    const dup = await recCall("POST", "/segments", "planner", { name: "regulars", definition });
+    expect(dup.status).toBe(409);
+    expect(dup.json.error.code).toBe("SEGMENT_NAME_TAKEN");
+    const bad = await recCall("POST", "/segments", "planner", {
+      name: "Hackers",
+      definition: { match: "all", rules: [{ field: "sql", op: "is", value: "drop" }] },
+    });
+    expect(bad.status).toBe(400);
+
+    const list = await recCall("GET", "/segments");
+    expect(list.json.segments.map((s: { name: string }) => s.name)).toEqual(["Regulars"]);
+    expect((await recCall("GET", "/segments", "backer")).status).toBe(403);
+    expect(
+      (await recCall("POST", "/segments", "backer", { name: "Mine", definition })).status,
+    ).toBe(403);
+    expect((await recCall("GET", "/segments", "rival", undefined, otherOrg)).json.segments).toEqual(
+      [],
+    );
+    expect(
+      (await recCall("GET", `/segments/${created.json.id}`, "rival", undefined, otherOrg)).status,
+    ).toBe(404);
+
+    const archived = await recCall("PATCH", `/segments/${created.json.id}`, "planner", {
+      status: "archived",
+    });
+    expect(archived.json).toMatchObject({ status: "archived", size: null });
+    expect((await recCall("GET", "/segments")).json.segments).toEqual([]);
+    const restored = await recCall("PATCH", `/segments/${created.json.id}`, "planner", {
+      status: "active",
+    });
+    expect(restored.json.status).toBe("active");
+  });
+
+  it("offers saved segments to the flow-design AI by name and rule only", async () => {
+    const segment = (await recCall("GET", "/segments")).json.segments[0];
+    fake.queue.push(huntDraft);
+    const res = await recCall("POST", `/campaigns/${recCampaign}/flow/ai/generate`, "planner", {
+      brief: "A hunt across three shops.",
+    });
+    expect(res.status).toBe(200);
+    const prompt = fake.calls.at(-1)!.messages[0]!.content;
+    expect(prompt).toContain(segment.id);
+    expect(prompt).toContain("at least 2 verified visits");
+    expect(fake.calls.at(-1)!.system).toContain("condition.segment needs a segmentId");
+  });
+
+  it("needs real results before recommending anything", async () => {
+    const calls = fake.calls.length;
+    const none = await recCall("POST", `/campaigns/${recCampaign}/flow/recommendations`);
+    expect(none.status).toBe(409);
+    expect(none.json.error.code).toBe("FLOW_NOT_PUBLISHED");
+
+    const saved = await recCall("PUT", `/campaigns/${recCampaign}/flow`, "planner", {
+      revision: 0,
+      graph: treasureHuntFlow(),
+    });
+    expect(saved.status).toBe(200);
+    expect(
+      (
+        await recCall("POST", `/campaigns/${recCampaign}/flow/publish`, "planner", {
+          revision: saved.json.revision,
+        })
+      ).status,
+    ).toBe(200);
+    const empty = await recCall("POST", `/campaigns/${recCampaign}/flow/recommendations`);
+    expect(empty.status).toBe(409);
+    expect(empty.json.error.code).toBe("FLOW_NO_RESULTS");
+    expect(fake.calls.length).toBe(calls);
+  });
+
+  it("grounds recommendations in cited metrics, caps confidence and records decisions", async () => {
+    expect(
+      (await recCall("POST", `/campaigns/${recCampaign}/publish`, "planner")).status,
+    ).toBeLessThan(300);
+    expect(
+      (await call("POST", `/campaigns/${recCampaign}/join`, { as: "meera", body: {} })).status,
+    ).toBeLessThan(300);
+    const { rows } = await admin.query<{ id: string; customer_id: string }>(
+      "select id, customer_id from public.participations where campaign_id = $1",
+      [recCampaign],
+    );
+    const run = await admin.query<{ id: string }>(
+      `insert into public.flow_runs (organization_id, campaign_id, flow_version, participation_id, customer_id, status, state)
+       values ($1, $2, 1, $3, $4, 'waiting', '{"nodeId":"hunt"}') returning id`,
+      [recOrg, recCampaign, rows[0]!.id, rows[0]!.customer_id],
+    );
+    await admin.query(
+      `insert into public.flow_run_steps (organization_id, run_id, seq, node_id, node_type, outcome, port)
+       values ($1, $2, 1, 'join', 'trigger.customer_registered', 'passed', 'out'),
+              ($1, $2, 2, 'hunt', 'engagement.shop_checkin', 'waiting', null)`,
+      [recOrg, run.rows[0]!.id],
+    );
+
+    const good = {
+      kind: "drop_off",
+      title: "Journeys stall at the shop hunt",
+      evidence: ["journeys.total", "step.hunt.waiting"],
+      action: "Send a reminder email a day into the hunt listing the shops left.",
+      expectedBenefit: "Reminders may help more people finish.",
+      confidence: "high",
+      changeInstruction: 'Add an email step after "welcome" reminding customers about the hunt.',
+    };
+    // First answer: an invented metric and a promise. The repair round fixes both.
+    fake.queue.push(
+      {
+        recommendations: [
+          { ...good, evidence: ["journeys.total", "made.up"] },
+          { ...good, kind: "retention", expectedBenefit: "This is guaranteed to double sales." },
+        ],
+      },
+      { recommendations: [good] },
+    );
+    const before = fake.calls.length;
+    const res = await recCall("POST", `/campaigns/${recCampaign}/flow/recommendations`);
+    expect(res.status).toBe(200);
+    expect(fake.calls.length - before).toBe(2);
+    const repair = fake.calls.at(-1)!.messages.at(-1)!.content;
+    expect(repair).toContain("unknown metric keys (made.up)");
+    expect(repair).toContain("presents an estimate as guaranteed");
+
+    const prompt = fake.calls.at(-2)!.messages[0]!.content;
+    expect(prompt).toContain("journeys.total | Journeys started | 1");
+    expect(prompt).toContain("step.hunt.waiting");
+    expect(prompt).not.toContain("Meera");
+    expect(prompt).not.toContain(rows[0]!.customer_id);
+
+    const [rec] = res.json.recommendations;
+    expect(rec).toMatchObject({
+      kind: "drop_off",
+      status: "open",
+      model: "test/scripted",
+      flowVersion: 1,
+      // One journey is far too few for anything but low confidence.
+      confidence: "low",
+      evidence: [
+        { key: "journeys.total", label: "Journeys started", value: 1 },
+        expect.objectContaining({ key: "step.hunt.waiting", value: 1 }),
+      ],
+    });
+    const stored = await admin.query<{ metrics: { journeys: number }; period_end: Date }>(
+      "select metrics, period_end from public.flow_recommendations where id = $1",
+      [rec.id],
+    );
+    expect(stored.rows[0]!.metrics.journeys).toBe(1);
+
+    // Segment results are aggregate and suppressed below five journeys; sponsors may read them.
+    const bySegment = await recCall("GET", `/campaigns/${recCampaign}/flow/segments`, "backer");
+    expect(bySegment.status).toBe(200);
+    expect(bySegment.json).toMatchObject({
+      minGroup: 5,
+      items: [{ name: "Regulars", suppressed: true, journeys: null, completed: null }],
+    });
+
+    // Analysts and managers can read; sponsors can't, and can't generate.
+    expect(
+      (await recCall("GET", `/campaigns/${recCampaign}/flow/recommendations`, "backer")).status,
+    ).toBe(403);
+    expect(
+      (await recCall("POST", `/campaigns/${recCampaign}/flow/recommendations`, "backer")).status,
+    ).toBe(403);
+
+    // A new batch replaces open ones.
+    fake.queue.push({ recommendations: [{ ...good, title: "Second look" }] });
+    const second = await recCall("POST", `/campaigns/${recCampaign}/flow/recommendations`);
+    const listed = await recCall("GET", `/campaigns/${recCampaign}/flow/recommendations`);
+    expect(listed.json.recommendations.map((r: { title: string }) => r.title)).toEqual([
+      "Second look",
+    ]);
+    const closed = await recCall(
+      "POST",
+      `/campaigns/${recCampaign}/flow/recommendations/${rec.id}/decision`,
+      "planner",
+      { decision: "applied" },
+    );
+    expect(closed.status).toBe(409);
+
+    const newest = second.json.recommendations[0].id;
+    const decided = await recCall(
+      "POST",
+      `/campaigns/${recCampaign}/flow/recommendations/${newest}/decision`,
+      "planner",
+      { decision: "dismissed" },
+    );
+    expect(decided.json).toMatchObject({ status: "dismissed" });
+    expect(decided.json.decidedAt).not.toBeNull();
+    const audit = await admin.query<{ action: string }>(
+      "select action from public.audit_logs where target_id = $1",
+      [newest],
+    );
+    expect(audit.rows.map((r) => r.action)).toEqual(["flow.recommendation_dismissed"]);
+    // Recording a decision changes nothing in the flow itself.
+    const flow = await recCall("GET", `/campaigns/${recCampaign}/flow`);
+    expect(flow.json.revision).toBe(1);
+  });
+
+  it("shares the hourly AI budget with flow design", async () => {
+    let last = 0;
+    for (let i = 0; i < 15 && last !== 429; i++) {
+      fake.queue.push(huntDraft);
+      last = (
+        await recCall("POST", `/campaigns/${recCampaign}/flow/ai/generate`, "planner", {
+          brief: "A hunt across three shops.",
+        })
+      ).status;
+    }
+    expect(last).toBe(429);
+    const calls = fake.calls.length;
+    const res = await recCall("POST", `/campaigns/${recCampaign}/flow/recommendations`);
+    expect(res.status).toBe(429);
+    expect(res.json.error.code).toBe("AI_RATE_LIMITED");
+    expect(fake.calls.length).toBe(calls);
+    fake.queue = [];
+  });
+});
+
 describe("AI provider configuration", () => {
   it("is unavailable without a key and never calls out", async () => {
     const provider = createAiProvider(

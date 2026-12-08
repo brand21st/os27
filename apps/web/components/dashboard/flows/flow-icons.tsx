@@ -20,11 +20,13 @@ import {
   PartyPopper,
   ShieldCheck,
   Sparkles,
+  Split,
   Store,
   Tag,
   Target,
   Trophy,
   UserPlus,
+  Users,
   Workflow,
   Zap,
   Gift,
@@ -52,6 +54,8 @@ const BY_NAME: Record<string, LucideIcon> = {
   Mail,
   MessageSquare,
   MessageCircle,
+  Users,
+  Split,
 };
 
 const BY_CATEGORY: Record<NodeCategory, LucideIcon> = {

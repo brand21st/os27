@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useDeferredValue, useState } from "react";
-import { ChevronLeft, ChevronRight, Search, ShieldCheck } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, ShieldCheck, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -115,6 +115,16 @@ export function CustomersPage() {
       <PageHeader
         title={<span className="flex items-center gap-2">Customers {demo && <DemoBadge />}</span>}
         description="Everyone who has joined a campaign, earned points, claimed a reward or used a coupon."
+        actions={
+          <Button
+            size="sm"
+            variant="outline"
+            nativeButton={false}
+            render={<Link href="/dashboard/customers/segments" />}
+          >
+            <Users /> Segments
+          </Button>
+        }
       />
       {data && <Totals t={data.totals} />}
 

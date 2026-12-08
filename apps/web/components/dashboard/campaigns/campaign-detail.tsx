@@ -44,6 +44,7 @@ import { useCampaignAction, type CampaignAction } from "@/lib/dashboard/queries"
 import { useRewards } from "@/lib/dashboard/reward-queries";
 import { CampaignStatusBadge } from "../campaign-status";
 import { JourneyResults } from "../flows/journey-results";
+import { RecommendationsPanel } from "../flows/recommendations-panel";
 import { Panel } from "../overview/panels";
 import { cap, LinkList } from "../link-list";
 import { useQrOptions } from "../qr/qr-form";
@@ -707,6 +708,7 @@ export function CampaignDetail() {
         <TabsContent value="overview" className="mt-4 space-y-4">
           <Activity campaign={c} />
           <JourneyResults campaignId={c.id} />
+          <RecommendationsPanel campaignId={c.id} />
         </TabsContent>
         <TabsContent value="setup" className="mt-4">
           <Setup campaign={c} canEdit={editable} />

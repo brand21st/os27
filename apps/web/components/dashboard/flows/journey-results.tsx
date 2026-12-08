@@ -1,13 +1,14 @@
 "use client";
 
-import type { FlowGraph } from "@engage/flows";
+import { compareVariants, type FlowGraph, VARIANT_IDS } from "@engage/flows";
 import { Route } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/dashboard/api";
-import { useFlowStats } from "@/lib/dashboard/flow-journeys";
-import { useCampaignFlow } from "@/lib/dashboard/flow-queries";
+import { useFlowSegmentStats, useFlowStats } from "@/lib/dashboard/flow-journeys";
+import { useCampaignFlow, type VariantCounts } from "@/lib/dashboard/flow-queries";
+import { cn } from "@/lib/utils";
 import { formatNumber } from "@/lib/dashboard/format";
 import { Panel } from "../overview/panels";
 import { useWorkspace } from "../workspace-context";
@@ -152,6 +153,8 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
           ))}
         </ul>
       )}
+      {total > 0 && <AbTests graph={graph} variants={s.variants ?? {}} />}
+      {total > 0 && <BySegment campaignId={campaignId} />}
       <p className="mt-3 text-xs text-muted-foreground">
         {demo
           ? "Demo: demo customers run through your published flow. Nothing is sent."
@@ -160,5 +163,131 @@ export function JourneyResults({ campaignId }: { campaignId: string }) {
             : "Counts only: no names or contact details."}
       </p>
     </Panel>
+  );
+}
+
+const CONFIDENCE_LABEL = {
+  insufficient: "Not enough data",
+  low: "Could be chance",
+  medium: "Probably real",
+  high: "Very likely real",
+} as const;
+
+/** Each A/B test step: completion per variant and how sure the difference is. */
+function AbTests({
+  graph,
+  variants,
+}: {
+  graph: FlowGraph;
+  variants: Record<string, Record<string, VariantCounts>>;
+}) {
+  const tests = graph.nodes
+    .filter((n) => n.type === "analytics.ab_test")
+    .map((n) => {
+      const labels = (n.config.variants as { label: string }[] | undefined) ?? [];
+      const counts = variants[n.id] ?? {};
+      return {
+        id: n.id,
+        name:
+          n.label || (typeof n.config.name === "string" && n.config.name) || stepName(graph, n.id),
+        cmp: compareVariants(
+          labels.map((v, i) => {
+            const id = VARIANT_IDS[i]!;
+            return {
+              id,
+              label: v.label,
+              entered: counts[id]?.entered ?? 0,
+              converted: counts[id]?.completed ?? 0,
+            };
+          }),
+        ),
+      };
+    });
+  if (tests.length === 0) return null;
+  return (
+    <section className="mt-5 space-y-3" aria-label="A/B tests">
+      <h3 className="text-sm font-medium">A/B tests</h3>
+      {tests.map((t) => (
+        <div key={t.id} className="rounded-lg border p-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate text-sm font-medium">{t.name}</p>
+            <span
+              className={cn(
+                "shrink-0 rounded-full px-2 py-0.5 text-[11px]",
+                t.cmp.confidence === "high" || t.cmp.confidence === "medium"
+                  ? "bg-emerald-500/10 text-emerald-700"
+                  : "bg-muted text-muted-foreground",
+              )}
+            >
+              {CONFIDENCE_LABEL[t.cmp.confidence]}
+            </span>
+          </div>
+          <table className="mt-2 w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs text-muted-foreground">
+                <th className="font-normal">Variant</th>
+                <th className="text-right font-normal">Journeys</th>
+                <th className="text-right font-normal">Completed</th>
+              </tr>
+            </thead>
+            <tbody className="tabular">
+              {t.cmp.variants.map((v, i) => (
+                <tr key={v.id}>
+                  <td className="py-0.5">
+                    {v.label}
+                    {i === 0 && <span className="ml-1 text-xs text-muted-foreground">control</span>}
+                    {t.cmp.leaderId === v.id && t.cmp.confidence !== "low" && (
+                      <span className="ml-1 text-xs text-emerald-700">ahead</span>
+                    )}
+                  </td>
+                  <td className="text-right">{formatNumber(v.entered)}</td>
+                  <td className="text-right">
+                    {formatNumber(v.converted)}{" "}
+                    <span className="text-xs text-muted-foreground">
+                      {pct(v.converted, v.entered)}%
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-2 text-xs text-muted-foreground">{t.cmp.message}</p>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** Completion per customer segment; small groups are hidden so nobody can be singled out. */
+function BySegment({ campaignId }: { campaignId: string }) {
+  const seg = useFlowSegmentStats(campaignId, true);
+  const items = seg.data?.items ?? [];
+  if (seg.isPending || seg.isError || items.length === 0) return null;
+  return (
+    <section className="mt-5 space-y-2" aria-label="Results by segment">
+      <h3 className="text-sm font-medium">By customer segment</h3>
+      <ul className="space-y-1.5 text-sm">
+        {items.map((s) => (
+          <li key={s.segmentId} className="flex justify-between gap-2">
+            <span className="truncate">{s.name}</span>
+            <span className="shrink-0 tabular text-muted-foreground">
+              {s.suppressed ? (
+                `Fewer than ${seg.data!.minGroup} journeys`
+              ) : (
+                <>
+                  <span className="font-medium text-foreground">
+                    {pct(s.completed!, s.journeys!)}%
+                  </span>{" "}
+                  completed of {formatNumber(s.journeys!)}
+                </>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="text-[11px] text-muted-foreground">
+        Membership as of now. A customer can be in several segments.
+      </p>
+    </section>
   );
 }

@@ -54,7 +54,11 @@ export type ConfigField =
   /** One of the organization's rewards (the editor shows a picker). */
   | { key: string; label: string; kind: "reward"; help?: string }
   /** Checkpoints of this campaign (the editor shows a multi-select). */
-  | { key: string; label: string; kind: "checkpoints"; help?: string };
+  | { key: string; label: string; kind: "checkpoints"; help?: string }
+  /** One of the organization's customer segments (the editor shows a picker). */
+  | { key: string; label: string; kind: "segment"; help?: string }
+  /** A/B test variants: 2–4 rows of label and weight. */
+  | { key: string; label: string; kind: "variants"; help?: string };
 
 export interface PortDefinition {
   id: string;
@@ -94,7 +98,7 @@ export interface LiveNodeDefinition<S extends z.ZodType = z.ZodType> extends Bas
 export interface PlannedNodeDefinition extends BaseDefinition {
   availability: "planned";
   /** Delivery phase from docs/CAMPAIGN_FLOWS.md. */
-  phase: 2 | 3 | 4 | 5;
+  phase: 2 | 3 | 4 | 5 | 6;
 }
 
 export type NodeDefinition = LiveNodeDefinition | PlannedNodeDefinition;

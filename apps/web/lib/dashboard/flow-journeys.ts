@@ -18,7 +18,8 @@ import { apiFetch } from "./api";
 import type { CustomerSummary } from "./contracts";
 import { demoCustomers } from "./demo-customers";
 import { demoState as demoRewards } from "./reward-queries";
-import { demoUuid, type FlowStats, type MessageCounts } from "./flow-queries";
+import { demoUuid, type FlowStats, type MessageCounts, type SegmentStats } from "./flow-queries";
+import { demoSegmentMembers } from "./segment-queries";
 
 /* ---------- API shapes (apps/api/src/flows/flows.service.ts: runs, run) ---------- */
 
@@ -80,8 +81,13 @@ interface DemoJourneys {
   stats: FlowStats;
 }
 
-function factsFor(c: CustomerSummary, visits: number): ParticipantFacts {
+type Membership = ReturnType<typeof demoSegmentMembers>;
+
+function factsFor(c: CustomerSummary, visits: number, segments: Membership): ParticipantFacts {
+  const customerId = demoUuid(c.id);
   return {
+    customerId,
+    segments: segments.filter((s) => s.members.has(customerId)).map((s) => s.id),
     pointsBalance: c.loyalty?.balance ?? 0,
     verifiedVisits: visits,
     uniqueCheckpoints: visits,
@@ -126,6 +132,7 @@ export function simulateDemoJourneys(
   const valid = validateFlow(graph, { forPublish: true });
   const g = valid.graph ?? graph;
   const rewardNames = new Map(demoRewards(orgId).rewards.map((r) => [demoUuid(r.id), r.name]));
+  const segments = demoSegmentMembers(orgId);
   const customers = demoCustomers(orgId)
     .sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt))
     .slice(0, MAX_DEMO_JOURNEYS);
@@ -152,7 +159,7 @@ export function simulateDemoJourneys(
     };
     let visits = 0;
     const apply = (input: AdvanceInput, at: number) => {
-      const r = advanceRun(g, state, input, factsFor(c, visits), new Date(at));
+      const r = advanceRun(g, state, input, factsFor(c, visits, segments), new Date(at));
       if (!r.changed) return false;
       state = r.state;
       const iso = new Date(at).toISOString();
@@ -168,7 +175,9 @@ export function simulateDemoJourneys(
       }
       for (const e of r.effects) {
         if (e.kind === "send_message") {
-          const ok = factsFor(c, visits).consents.includes(MESSAGE_CONSENT[e.message.channel]);
+          const ok = factsFor(c, visits, segments).consents.includes(
+            MESSAGE_CONSENT[e.message.channel],
+          );
           detail.messages.push({
             nodeId: e.nodeId,
             channel: e.message.channel,
@@ -233,8 +242,15 @@ export function simulateDemoJourneys(
     nodes: {},
     messages: {},
     rewards: {},
+    variants: {},
   };
   for (const r of runs) {
+    for (const s of r.steps) {
+      if (s.nodeType !== "analytics.ab_test" || s.outcome !== "passed" || !s.port) continue;
+      const v = ((stats.variants![s.nodeId] ??= {})[s.port] ??= { entered: 0, completed: 0 });
+      v.entered++;
+      if (r.status === "completed") v.completed++;
+    }
     for (const s of r.steps) {
       const n = (stats.nodes[s.nodeId] ??= { waiting: 0, passed: 0, completed: 0, failed: 0 });
       if (s.outcome === "passed") n.passed++;
@@ -315,7 +331,46 @@ const EMPTY_STATS: FlowStats = {
   nodes: {},
   messages: {},
   rewards: {},
+  variants: {},
 };
+
+const MIN_SEGMENT_GROUP = 5;
+
+/** Demo journeys per active segment, suppressed below five like the database does. */
+export function demoSegmentStats(orgId: string, campaignId: string): SegmentStats {
+  const runs = demoJourneys(orgId, campaignId)?.runs ?? [];
+  return {
+    minGroup: MIN_SEGMENT_GROUP,
+    items: demoSegmentMembers(orgId)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((s) => {
+        const mine = runs.filter((r) => s.members.has(r.customer.id));
+        const n = mine.length;
+        const ok = n >= MIN_SEGMENT_GROUP;
+        return {
+          segmentId: s.id,
+          name: s.name,
+          suppressed: !ok,
+          journeys: ok ? n : null,
+          completed: ok ? mine.filter((r) => r.status === "completed").length : null,
+        };
+      }),
+  };
+}
+
+/** Journeys and completions per customer segment. Counts only. */
+export function useFlowSegmentStats(id: string | undefined, enabled: boolean) {
+  const { demo, orgKey, orgId } = useMode();
+  return useQuery({
+    queryKey: ["campaign-flow", orgKey, id, "segments"],
+    enabled: !!id && enabled,
+    refetchInterval: demo ? false : 60_000,
+    queryFn: async (): Promise<SegmentStats> =>
+      demo
+        ? demoSegmentStats(orgId, id!)
+        : apiFetch<SegmentStats>(`/campaigns/${id}/flow/segments`),
+  });
+}
 
 export function useJourneys(campaignId: string, status: JourneyStatus | "all") {
   const { demo, orgKey, orgId } = useMode();

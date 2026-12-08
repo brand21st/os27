@@ -172,12 +172,12 @@ describe("campaign flows", () => {
     const res = await call("GET", "/flow-nodes", { as: "organizer" });
     expect(res.status).toBe(200);
     const live = res.json.nodes.filter((n: { availability: string }) => n.availability === "live");
-    expect(live.length).toBe(19);
+    expect(live.length).toBe(21);
     expect(
       res.json.nodes.find((n: { type: string }) => n.type === "communication.push"),
     ).toMatchObject({
       availability: "planned",
-      phase: 5,
+      phase: 6,
     });
     expect(res.json.templates.map((t: { id: string }) => t.id)).toEqual(["blank", "treasure_hunt"]);
     expect((await call("GET", "/flow-nodes")).status).toBe(401);

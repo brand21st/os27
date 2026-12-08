@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { Check } from "lucide-react";
+import { Check, Plus, X } from "lucide-react";
 import { useCheckpointOptions, useRewardOptions } from "@/lib/dashboard/flow-queries";
+import { useSegmentAccess, useSegments } from "@/lib/dashboard/segment-queries";
 import { cn } from "@/lib/utils";
 
 const selectClass =
@@ -161,5 +162,160 @@ export function CheckpointPicker({
         </li>
       ) : null}
     </ul>
+  );
+}
+
+/** One of the organization's active segments, for the segment condition. */
+export function SegmentPicker({
+  id,
+  value,
+  invalid,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  value: unknown;
+  invalid: boolean;
+  disabled: boolean;
+  onChange: (v: string) => void;
+}) {
+  const { canRead } = useSegmentAccess();
+  const segments = useSegments("active");
+  const current = typeof value === "string" ? value : "";
+  const known = segments.data?.find((s) => s.id === current);
+
+  if (!canRead) {
+    return (
+      <p className="rounded-lg bg-muted p-2.5 text-xs text-muted-foreground">
+        You can’t see customer segments in this workspace.
+      </p>
+    );
+  }
+  if (segments.isError) {
+    return <p className="text-xs text-destructive">Segments couldn’t be loaded. Try again.</p>;
+  }
+  if (!segments.isPending && segments.data?.length === 0) {
+    return (
+      <p className="rounded-lg bg-muted p-2.5 text-xs text-muted-foreground">
+        No segments yet.{" "}
+        <Link
+          href="/dashboard/customers/segments"
+          className="font-medium text-foreground underline"
+        >
+          Create a segment
+        </Link>{" "}
+        first, then pick it here.
+      </p>
+    );
+  }
+  return (
+    <>
+      <select
+        id={id}
+        className={selectClass}
+        value={current}
+        disabled={disabled || segments.isPending}
+        aria-invalid={invalid || undefined}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        <option value="">{segments.isPending ? "Loading segments…" : "Choose a segment"}</option>
+        {current && !known && !segments.isPending ? (
+          <option value={current}>Archived or deleted segment</option>
+        ) : null}
+        {segments.data?.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.name}
+            {s.size !== null ? ` (${s.size.toLocaleString()} now)` : ""}
+          </option>
+        ))}
+      </select>
+      {known ? (
+        <p className="text-[11px] text-muted-foreground">{known.summary}.</p>
+      ) : current && !segments.isPending ? (
+        <p className="text-[11px] text-amber-700">
+          This segment is no longer active, so nobody matches it and journeys take the “No” path.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+interface Variant {
+  label: string;
+  weight: number;
+}
+
+const letter = (i: number) => String.fromCharCode(65 + i);
+
+/** 2–4 variants with their share of journeys. The first is the control. */
+export function VariantsEditor({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: unknown;
+  disabled: boolean;
+  onChange: (v: Variant[]) => void;
+}) {
+  const variants: Variant[] = Array.isArray(value) ? (value as Variant[]) : [];
+  const total = variants.reduce((a, v) => a + (Number(v.weight) || 0), 0);
+  const set = (i: number, patch: Partial<Variant>) =>
+    onChange(variants.map((v, j) => (j === i ? { ...v, ...patch } : v)));
+
+  return (
+    <div className="space-y-1.5">
+      <ul className="space-y-1.5" aria-label="Variants">
+        {variants.map((v, i) => (
+          <li key={i} className="flex items-center gap-1.5">
+            <span
+              className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-[11px] font-semibold"
+              title={i === 0 ? "Control" : undefined}
+            >
+              {letter(i)}
+            </span>
+            <input
+              className={cn(selectClass, "min-w-0 flex-1")}
+              value={v.label}
+              maxLength={30}
+              disabled={disabled}
+              aria-label={`Variant ${letter(i)} name`}
+              onChange={(e) => set(i, { label: e.target.value })}
+            />
+            <input
+              className={cn(selectClass, "w-16 text-right")}
+              type="number"
+              min={1}
+              max={100}
+              value={Number.isFinite(v.weight) ? v.weight : ""}
+              disabled={disabled}
+              aria-label={`Variant ${letter(i)} weight`}
+              onChange={(e) =>
+                set(i, { weight: e.target.value === "" ? 0 : Number(e.target.value) })
+              }
+            />
+            <span className="w-9 shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">
+              {total > 0 ? `${Math.round(((Number(v.weight) || 0) / total) * 100)}%` : "–"}
+            </span>
+            <button
+              type="button"
+              className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+              disabled={disabled || variants.length <= 2}
+              aria-label={`Remove variant ${letter(i)}`}
+              onClick={() => onChange(variants.filter((_, j) => j !== i))}
+            >
+              <X className="size-3.5" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        className="inline-flex items-center gap-1 text-xs font-medium text-violet hover:underline disabled:opacity-40 disabled:no-underline"
+        disabled={disabled || variants.length >= 4}
+        onClick={() => onChange([...variants, { label: letter(variants.length), weight: 50 }])}
+      >
+        <Plus className="size-3.5" /> Add variant
+      </button>
+    </div>
   );
 }

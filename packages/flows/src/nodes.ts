@@ -5,6 +5,7 @@ import {
   type PlannedNodeDefinition,
   type PortDefinition,
 } from "./registry.js";
+import { assignVariant, VARIANT_IDS } from "./experiments.js";
 import { MESSAGE_PLACEHOLDERS, unknownPlaceholders } from "./messages.js";
 import type { ExecContext, NodeResult, ParticipantFacts } from "./runtime.js";
 
@@ -774,6 +775,109 @@ const sendWhatsapp = live({
   }),
 });
 
+/* ------------------------------------------------------------------ phase 5: growth */
+
+const SegmentConfig = z.object({
+  segmentId: z.uuid({ error: "Choose a segment." }).toLowerCase(),
+});
+
+const segmentCondition = live({
+  type: "condition.segment",
+  category: "condition",
+  title: "Customer segment",
+  description:
+    "Yes when the customer is in a saved segment (checked when the journey reaches this step).",
+  icon: "Users",
+  version: 1,
+  schema: SegmentConfig,
+  defaults: { segmentId: "" },
+  fields: [
+    {
+      key: "segmentId",
+      label: "Segment",
+      kind: "segment",
+      help: "Segments are saved under Customers → Segments. Archived segments match nobody.",
+    },
+  ],
+  ports: () => YES_NO,
+  execute: (ctx: ExecContext<z.infer<typeof SegmentConfig>>) =>
+    branch((ctx.facts.segments ?? []).includes(ctx.config.segmentId), {
+      segmentId: ctx.config.segmentId,
+    }),
+});
+
+const Variant = z.object({
+  label: z.string().trim().min(1, "Name the variant.").max(30),
+  weight: z.number().int().min(1).max(100),
+});
+
+const AbTestConfig = z.object({
+  name: z.string().trim().min(2, "Name the test.").max(60),
+  variants: z
+    .array(Variant)
+    .min(2, "An A/B test needs at least two variants.")
+    .max(VARIANT_IDS.length),
+});
+
+const abTest = live({
+  type: "analytics.ab_test",
+  category: "analytics",
+  title: "A/B test",
+  description:
+    "Splits journeys at random between 2–4 variants so you can compare them. Each customer always gets the same variant.",
+  icon: "Split",
+  version: 1,
+  schema: AbTestConfig,
+  defaults: {
+    name: "Test",
+    variants: [
+      { label: "A", weight: 50 },
+      { label: "B", weight: 50 },
+    ],
+  },
+  fields: [
+    { key: "name", label: "Test name", kind: "text", placeholder: "Short vs long welcome" },
+    {
+      key: "variants",
+      label: "Variants",
+      kind: "variants",
+      help: "The share of journeys for each variant. The first is the control the others are compared with.",
+    },
+  ],
+  ports: (c) => c.variants.map((v, i) => ({ id: VARIANT_IDS[i]!, label: v.label })),
+  check: (c) => {
+    const labels = c.variants.map((v) => v.label.toLowerCase());
+    const issues: { level: "error" | "warning"; message: string }[] = [];
+    if (new Set(labels).size !== labels.length) {
+      issues.push({ level: "error", message: "Give each variant a different name." });
+    }
+    const total = c.variants.reduce((a, v) => a + v.weight, 0);
+    if (c.variants.some((v) => v.weight / total < 0.1)) {
+      issues.push({
+        level: "warning",
+        message: "A variant gets under 10% of journeys; it will take a long time to compare.",
+      });
+    }
+    return issues;
+  },
+  execute: (ctx: ExecContext<z.infer<typeof AbTestConfig>>) => {
+    const subject = ctx.facts.customerId ?? ctx.event?.customerId;
+    if (!subject) {
+      return { kind: "end", status: "failed", detail: { error: "no customer to assign" } };
+    }
+    const v = assignVariant(
+      subject,
+      `${ctx.nodeId}:${ctx.config.name}`,
+      ctx.config.variants.map((x) => x.weight),
+    );
+    return {
+      kind: "next",
+      port: v.id,
+      detail: { test: ctx.config.name, variant: ctx.config.variants[v.index]!.label },
+    };
+  },
+});
+
 /* ------------------------------------------------------------------ roadmap */
 
 type Planned = Omit<PlannedNodeDefinition, "availability">;
@@ -882,7 +986,7 @@ const planned: Planned[] = [
     title: "Customer segment",
     description: "Adds the customer to a segment.",
     icon: "Users",
-    phase: 5,
+    phase: 6,
   },
   // Engagement
   {
@@ -959,14 +1063,6 @@ const planned: Planned[] = [
   },
   // Conditions
   {
-    type: "condition.segment",
-    category: "condition",
-    title: "Customer segment",
-    description: "Splits on segment membership.",
-    icon: "Users",
-    phase: 5,
-  },
-  {
     type: "condition.location",
     category: "condition",
     title: "Location check",
@@ -1038,7 +1134,7 @@ const planned: Planned[] = [
     title: "Push notification",
     description: "Sends a web push notification.",
     icon: "Bell",
-    phase: 5,
+    phase: 6,
   },
   // Automation
   {
@@ -1071,7 +1167,7 @@ const planned: Planned[] = [
     title: "Change segment",
     description: "Moves the customer to another segment.",
     icon: "Shuffle",
-    phase: 5,
+    phase: 6,
   },
   {
     type: "automation.unique_code",
@@ -1088,7 +1184,7 @@ const planned: Planned[] = [
     title: "AI segmentation",
     description: "Groups customers by behaviour.",
     icon: "Sparkles",
-    phase: 5,
+    phase: 6,
   },
   {
     type: "ai.personalization",
@@ -1096,7 +1192,7 @@ const planned: Planned[] = [
     title: "AI personalisation",
     description: "Tailors a message to the customer.",
     icon: "Wand2",
-    phase: 5,
+    phase: 6,
   },
   {
     type: "ai.decision",
@@ -1104,7 +1200,7 @@ const planned: Planned[] = [
     title: "AI decision",
     description: "Chooses a path from approved options.",
     icon: "BrainCircuit",
-    phase: 5,
+    phase: 6,
   },
   {
     type: "ai.content",
@@ -1120,7 +1216,7 @@ const planned: Planned[] = [
     title: "AI recommendation",
     description: "Suggests the next best offer.",
     icon: "Lightbulb",
-    phase: 5,
+    phase: 6,
   },
   // Analytics
   {
@@ -1138,14 +1234,6 @@ const planned: Planned[] = [
     description: "Records attributed revenue.",
     icon: "IndianRupee",
     phase: 4,
-  },
-  {
-    type: "analytics.ab_test",
-    category: "analytics",
-    title: "A/B test",
-    description: "Splits customers between variants.",
-    icon: "Split",
-    phase: 5,
   },
   // Endings
   {
@@ -1180,6 +1268,8 @@ export function createDefaultRegistry(): NodeRegistry {
     sendEmail,
     sendSms,
     sendWhatsapp,
+    segmentCondition,
+    abTest,
   ]) {
     registry.register(def);
   }

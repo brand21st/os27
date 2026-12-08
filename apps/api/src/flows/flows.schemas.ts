@@ -57,6 +57,12 @@ export const ListFlowRunsQuery = z.object({
 });
 export type ListFlowRunsQuery = z.infer<typeof ListFlowRunsQuery>;
 
+export const RecommendationDecisionBody = z.object({
+  /** applied: the organiser accepted it and saved the change as a draft. */
+  decision: z.enum(["applied", "dismissed"]),
+});
+export type RecommendationDecisionBody = z.infer<typeof RecommendationDecisionBody>;
+
 export const UnsubscribeBody = z.object({
   token: z.string().regex(/^[0-9a-f]{64}$/, "This link isn't valid."),
 });

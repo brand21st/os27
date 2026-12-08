@@ -28,15 +28,18 @@ export function AiAssistant({
   readOnly,
   onApply,
   onClose,
+  seed,
 }: {
   campaignId: string;
   graph: FlowGraph;
   readOnly: boolean;
   onApply: (graph: FlowGraph) => void;
   onClose: () => void;
+  /** A recommendation being applied: its change is prefilled for review. */
+  seed?: { title: string; instruction: string };
 }) {
   const edit = useEditFlowWithAi(campaignId);
-  const [instruction, setInstruction] = useState("");
+  const [instruction, setInstruction] = useState(seed?.instruction ?? "");
   const [exchange, setExchange] = useState<Exchange | null>(null);
 
   const ask = () => {
@@ -67,6 +70,13 @@ export function AiAssistant({
       </div>
 
       <div className="flex-1 space-y-4 overflow-y-auto p-4">
+        {seed && !exchange && (
+          <p className="rounded-xl border border-violet/40 bg-violet-soft/40 px-3 py-2 text-xs">
+            <span className="font-medium">Recommendation:</span> {seed.title}. The suggested change
+            is below: ask, review what would change, then apply. It’s saved as a draft; nothing goes
+            live until you publish.
+          </p>
+        )}
         {exchange && (
           <div className="space-y-2">
             <p className="ml-6 rounded-xl bg-violet-soft/60 px-3 py-2 text-xs">

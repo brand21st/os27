@@ -46,6 +46,23 @@ export interface FlowStats {
   nodes: Record<string, StepCounts>;
   messages: Record<string, MessageCounts>;
   rewards: Record<string, RewardCounts>;
+  /** A/B test steps: journeys per variant path and how many of them completed. */
+  variants?: Record<string, Record<string, VariantCounts>>;
+}
+
+export type VariantCounts = { entered: number; completed: number };
+
+/** Matches `SegmentStats` in apps/api/src/flows/flows.service.ts. */
+export interface SegmentStats {
+  /** Groups smaller than this are suppressed. */
+  minGroup: number;
+  items: {
+    segmentId: string;
+    name: string;
+    suppressed: boolean;
+    journeys: number | null;
+    completed: number | null;
+  }[];
 }
 
 /* ---------- demo mode: the draft lives in this browser only ---------- */

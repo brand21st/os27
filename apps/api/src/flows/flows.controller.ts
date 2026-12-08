@@ -24,11 +24,13 @@ import { IdempotencyInterceptor } from "../common/idempotency.interceptor.js";
 import { UuidParam } from "../common/uuid-param.js";
 import { OrgHeader } from "../organizations/organizations.controller.js";
 import { FlowAiService } from "./flow-ai.service.js";
+import { FlowRecommendationsService } from "./flow-recommendations.service.js";
 import {
   EditFlowBody,
   GenerateFlowBody,
   ListFlowRunsQuery,
   PublishFlowBody,
+  RecommendationDecisionBody,
   SaveFlowBody,
   UnsubscribeBody,
   ValidateFlowBody,
@@ -106,6 +108,7 @@ export class CampaignFlowController {
   constructor(
     private readonly flows: FlowsService,
     private readonly ai: FlowAiService,
+    private readonly recommendations: FlowRecommendationsService,
   ) {}
 
   @Get()
@@ -187,6 +190,20 @@ export class CampaignFlowController {
     return this.flows.stats(user, tenant, id);
   }
 
+  @Get("segments")
+  @RequirePermissions("campaigns.read")
+  @ApiOperation({
+    summary:
+      "Journeys and completions per customer segment. Counts only; groups under 5 are suppressed.",
+  })
+  segmentStats(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+  ) {
+    return this.flows.segmentStats(user, tenant, id);
+  }
+
   @Get("runs")
   @RequirePermissions("campaigns.read")
   @ApiOperation({
@@ -212,6 +229,51 @@ export class CampaignFlowController {
     @UuidParam("runId") runId: string,
   ) {
     return this.flows.run(user, tenant, id, runId);
+  }
+
+  @Get("recommendations")
+  @RequirePermissions("campaigns.read")
+  @ApiOperation({
+    summary:
+      "Current AI recommendations and recent decisions. Needs campaigns.manage or analytics.read.",
+  })
+  listRecommendations(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+  ) {
+    return this.recommendations.list(user, tenant, id);
+  }
+
+  @Post("recommendations")
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions("campaigns.manage")
+  @ApiOperation({
+    summary:
+      "Ask AI for recommendations from the live flow's aggregate results. Replaces open ones; changes nothing else.",
+  })
+  generateRecommendations(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @Meta() meta: RequestMeta,
+    @UuidParam("id") id: string,
+  ) {
+    return this.recommendations.generate(user, tenant, meta, id);
+  }
+
+  @Post("recommendations/:recommendationId/decision")
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions("campaigns.manage")
+  @ApiOperation({ summary: "Record that a recommendation was applied (as a draft) or dismissed." })
+  decideRecommendation(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @Meta() meta: RequestMeta,
+    @UuidParam("id") id: string,
+    @UuidParam("recommendationId") recommendationId: string,
+    @Body({ schema: RecommendationDecisionBody }) body: RecommendationDecisionBody,
+  ) {
+    return this.recommendations.decide(user, tenant, meta, id, recommendationId, body.decision);
   }
 
   @Post("ai/generate")

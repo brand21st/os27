@@ -1,19 +1,24 @@
 import {
   ConflictException,
-  HttpException,
-  HttpStatus,
   Inject,
   Injectable,
   Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from "@nestjs/common";
-import { campaigns, type DatabaseHandle, rewards, withTenant } from "@engage/database";
+import {
+  campaigns,
+  customerSegments,
+  type DatabaseHandle,
+  rewards,
+  withTenant,
+} from "@engage/database";
 import {
   AI_MAX_STEPS,
   AiAnswer,
   aiAnswerJsonSchema,
   aiCatalogue,
+  describeSegment,
   diffGraphs,
   draftToGraph,
   type FlowDiff,
@@ -21,6 +26,7 @@ import {
   type FlowIssue,
   graphForAi,
   keepPositions,
+  SegmentDefinition,
   validateFlow,
 } from "@engage/flows";
 import { and, asc, eq } from "drizzle-orm";
@@ -31,8 +37,8 @@ import {
   aiFailed,
   aiUnavailable,
 } from "../ai/ai.provider.js";
-import type { AuthUser, TenantAccess } from "../auth/auth.types.js";
-import { ENV, type Env } from "../config/env.js";
+import { AiRateLimiter } from "../ai/ai-rate-limit.js";
+import { type AuthUser, hasPermission, type TenantAccess } from "../auth/auth.types.js";
 import { DATABASE } from "../database/database.tokens.js";
 
 export type AiFlowResult =
@@ -55,17 +61,18 @@ interface CampaignContext {
   endsAt: string | null;
   /** The organization's active rewards, for reward.unlock steps. Names and types only. */
   rewards: { id: string; name: string; type: string }[];
+  /** Active customer segments, for condition.segment steps. Names and rules only, no members. */
+  segments: { id: string; name: string; rule: string }[];
 }
 
 const AI_MAX_REWARDS = 30;
+const AI_MAX_SEGMENTS = 30;
 
 const TOOL = {
   name: "submit_flow",
   description: "Submit the journey (or clarifying questions). This is the only way to answer.",
   parameters: aiAnswerJsonSchema as unknown as Record<string, unknown>,
 };
-
-const HOUR = 3_600_000;
 
 const SYSTEM = (
   catalogue: string,
@@ -85,6 +92,11 @@ Rules:
 - Leave checkpointIds empty: you don't know the campaign's checkpoint ids.
 - reward.unlock needs a rewardId from the campaign's "rewards" list. Never invent an id. If the
   list is empty or nothing fits, use reward.loyalty_points instead and say so in the summary.
+- condition.segment needs a segmentId from the campaign's "segments" list. Never invent an id. If
+  no segment fits, say in the summary which segment the organiser should create.
+- analytics.ab_test splits journeys at random between its variants; its paths are "a", "b", ... in
+  the order of the variants, and the first variant is the control. Use it only when the organiser
+  wants to compare alternatives. Each path should lead to the alternative it names.
 - customer.consent checks a consent the customer gave when joining; use it before marketing steps.
 - End a journey with end.thank_you when the organiser wants a closing message for participants.
 - Message steps (communication.email, communication.sms, communication.whatsapp) send only to
@@ -104,13 +116,12 @@ ${catalogue}`;
 @Injectable()
 export class FlowAiService {
   readonly #log = new Logger("FlowAi");
-  readonly #hits = new Map<string, number[]>();
   readonly #catalogue = JSON.stringify(aiCatalogue());
 
   constructor(
     @Inject(DATABASE) private readonly database: DatabaseHandle,
     @Inject(AI_PROVIDER) private readonly ai: AiProvider,
-    @Inject(ENV) private readonly env: Env,
+    private readonly limiter: AiRateLimiter,
   ) {}
 
   status() {
@@ -124,7 +135,7 @@ export class FlowAiService {
     input: { brief: string; answers?: { question: string; answer: string }[] },
   ): Promise<AiFlowResult> {
     const campaign = await this.context(user, tenant, campaignId);
-    this.limit(tenant.organizationId);
+    this.limiter.take(tenant.organizationId);
     const answered = !!input.answers?.length;
     const text = [
       `Campaign: ${JSON.stringify(campaign)}`,
@@ -157,7 +168,7 @@ export class FlowAiService {
       });
     }
     const campaign = await this.context(user, tenant, campaignId);
-    this.limit(tenant.organizationId);
+    this.limiter.take(tenant.organizationId);
     const text = [
       `Campaign: ${JSON.stringify(campaign)}`,
       `Current flow (JSON): ${JSON.stringify(graphForAi(parsed.data))}`,
@@ -257,7 +268,7 @@ export class FlowAiService {
   ): Promise<CampaignContext> {
     // Checked before any database work so an unconfigured API answers fast.
     if (!this.ai.available) throw aiUnavailable();
-    const { row, offered } = await withTenant(
+    const { row, offered, segments } = await withTenant(
       this.database.db,
       { userId: user.id, organizationId: tenant.organizationId },
       async (tx) => {
@@ -286,7 +297,27 @@ export class FlowAiService {
               .orderBy(asc(rewards.name))
               .limit(AI_MAX_REWARDS)
           : [];
-        return { row, offered };
+        // Segment definitions hold no customer data; only those who may see them get them.
+        const segments =
+          row &&
+          (hasPermission(tenant, "customers.read") || hasPermission(tenant, "campaigns.manage"))
+            ? await tx
+                .select({
+                  id: customerSegments.id,
+                  name: customerSegments.name,
+                  definition: customerSegments.definition,
+                })
+                .from(customerSegments)
+                .where(
+                  and(
+                    eq(customerSegments.organizationId, tenant.organizationId),
+                    eq(customerSegments.status, "active"),
+                  ),
+                )
+                .orderBy(asc(customerSegments.name))
+                .limit(AI_MAX_SEGMENTS)
+            : [];
+        return { row, offered, segments };
       },
     );
     if (!row) throw new NotFoundException("Campaign not found.");
@@ -302,24 +333,15 @@ export class FlowAiService {
       startsAt: row.startsAt?.toISOString().slice(0, 10) ?? null,
       endsAt: row.endsAt?.toISOString().slice(0, 10) ?? null,
       rewards: offered,
+      segments: segments.map((s) => {
+        const parsed = SegmentDefinition.safeParse(s.definition);
+        return {
+          id: s.id,
+          name: s.name,
+          rule: parsed.success ? describeSegment(parsed.data) : "",
+        };
+      }),
     };
-  }
-
-  /** Sliding one-hour window per organization (per API instance). */
-  private limit(organizationId: string) {
-    const now = Date.now();
-    const recent = (this.#hits.get(organizationId) ?? []).filter((t) => now - t < HOUR);
-    if (recent.length >= this.env.AI_REQUESTS_PER_HOUR) {
-      throw new HttpException(
-        {
-          message: "Your workspace has used its AI requests for this hour. Try again later.",
-          errorCode: "AI_RATE_LIMITED",
-        },
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
-    recent.push(now);
-    this.#hits.set(organizationId, recent);
   }
 }
 

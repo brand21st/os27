@@ -90,6 +90,20 @@ export interface FlowInsights {
     }
   >;
   rewards: Record<string, { unlocked: number; unavailable: number }>;
+  /** A/B test steps: journeys assigned to each variant path and how many of them completed. */
+  variants: Record<string, Record<string, { entered: number; completed: number }>>;
+}
+
+export interface SegmentStats {
+  /** Groups smaller than this are suppressed. */
+  minGroup: number;
+  items: {
+    segmentId: string;
+    name: string;
+    suppressed: boolean;
+    journeys: number | null;
+    completed: number | null;
+  }[];
 }
 
 /** A participant's name, or a stable short label when they didn't give one. */
@@ -349,6 +363,27 @@ export class FlowsService {
         });
       }
       return { measured: true, ...insights };
+    });
+  }
+
+  /**
+   * Journeys and completions per active customer segment (membership as of now). Groups under
+   * five journeys are suppressed by the database. Counts only; sponsors may read it.
+   */
+  async segmentStats(user: AuthUser, tenant: TenantAccess, campaignId: string) {
+    return this.tx(user, tenant, async (tx) => {
+      await this.campaign(tx, tenant, campaignId);
+      const r = await tx.execute<{ i: SegmentStats | null }>(
+        sql`select public.engage_flow_segment_insights(${campaignId}::uuid) as i`,
+      );
+      const result = r.rows[0]?.i;
+      if (!result) {
+        throw new ForbiddenException({
+          message: "You can't see this campaign's journey results.",
+          errorCode: "FLOW_INSIGHTS_FORBIDDEN",
+        });
+      }
+      return result;
     });
   }
 

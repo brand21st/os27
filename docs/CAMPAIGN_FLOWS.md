@@ -95,6 +95,7 @@ fields, validation badges on nodes, and a top bar with save status, undo/redo, v
 | 3     | Landing pages from published flows, registration/consent nodes, reward unlock nodes, Treasure Hunt template, QR trigger events.                     |
 | 4     | Email/SMS/WhatsApp steps behind a provider interface (log-only test sender), consent and opt-out checks, node analytics, journeys, sponsor results. |
 | 5     | AI recommendations from measured data (with evidence and confidence), A/B split node, segments.                                                     |
+| 6     | Push notifications, automatic segment changes, AI steps inside journeys.                                                                            |
 
 ## 4. Phase 1 node catalogue
 
@@ -179,7 +180,7 @@ Migration `20261208120000_flows-phase4.sql` (additive). New live steps:
 
 The only placeholders are `{{name}}` and `{{campaign}}`; anything else is a validation error. Message
 steps never block a journey: when a message can't go out, the journey carries on without it.
-`communication.push` stays planned (phase 5).
+`communication.push` stays planned (phase 6).
 
 **Consent is checked twice, in the database.** A message step emits a `send_message` effect;
 `engage_flow_apply` hands it to the private `engage_flow_enqueue_message`, which queues a row in
@@ -226,3 +227,82 @@ template rule; WhatsApp is no longer an example of a missing capability.
 
 **Not in this phase.** No real provider (Vachat, email, SMS) is connected, so no message is
 delivered. Push notifications, quiet hours and per-customer frequency caps are not built.
+
+## 8. Phase 5: segments, A/B tests and AI recommendations
+
+Migration `20261209090000_flows-phase5.sql` (additive). New live steps:
+
+| Step             | Type                | What it does                                                                                                                                                                             |
+| ---------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Customer segment | `condition.segment` | Yes/No on whether the customer is in a saved segment when the journey reaches the step. Archived segments match nobody.                                                                  |
+| A/B test         | `analytics.ab_test` | Splits journeys between 2–4 named variants by weight. Paths are `a`, `b`, `c`, `d` in variant order; `a` is the control. Duplicate names are an error; a variant under 10% is a warning. |
+
+The remaining planned steps (`customer.segment`, `communication.push`, `automation.change_segment`
+and the `ai.*` steps) move to phase 6.
+
+**Segments.** A segment is a name plus a `SegmentDefinition` from `@engage/flows`: `match`
+(`all` | `any`) and 1–10 rules from a closed list — points balance, verified visits and campaigns
+joined (`gte` / `lte`), tag (`is` / `is_not`), marketing consent (`is` / `is_not`) and last active
+(`within` / `not_within` N days). Rules look at the customer across the whole organization.
+`segmentMatches` (TypeScript) and `engage_segment_matches` (SQL) implement the same rules; a test
+runs both over a grid of profiles and requires identical answers. Unknown fields or operators never
+match. `describeSegment` gives the plain sentence shown in the UI ("Customers who have at least 3
+verified visits and were active in the last 30 days").
+
+The run's facts now include `customerId` and `segments` (the ids of active segments the customer
+matches), computed by `engage_flow_run_json` each time the worker advances a journey.
+
+The **Segments** page (`/dashboard/customers/segments`, linked from Customers) lists segments with
+their current size, and has a rule builder with a live count of matching customers. Only counts are
+ever shown; nothing lists who is in a segment. Managing segments needs `customers.manage`; reading
+them needs `customers.read` or `campaigns.manage` (flow editors pick segments).
+
+**A/B assignment.** `assignVariant(customerId, "<nodeId>:<test name>", weights)` hashes the pair
+(FNV-1a with a MurmurHash3 finalizer) into [0, 1) and picks by cumulative weight, so a customer
+always gets the same variant for a test, on every machine and on replays. Renaming the test or
+changing its weights reshuffles assignment for new journeys only.
+
+**A/B results.** `engage_flow_insights` adds `variants`: per test step and path, journeys that took
+it and how many completed. `compareVariants` turns that into a plain-language comparison: each
+variant needs 30 journeys and the test 10 completions before it compares anything; then a
+two-proportion z-test of the leader against the control gives `high` (p < 0.01), `medium`
+(p < 0.05) or `low` confidence. Messages never state a result as certain. The **Journey results**
+panel shows each test with its variants, completion rates and that message.
+
+**Results by segment.** `engage_flow_segment_insights(campaign)` (and `GET …/flow/segments`) gives
+journeys and completions per active segment, by current membership. Groups under five journeys are
+suppressed (no numbers) so a small group can't single anyone out. Sponsors may read it.
+
+**AI recommendations.** `POST …/flow/recommendations` (needs `campaigns.manage`) builds aggregate
+metrics from the live flow's results — journeys, per-step reach, waiting and early ends, messages,
+rewards, A/B variants with their comparison, segments (not suppressed ones) and verified visits per
+campaign location — and gives each a flat key (`step.hunt.waiting`, `ab.welcome.b.completion_rate`,
+`location.<id>.visits`…). The model sees the published graph and these counts, never customer
+data, and answers by calling `submit_recommendations` with up to five items: kind (drop-off, step,
+message, reward, segment, A/B test, location, retention), title, cited metric keys, action,
+expected benefit, confidence and an optional change instruction for the flow-design assistant.
+
+The server checks every answer: cited keys must exist, and text that promises a result
+("guaranteed", "will definitely"…) is rejected. Problems go back to the model for one repair round;
+after that, only sound items are kept. The server then replaces the citations with the true values,
+caps confidence at low below 30 journeys, and never lets an A/B recommendation exceed the measured
+comparison's confidence. Each stored row keeps the metrics, analysis period (first journey to now),
+flow version and model. A new batch marks older open ones as superseded. There must be a published
+flow (409 `FLOW_NOT_PUBLISHED`) and at least one journey (409 `FLOW_NO_RESULTS`). Recommendations
+share the hourly AI budget with flow design.
+
+**Applying needs approval and never publishes.** The **AI recommendations** panel on the campaign
+page (managers and analysts) shows each recommendation's evidence with real values, the action, the
+benefit labelled as an estimate, and its confidence. "Apply in the flow editor" opens the editor's
+AI assistant with the change instruction filled in; the organiser asks, reviews the diff and
+applies it to the draft. Once that draft is saved, the decision is recorded as `applied` (audit log
+and domain event). Publishing stays a separate, explicit step. "Dismiss" records `dismissed`.
+
+**Demo mode.** Segments are kept in the browser and matched against demo customers with
+`segmentMatches`; demo journeys get segment and customer facts, so segment and A/B steps route as
+they would live, and results show variants and segments. AI recommendations need a signed-in
+workspace with AI configured, so the panel is hidden in demo mode.
+
+**Not in this phase.** Push notifications, automatic segment changes (`automation.change_segment`)
+and the `ai.*` steps are phase 6. Segment membership isn't stored or tracked over time; results by
+segment use membership as of now. Recommendations are generated on request, not on a schedule.

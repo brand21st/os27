@@ -304,4 +304,29 @@ Proposals only: these routes never save. See [CAMPAIGN_FLOWS.md §5](CAMPAIGN_FL
 
 The prompt includes the organization's active rewards (id, name, type; up to 30) for reward-unlock steps.
 
-Errors: 503 `AI_NOT_CONFIGURED` (no `OPENROUTER_API_KEY`), 503 `AI_UNAVAILABLE` (provider error or no usable answer after one repair round), 429 `AI_RATE_LIMITED` (`AI_REQUESTS_PER_HOUR` per organization).
+The prompt also lists the organization's active segments (id, name and the rule in words; up to 30) for segment steps, for callers who may see segments.
+
+Errors: 503 `AI_NOT_CONFIGURED` (no `OPENROUTER_API_KEY`), 503 `AI_UNAVAILABLE` (provider error or no usable answer after one repair round), 429 `AI_RATE_LIMITED` (`AI_REQUESTS_PER_HOUR` per organization, shared with recommendations).
+
+### Customer segments
+
+Organization header required. See [CAMPAIGN_FLOWS.md §8](CAMPAIGN_FLOWS.md). Responses never list who is in a segment.
+
+| Method and path          | Who                | Notes                                                                                                                                                                                |
+| ------------------------ | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /segments`          | Members            | Also needs `customers.read` or `campaigns.manage` (403 `SEGMENTS_FORBIDDEN`). `?status=active\|archived` → `{ segments }`: id, name, description, definition, summary, status, size. |
+| `GET /segments/:id`      | Members            | Same permission. One segment.                                                                                                                                                        |
+| `POST /segments/preview` | Members            | Same permission. `{ definition }` → `{ matching, total, summary }`. Saves nothing.                                                                                                   |
+| `POST /segments`         | `customers.manage` | `{ name, description?, definition }`. Rules outside the closed list: 400. Name taken (case-insensitive, active segments): 409 `SEGMENT_NAME_TAKEN`.                                  |
+| `PATCH /segments/:id`    | `customers.manage` | Any of `name`, `description`, `definition`, `status` (`active` \| `archived`).                                                                                                       |
+
+### Segment results and AI recommendations
+
+| Method and path                                          | Who                | Notes                                                                                                                                                                                                                                                                                                                |
+| -------------------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /campaigns/:id/flow/segments`                       | `campaigns.read`   | `{ minGroup, items }`: journeys and completions per active segment; groups under `minGroup` (5) have `suppressed: true` and no numbers. Sponsors may read it.                                                                                                                                                        |
+| `GET /campaigns/:id/flow/recommendations`                | `campaigns.read`   | Also needs `campaigns.manage` or `analytics.read` (403 `RECOMMENDATIONS_FORBIDDEN`). `{ available, canGenerate, recommendations }`: open and decided ones, newest first (superseded ones are left out).                                                                                                              |
+| `POST /campaigns/:id/flow/recommendations`               | `campaigns.manage` | Analyses the live flow's aggregate results with AI and replaces open recommendations. 409 `FLOW_NOT_PUBLISHED` or `FLOW_NO_RESULTS`; AI errors as for flow design. Each item: kind, title, `evidence` (key, label, real value), action, expectedBenefit (an estimate), confidence, changeInstruction, model, period. |
+| `POST /campaigns/:id/flow/recommendations/:rid/decision` | `campaigns.manage` | `{ decision: "applied" \| "dismissed" }`. Records the decision only; changes nothing in the flow. 409 `RECOMMENDATION_CLOSED` when already decided or superseded.                                                                                                                                                    |
+
+`GET /campaigns/:id/flow/stats` also returns `variants`: per A/B test step and path, `{ entered, completed }`.

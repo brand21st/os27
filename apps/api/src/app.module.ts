@@ -14,6 +14,7 @@ import { OrganizationsModule } from "./organizations/organizations.module.js";
 import { QrModule } from "./qr/qr.module.js";
 import { AnalyticsModule } from "./analytics/analytics.module.js";
 import { RewardsModule } from "./rewards/rewards.module.js";
+import { SegmentsModule } from "./segments/segments.module.js";
 
 @Module({})
 export class AppModule {
@@ -68,6 +69,7 @@ export class AppModule {
         BusinessesModule,
         CampaignsModule,
         FlowsModule,
+        SegmentsModule,
         QrModule,
         RewardsModule,
         AnalyticsModule,

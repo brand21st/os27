@@ -18,3 +18,5 @@ export * from "./diff.js";
 export * from "./ai.js";
 export * from "./journey.js";
 export * from "./messages.js";
+export * from "./segments.js";
+export * from "./experiments.js";
