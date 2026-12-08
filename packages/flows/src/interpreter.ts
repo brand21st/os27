@@ -43,6 +43,23 @@ export function findTrigger(graph: FlowGraph, registry: NodeRegistry = defaultRe
   return null;
 }
 
+/**
+ * Whether `event` starts a journey on this flow: its type is one the trigger starts on and the
+ * trigger's settings accept it. The worker asks this before it opens a run for a participant.
+ */
+export function triggerAccepts(
+  graph: FlowGraph,
+  event: FlowEvent,
+  registry: NodeRegistry = defaultRegistry,
+): boolean {
+  const trigger = findTrigger(graph, registry);
+  if (!trigger || !trigger.eventTypes.includes(event.type)) return false;
+  const def = registry.live(trigger.node.type)!;
+  if (!def.acceptsStart) return true;
+  const config = def.schema.safeParse(trigger.node.config);
+  return config.success && def.acceptsStart(config.data, event);
+}
+
 /** Whether `input` would do anything for a run in `state` (cheap pre-check, no execution). */
 export function inputApplies(state: RunState, input: AdvanceInput, now: Date): boolean {
   if (state.status === "completed" || state.status === "failed") return false;
@@ -86,7 +103,7 @@ export function advanceRun(
   let nodeInput: ExecContext<unknown>["input"];
   if (input.kind === "start") {
     const trigger = findTrigger(graph, registry);
-    if (!trigger || !trigger.eventTypes.includes(input.event.type)) return unchanged(current);
+    if (!trigger || !triggerAccepts(graph, input.event, registry)) return unchanged(current);
     nodeId = trigger.node.id;
     nodeInput = { kind: "enter" };
   } else {

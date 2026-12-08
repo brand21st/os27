@@ -18,6 +18,7 @@ import {
   withFallback,
 } from "./ai-step-editors";
 import { CheckpointPicker, RewardPicker, SegmentPicker, VariantsEditor } from "./step-pickers";
+import { TriggerPanel } from "./trigger-panels";
 
 const selectClass =
   "h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50";
@@ -116,6 +117,10 @@ export function NodeSettings({
             />
           ))}
 
+        {d?.availability === "live" && d.category === "trigger" && (
+          <TriggerPanel campaignId={campaignId} nodeType={node.data.type} readOnly={readOnly} />
+        )}
+
         {d?.availability === "live" && !d.terminal && (
           <div className="space-y-1">
             <p className="text-xs font-medium">Paths out</p>
@@ -172,6 +177,15 @@ export function IssueLine({ issue, onSelect }: { issue: FlowIssue; onSelect?: ()
   );
 }
 
+/** An ISO instant as a `datetime-local` value in the browser's time zone. */
+function toLocalInput(value: unknown): string {
+  if (typeof value !== "string" || !value) return "";
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) return "";
+  const local = new Date(at.getTime() - at.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
 function Field({
   campaignId,
   field,
@@ -213,16 +227,30 @@ function Field({
         );
         break;
       }
-    // falls through
-    case "datetime":
       control = (
         <Input
           id={id}
           value={typeof value === "string" ? value : ""}
-          placeholder={field.kind === "text" ? field.placeholder : undefined}
+          placeholder={field.placeholder}
           aria-invalid={invalid || undefined}
           disabled={disabled}
           onChange={(e) => onChange(e.target.value)}
+        />
+      );
+      break;
+    case "datetime":
+      // Shown in the browser's time zone, stored as an ISO 8601 instant.
+      control = (
+        <Input
+          id={id}
+          type="datetime-local"
+          value={toLocalInput(value)}
+          aria-invalid={invalid || undefined}
+          disabled={disabled}
+          onChange={(e) => {
+            const at = e.target.value ? new Date(e.target.value) : null;
+            onChange(at && !Number.isNaN(at.getTime()) ? at.toISOString() : "");
+          }}
         />
       );
       break;

@@ -12,6 +12,7 @@ import {
   Footprints,
   Gauge,
   GitBranch,
+  Hand,
   Hourglass,
   Lightbulb,
   LockOpen,
@@ -20,7 +21,9 @@ import {
   MessageCircle,
   MessageSquare,
   PartyPopper,
+  QrCode,
   ShieldCheck,
+  ShoppingBag,
   Sparkles,
   Split,
   Shuffle,
@@ -32,6 +35,7 @@ import {
   UserRoundPlus,
   Users,
   Wand2,
+  Webhook,
   Workflow,
   Zap,
   Gift,
@@ -68,6 +72,10 @@ const BY_NAME: Record<string, LucideIcon> = {
   Wand2,
   Sparkles,
   Lightbulb,
+  QrCode,
+  Hand,
+  Webhook,
+  ShoppingBag,
 };
 
 const BY_CATEGORY: Record<NodeCategory, LucideIcon> = {

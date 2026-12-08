@@ -91,7 +91,11 @@ A flow is a directed graph of steps. You answer only by calling submit_flow.
 Rules:
 - Use only step types from the catalogue below, with settings that match each step's settings
   (respect min, max and options). Omitted settings use the defaults.
-- Exactly one trigger step, and nothing connects into it.
+- Exactly one trigger step, and nothing connects into it. Use trigger.customer_registered
+  unless the organiser asks for another start: a check-in scan (trigger.qr_scan), staff
+  starting it (trigger.manual), a set time (trigger.scheduled, startAt in ISO 8601 with a time
+  zone; leave it empty if they gave no date), their own system (trigger.webhook) or a purchase
+  (trigger.purchase). Every trigger starts only people who joined the campaign, once each.
 - Connect every path of every non-ending step (see "paths"). Each path connects to exactly one
   step. Ending steps (terminal) have no paths. Finish successful journeys with end.completed.
 - No loops. At most ${AI_MAX_STEPS} steps. Step ids are short snake_case words (e.g. "welcome").

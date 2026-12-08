@@ -5,6 +5,7 @@ import {
   advanceRun,
   type AdvanceInput,
   assignVariant,
+  findTrigger,
   type FlowEvent,
   type FlowGraph,
   initialRunState,
@@ -142,6 +143,74 @@ function event(type: string, at: number, campaignId: string, c: CustomerSummary,
   } satisfies FlowEvent;
 }
 
+/**
+ * The event that starts a demo customer's journey, as the live trigger would see it, and when.
+ * Null when it wouldn't start (yet): a schedule in the future or a customer outside its segment,
+ * or a check-in trigger for someone with no verified visits. Manual, webhook and purchase
+ * starts are shown as if everyone who joined was started an hour after joining.
+ */
+function demoStart(
+  graph: FlowGraph,
+  c: CustomerSummary,
+  joinedAt: number,
+  now: number,
+  campaignId: string,
+  facts: ParticipantFacts,
+): { event: FlowEvent; at: number; usedVisit: boolean } | null {
+  const trigger = findTrigger(graph);
+  const config = trigger?.node.config ?? {};
+  const hour = 3_600_000;
+  switch (trigger?.node.type) {
+    case "trigger.qr_scan": {
+      if (c.counts.verifiedActions < 1 || joinedAt + 6 * hour > now) return null;
+      const ev: FlowEvent = event("visit.verified", joinedAt + 6 * hour, campaignId, c, 1);
+      const ids = Array.isArray(config.checkpointIds) ? (config.checkpointIds as string[]) : [];
+      if (ids.length) ev.metadata.checkpointId = ids[0]!;
+      return { event: ev, at: joinedAt + 6 * hour, usedVisit: true };
+    }
+    case "trigger.scheduled": {
+      const at = typeof config.startAt === "string" ? Date.parse(config.startAt) : NaN;
+      if (Number.isNaN(at) || at > now) return null;
+      const seg = typeof config.segmentId === "string" ? config.segmentId : "";
+      if (seg && !facts.segments?.includes(seg)) return null;
+      const when = Math.max(at, joinedAt);
+      return {
+        event: event("flow.scheduled_start", when, campaignId, c, 0),
+        at: when,
+        usedVisit: false,
+      };
+    }
+    case "trigger.manual":
+    case "trigger.webhook":
+    case "trigger.purchase": {
+      const when = joinedAt + hour;
+      if (when > now) return null;
+      const type =
+        trigger.node.type === "trigger.manual"
+          ? "flow.manual_start"
+          : trigger.node.type === "trigger.webhook"
+            ? "flow.webhook"
+            : "purchase.recorded";
+      const ev: FlowEvent = event(type, when, campaignId, c, 0);
+      ev.metadata =
+        type === "purchase.recorded"
+          ? {
+              amount: Math.max(Number(config.minAmount) || 0, 25),
+              currency: "EUR",
+              orderId: `demo-${c.id}`,
+            }
+          : {};
+      return { event: ev, at: when, usedVisit: false };
+    }
+    default:
+      return {
+        event: event("participation.created", joinedAt, campaignId, c, 0),
+        at: joinedAt,
+        usedVisit: false,
+      };
+  }
+}
+
 /** The checkpoints a check-in step accepts, so demo visits match restricted steps too. */
 function checkpointsWanted(graph: FlowGraph, state: RunState): string[] {
   const node = graph.nodes.find((n) => n.id === state.nodeId);
@@ -258,9 +327,19 @@ export function simulateDemoJourneys(
       return true;
     };
 
-    apply({ kind: "start", event: event("participation.created", t, campaignId, c, 0) }, t);
-    // Each recorded verified action becomes a verified visit, six hours apart.
-    for (let i = 1; i <= c.counts.verifiedActions && state.status === "waiting"; i++) {
+    const begin = demoStart(g, c, t, now, campaignId, factsFor(c, 0, segments, managed));
+    if (!begin) continue;
+    t = begin.at;
+    if (begin.usedVisit) visits = 1;
+    detail.startedAt = new Date(t).toISOString();
+    if (!apply({ kind: "start", event: begin.event }, t)) continue;
+    // Each recorded verified action becomes a verified visit, six hours apart (a check-in that
+    // started the journey was the first of them).
+    for (
+      let i = begin.usedVisit ? 2 : 1;
+      i <= c.counts.verifiedActions && state.status === "waiting";
+      i++
+    ) {
       t += 6 * HOUR;
       if (t > now) break;
       visits = i;

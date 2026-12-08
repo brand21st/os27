@@ -1,9 +1,11 @@
+import { createHash, randomBytes } from "node:crypto";
 import {
   ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
   UnprocessableEntityException,
 } from "@nestjs/common";
 import {
@@ -41,6 +43,12 @@ import {
 } from "../auth/auth.types.js";
 import { recordChange } from "../common/changes.js";
 
+const invalidWebhookKey = () =>
+  new UnauthorizedException({
+    message: 'Send the journey\'s webhook key as "Authorization: Bearer <key>".',
+    errorCode: "FLOW_WEBHOOK_KEY_INVALID",
+  });
+
 /**
  * What an AI step chose and why (phase 6), for the journey timeline. Only these keys leave the
  * step detail; the reason was written by the AI from non-identifying facts.
@@ -59,7 +67,31 @@ function aiChoice(nodeType: string, detail: unknown) {
   };
 }
 import { DATABASE } from "../database/database.tokens.js";
-import type { ListFlowRunsQuery } from "./flows.schemas.js";
+import type { JourneyWebhookBody, ListFlowRunsQuery } from "./flows.schemas.js";
+
+/** What a journey webhook call did (see engage_flow_webhook). */
+export type JourneyWebhookStatus =
+  | "started"
+  | "recorded"
+  | "already_started"
+  | "duplicate"
+  | "not_participant"
+  | "wrong_trigger"
+  | "not_live"
+  | "invalid_key";
+
+/** The webhook key of a campaign's journey, without the key itself. */
+export interface WebhookKeyView {
+  configured: boolean;
+  /** Last four characters, to tell keys apart. */
+  hint: string | null;
+  createdAt: string | null;
+  /** Path under the API base URL that receives calls. */
+  path: string;
+}
+
+const hashKey = (key: string) => createHash("sha256").update(key, "utf8").digest("hex");
+const webhookPath = (campaignId: string) => `/public/journeys/${campaignId}/webhook`;
 
 export interface FlowView {
   campaignId: string;
@@ -579,6 +611,140 @@ export class FlowsService {
         })),
       };
     });
+  }
+
+  /**
+   * Starts the live journey (trigger.manual) for everyone who joined and hasn't started it, or
+   * only for one segment's members. The worker starts each journey from the queued events.
+   */
+  async startManually(
+    user: AuthUser,
+    tenant: TenantAccess,
+    meta: RequestMeta,
+    campaignId: string,
+    segmentId: string | undefined,
+  ): Promise<{ queued: number }> {
+    return this.tx(user, tenant, async (tx) => {
+      await this.campaign(tx, tenant, campaignId);
+      const r = await tx.execute<{ n: number }>(
+        sql`select public.engage_flow_start_manually(${campaignId}::uuid, ${segmentId ?? null}::uuid) as n`,
+      );
+      const queued = r.rows[0]?.n ?? 0;
+      await recordChange(tx, user, meta, {
+        organizationId: tenant.organizationId,
+        type: "campaign_flow.manual_start",
+        targetType: "campaign",
+        targetId: campaignId,
+        eventMetadata: { segmentId: segmentId ?? null, queued },
+      });
+      return { queued };
+    });
+  }
+
+  async webhookKey(
+    user: AuthUser,
+    tenant: TenantAccess,
+    campaignId: string,
+  ): Promise<WebhookKeyView> {
+    return this.tx(user, tenant, async (tx) => {
+      await this.campaign(tx, tenant, campaignId);
+      const [flow] = await tx
+        .select({
+          hint: campaignFlows.webhookKeyHint,
+          createdAt: campaignFlows.webhookKeyCreatedAt,
+        })
+        .from(campaignFlows)
+        .where(eq(campaignFlows.campaignId, campaignId));
+      return {
+        configured: !!flow?.hint,
+        hint: flow?.hint ?? null,
+        createdAt: flow?.createdAt?.toISOString() ?? null,
+        path: webhookPath(campaignId),
+      };
+    });
+  }
+
+  /**
+   * Creates the campaign's webhook key, replacing any earlier one (calls with the old key stop
+   * working at once). The key is returned only here; only its SHA-256 is stored.
+   */
+  async rotateWebhookKey(
+    user: AuthUser,
+    tenant: TenantAccess,
+    meta: RequestMeta,
+    campaignId: string,
+  ): Promise<WebhookKeyView & { key: string }> {
+    return this.tx(user, tenant, async (tx) => {
+      await this.campaign(tx, tenant, campaignId, true);
+      const key = `whk_${randomBytes(32).toString("base64url")}`;
+      const hint = key.slice(-4);
+      const updated = await tx
+        .update(campaignFlows)
+        .set({
+          webhookKeyHash: hashKey(key),
+          webhookKeyHint: hint,
+          webhookKeyCreatedAt: new Date(),
+        })
+        .where(eq(campaignFlows.campaignId, campaignId))
+        .returning({ createdAt: campaignFlows.webhookKeyCreatedAt });
+      if (!updated[0]) throw new NotFoundException("Save the flow before creating a webhook key.");
+      await recordChange(tx, user, meta, {
+        organizationId: tenant.organizationId,
+        type: "campaign_flow.webhook_key_created",
+        targetType: "campaign",
+        targetId: campaignId,
+        eventMetadata: { hint },
+      });
+      return {
+        key,
+        configured: true,
+        hint,
+        createdAt: updated[0].createdAt!.toISOString(),
+        path: webhookPath(campaignId),
+      };
+    });
+  }
+
+  /** A call to a journey webhook. No sign-in; the key is the proof. */
+  async receiveWebhook(
+    campaignId: string,
+    authorization: string | undefined,
+    body: JourneyWebhookBody,
+  ): Promise<{ status: JourneyWebhookStatus }> {
+    const key = /^Bearer\s+(\S+)$/i.exec(authorization ?? "")?.[1];
+    if (!key || key.length > 200) throw invalidWebhookKey();
+    const r = await this.database.db.execute<{
+      r: { status: JourneyWebhookStatus; trigger?: string };
+    }>(
+      sql`select public.engage_flow_webhook(${campaignId}::uuid, ${hashKey(key)}, ${body.type},
+        ${body.customerId ?? null}::uuid, ${body.email ?? null}, ${body.amount ?? null}::numeric,
+        ${body.currency ?? null}, ${body.orderId ?? null}) as r`,
+    );
+    const status = r.rows[0]!.r.status;
+    switch (status) {
+      case "invalid_key":
+        throw invalidWebhookKey();
+      case "not_participant":
+        throw new NotFoundException({
+          message: "No one with that id or email has joined this campaign.",
+          errorCode: "FLOW_WEBHOOK_NOT_PARTICIPANT",
+        });
+      case "not_live":
+        throw new ConflictException({
+          message: "This campaign or its journey isn't live.",
+          errorCode: "FLOW_WEBHOOK_NOT_LIVE",
+        });
+      case "wrong_trigger":
+        throw new ConflictException({
+          message:
+            body.type === "purchase"
+              ? 'This journey doesn\'t start on purchases. Send type "start" or change its trigger.'
+              : 'This journey doesn\'t start from webhook calls. Change its trigger to "Webhook".',
+          errorCode: "FLOW_WEBHOOK_WRONG_TRIGGER",
+        });
+      default:
+        return { status };
+    }
   }
 
   /** One-click opt-out from a message link. No sign-in; the token is the proof. */

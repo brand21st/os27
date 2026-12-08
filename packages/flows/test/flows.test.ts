@@ -41,7 +41,7 @@ const NOW = new Date("2027-01-15T10:00:00Z");
 describe("registry", () => {
   it("lists live and planned nodes, with every brief category covered", () => {
     const entries = catalogue(defaultRegistry);
-    expect(entries.filter((e) => e.availability === "live").length).toBe(28);
+    expect(entries.filter((e) => e.availability === "live").length).toBe(33);
     const categories = new Set(entries.map((e) => e.category));
     expect(categories.size).toBe(10);
     expect(entries.every((e) => e.availability === "live" || e.phase)).toBe(true);
@@ -50,7 +50,11 @@ describe("registry", () => {
   it("knows which events the engine has to route", () => {
     expect([...defaultRegistry.eventTypes()].sort()).toEqual([
       "flow.ai_decided",
+      "flow.manual_start",
+      "flow.scheduled_start",
+      "flow.webhook",
       "participation.created",
+      "purchase.recorded",
       "visit.verified",
     ]);
   });

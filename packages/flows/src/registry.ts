@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { ExecContext, NodeResult } from "./runtime.js";
+import type { ExecContext, FlowEvent, NodeResult } from "./runtime.js";
 
 export const nodeCategories = [
   "trigger",
@@ -100,6 +100,11 @@ export interface LiveNodeDefinition<S extends z.ZodType = z.ZodType> extends Bas
   availability: "live";
   version: number;
   trigger?: { eventTypes: string[] };
+  /**
+   * Triggers only: whether this event should start the journey (for example, the scan was at
+   * one of the chosen checkpoints). Leave out to start on every event of `trigger.eventTypes`.
+   */
+  acceptsStart?: (config: z.output<S>, event: FlowEvent) => boolean;
   /** True for nodes that end a journey; they have no outputs. */
   terminal?: boolean;
   schema: S;
@@ -118,7 +123,7 @@ export interface LiveNodeDefinition<S extends z.ZodType = z.ZodType> extends Bas
 export interface PlannedNodeDefinition extends BaseDefinition {
   availability: "planned";
   /** Delivery phase from docs/CAMPAIGN_FLOWS.md. */
-  phase: 2 | 3 | 4 | 5 | 6 | 7 | 8;
+  phase: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 }
 
 export type NodeDefinition = LiveNodeDefinition | PlannedNodeDefinition;

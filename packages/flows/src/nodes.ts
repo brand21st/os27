@@ -1484,26 +1484,154 @@ const aiRecommendation = live({
     })),
 });
 
+/* ------------------------------------------------------------------ more triggers */
+
+// Every trigger starts a journey only for someone who joined the campaign and has no journey in
+// it yet: one journey per participant, whatever starts it.
+
+const QrScanConfig = z.object({ checkpointIds: z.array(uuid).max(100) });
+
+const qrScan = live({
+  type: "trigger.qr_scan",
+  category: "trigger",
+  title: "Check-in QR scan",
+  description:
+    "Starts when a participant scans a shop's check-in QR code and the visit is verified.",
+  icon: "QrCode",
+  version: 1,
+  trigger: { eventTypes: ["visit.verified"] },
+  acceptsStart: (c: z.infer<typeof QrScanConfig>, event) =>
+    c.checkpointIds.length === 0 || c.checkpointIds.includes(String(event.metadata.checkpointId)),
+  schema: QrScanConfig,
+  defaults: { checkpointIds: [] },
+  fields: [
+    {
+      key: "checkpointIds",
+      label: "Only these checkpoints",
+      kind: "checkpoints",
+      help: "Leave empty to start on a check-in anywhere in the campaign.",
+    },
+  ],
+  ports: () => OUT,
+  execute: (ctx) => ({
+    kind: "next",
+    port: "out",
+    detail: { checkpointId: ctx.event?.metadata.checkpointId ?? null },
+  }),
+});
+
+const manualStart = live({
+  type: "trigger.manual",
+  category: "trigger",
+  title: "Manual start",
+  description: "Your team starts the journey for people who joined: everyone or one segment.",
+  icon: "Hand",
+  version: 1,
+  trigger: { eventTypes: ["flow.manual_start"] },
+  schema: z.object({}).strict(),
+  defaults: {},
+  fields: [],
+  ports: () => OUT,
+  execute: () => ({ kind: "next", port: "out" }),
+});
+
+const ScheduledConfig = z.object({
+  startAt: z.union([z.literal(""), z.iso.datetime({ offset: true })]),
+  segmentId: optionalSegment,
+});
+
+const scheduled = live({
+  type: "trigger.scheduled",
+  category: "trigger",
+  title: "Scheduled",
+  description: "Starts at a set time for everyone who joined, or for one segment.",
+  icon: "CalendarClock",
+  version: 1,
+  trigger: { eventTypes: ["flow.scheduled_start"] },
+  schema: ScheduledConfig,
+  defaults: { startAt: "", segmentId: "" },
+  fields: [
+    {
+      key: "startAt",
+      label: "Start at",
+      kind: "datetime",
+      help: "In your local time. If it has passed when you publish, the journey starts right away.",
+    },
+    {
+      key: "segmentId",
+      label: "Only this segment",
+      kind: "segment",
+      optional: true,
+      help: "Leave empty to start for everyone who joined.",
+    },
+  ],
+  ports: () => OUT,
+  check: (c) => (c.startAt ? [] : [{ level: "error", message: "Choose when the journey starts." }]),
+  execute: () => ({ kind: "next", port: "out" }),
+});
+
+const webhookStart = live({
+  type: "trigger.webhook",
+  category: "trigger",
+  title: "Webhook",
+  description: "Starts when your own system calls this journey's webhook with its secret key.",
+  icon: "Webhook",
+  version: 1,
+  trigger: { eventTypes: ["flow.webhook"] },
+  schema: z.object({}).strict(),
+  defaults: {},
+  fields: [],
+  ports: () => OUT,
+  execute: () => ({ kind: "next", port: "out" }),
+});
+
+const PurchaseConfig = z.object({ minAmount: z.number().min(0).max(1_000_000) });
+
+const purchase = live({
+  type: "trigger.purchase",
+  category: "trigger",
+  title: "Purchase",
+  description: "Starts when your shop system reports a purchase through this journey's webhook.",
+  icon: "ShoppingBag",
+  version: 1,
+  trigger: { eventTypes: ["purchase.recorded"] },
+  acceptsStart: (c: z.infer<typeof PurchaseConfig>, event) =>
+    Number(event.metadata.amount) >= c.minAmount,
+  schema: PurchaseConfig,
+  defaults: { minAmount: 0 },
+  fields: [
+    {
+      key: "minAmount",
+      label: "Minimum amount",
+      kind: "number",
+      min: 0,
+      max: 1_000_000,
+      help: "0 starts on any purchase. Amounts are in the currency your system sends.",
+    },
+  ],
+  ports: () => OUT,
+  execute: (ctx) => ({
+    kind: "next",
+    port: "out",
+    detail: {
+      amount: ctx.event?.metadata.amount ?? null,
+      currency: ctx.event?.metadata.currency ?? null,
+    },
+  }),
+});
+
 /* ------------------------------------------------------------------ roadmap */
 
 type Planned = Omit<PlannedNodeDefinition, "availability">;
 const planned: Planned[] = [
   // Triggers
   {
-    type: "trigger.qr_scan",
-    category: "trigger",
-    title: "QR code scan",
-    description: "Starts when a campaign QR code is scanned.",
-    icon: "QrCode",
-    phase: 8,
-  },
-  {
     type: "trigger.link_click",
     category: "trigger",
     title: "Link click",
     description: "Starts when a tracked link is opened.",
     icon: "Link",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "trigger.form_submission",
@@ -1511,39 +1639,7 @@ const planned: Planned[] = [
     title: "Form submitted",
     description: "Starts when a campaign form is submitted.",
     icon: "FileInput",
-    phase: 8,
-  },
-  {
-    type: "trigger.manual",
-    category: "trigger",
-    title: "Manual start",
-    description: "Staff add customers to the journey by hand.",
-    icon: "Hand",
-    phase: 8,
-  },
-  {
-    type: "trigger.scheduled",
-    category: "trigger",
-    title: "Scheduled",
-    description: "Starts for a segment at a set time.",
-    icon: "CalendarClock",
-    phase: 8,
-  },
-  {
-    type: "trigger.purchase",
-    category: "trigger",
-    title: "Purchase",
-    description: "Starts on a verified purchase.",
-    icon: "ShoppingBag",
-    phase: 8,
-  },
-  {
-    type: "trigger.webhook",
-    category: "trigger",
-    title: "Webhook",
-    description: "Starts from a signed webhook call.",
-    icon: "Webhook",
-    phase: 8,
+    phase: 9,
   },
   // Customer data
   {
@@ -1552,7 +1648,7 @@ const planned: Planned[] = [
     title: "Registration form",
     description: "Collects name and contact details.",
     icon: "ClipboardList",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "customer.phone",
@@ -1560,7 +1656,7 @@ const planned: Planned[] = [
     title: "Phone number",
     description: "Asks for a phone number.",
     icon: "Phone",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "customer.whatsapp_otp",
@@ -1568,7 +1664,7 @@ const planned: Planned[] = [
     title: "WhatsApp OTP",
     description: "Verifies the phone number with a WhatsApp code.",
     icon: "MessageSquareLock",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "customer.custom_form",
@@ -1576,7 +1672,7 @@ const planned: Planned[] = [
     title: "Custom form",
     description: "Your own questions.",
     icon: "FormInput",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "customer.profile",
@@ -1584,7 +1680,7 @@ const planned: Planned[] = [
     title: "Customer profile",
     description: "Updates profile fields.",
     icon: "IdCard",
-    phase: 8,
+    phase: 9,
   },
   // Engagement
   {
@@ -1593,7 +1689,7 @@ const planned: Planned[] = [
     title: "Quiz",
     description: "A short quiz.",
     icon: "CircleHelp",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "engagement.poll",
@@ -1601,7 +1697,7 @@ const planned: Planned[] = [
     title: "Poll",
     description: "A one-question poll.",
     icon: "Vote",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "engagement.survey",
@@ -1609,7 +1705,7 @@ const planned: Planned[] = [
     title: "Survey",
     description: "A multi-question survey.",
     icon: "ListChecks",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "engagement.contest",
@@ -1617,7 +1713,7 @@ const planned: Planned[] = [
     title: "Contest",
     description: "Entries judged for prizes.",
     icon: "Trophy",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "engagement.treasure_hunt",
@@ -1625,7 +1721,7 @@ const planned: Planned[] = [
     title: "Treasure hunt",
     description: "Clues that lead to shops.",
     icon: "Map",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "engagement.spin_win",
@@ -1633,7 +1729,7 @@ const planned: Planned[] = [
     title: "Spin & win",
     description: "A prize wheel with odds and stock limits.",
     icon: "Disc3",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "engagement.scratch_card",
@@ -1641,7 +1737,7 @@ const planned: Planned[] = [
     title: "Scratch card",
     description: "A digital scratch card.",
     icon: "Ticket",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "engagement.challenge",
@@ -1649,7 +1745,7 @@ const planned: Planned[] = [
     title: "Challenge",
     description: "A task to complete.",
     icon: "Medal",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "engagement.referral",
@@ -1657,7 +1753,7 @@ const planned: Planned[] = [
     title: "Referral",
     description: "Invite friends to join.",
     icon: "Share2",
-    phase: 8,
+    phase: 9,
   },
   // Conditions
   {
@@ -1666,7 +1762,7 @@ const planned: Planned[] = [
     title: "Location check",
     description: "Checks the customer is near a place (with permission).",
     icon: "MapPin",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "condition.purchase_status",
@@ -1674,7 +1770,7 @@ const planned: Planned[] = [
     title: "Purchase status",
     description: "Splits on whether they bought.",
     icon: "Receipt",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "condition.campaign_completion",
@@ -1682,7 +1778,7 @@ const planned: Planned[] = [
     title: "Campaign completed",
     description: "Splits on another campaign's completion.",
     icon: "CheckCheck",
-    phase: 8,
+    phase: 9,
   },
   // Rewards
   {
@@ -1691,7 +1787,7 @@ const planned: Planned[] = [
     title: "Coupon",
     description: "Issues a coupon code.",
     icon: "TicketPercent",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "reward.gift",
@@ -1699,7 +1795,7 @@ const planned: Planned[] = [
     title: "Gift",
     description: "A gift to collect in store.",
     icon: "Gift",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "reward.discount",
@@ -1707,7 +1803,7 @@ const planned: Planned[] = [
     title: "Discount",
     description: "A discount on the next purchase.",
     icon: "Percent",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "reward.voucher",
@@ -1715,7 +1811,7 @@ const planned: Planned[] = [
     title: "Digital voucher",
     description: "A voucher with a unique code.",
     icon: "Wallet",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "reward.prize_redemption",
@@ -1723,7 +1819,7 @@ const planned: Planned[] = [
     title: "Prize redemption",
     description: "Staff hand over a prize.",
     icon: "PackageCheck",
-    phase: 8,
+    phase: 9,
   },
   // Messages
   // Automation
@@ -1733,7 +1829,7 @@ const planned: Planned[] = [
     title: "Wait until",
     description: "Waits until a date and time.",
     icon: "CalendarClock",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "automation.webhook_request",
@@ -1741,7 +1837,7 @@ const planned: Planned[] = [
     title: "Webhook request",
     description: "Calls your system with a signed request.",
     icon: "Send",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "automation.update_customer",
@@ -1749,7 +1845,7 @@ const planned: Planned[] = [
     title: "Update customer",
     description: "Changes profile fields.",
     icon: "UserPen",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "automation.unique_code",
@@ -1757,7 +1853,7 @@ const planned: Planned[] = [
     title: "Generate code",
     description: "Creates a unique code for the customer.",
     icon: "Hash",
-    phase: 8,
+    phase: 9,
   },
   // AI
   {
@@ -1766,7 +1862,7 @@ const planned: Planned[] = [
     title: "AI content",
     description: "Drafts copy for review.",
     icon: "PenLine",
-    phase: 8,
+    phase: 9,
   },
   // Analytics
   {
@@ -1775,7 +1871,7 @@ const planned: Planned[] = [
     title: "Track engagement",
     description: "Records an engagement event.",
     icon: "Activity",
-    phase: 8,
+    phase: 9,
   },
   {
     type: "analytics.revenue",
@@ -1783,7 +1879,7 @@ const planned: Planned[] = [
     title: "Track revenue",
     description: "Records attributed revenue.",
     icon: "IndianRupee",
-    phase: 8,
+    phase: 9,
   },
   // Endings
   {
@@ -1792,7 +1888,7 @@ const planned: Planned[] = [
     title: "Redirect",
     description: "Sends the customer to a web page.",
     icon: "ExternalLink",
-    phase: 8,
+    phase: 9,
   },
 ];
 
@@ -1800,6 +1896,11 @@ export function createDefaultRegistry(): NodeRegistry {
   const registry = new NodeRegistry();
   for (const def of [
     customerRegistered,
+    qrScan,
+    manualStart,
+    scheduled,
+    webhookStart,
+    purchase,
     shopCheckin,
     ifElse,
     pointsThreshold,

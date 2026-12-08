@@ -44,7 +44,8 @@ export const analyticsConsumer: Consumer = {
 };
 
 /**
- * Runs campaign flows: starts journeys on join and moves waiting journeys on the events their
+ * Runs campaign flows: starts journeys on the events their trigger starts on (joining, a check-in,
+ * a manual or scheduled start, a webhook call) and moves waiting journeys on the events their
  * current step listens to. Idempotent per run (flow_run_events) and per event (processed_events).
  */
 export function createFlowsConsumer(log = pino({ level: "silent" })): Consumer {

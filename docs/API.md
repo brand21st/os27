@@ -275,6 +275,9 @@ Organization header required. Graph format, node catalogue and runtime: [CAMPAIG
 | `GET /campaigns/:id/flow/stats`             | `campaigns.read`   | Counts only: journeys by status; per step waiting/passed/completed/failed, messages and rewards. Sponsors may read it; others without analytics rights get 403 `FLOW_INSIGHTS_FORBIDDEN`.      |
 | `GET /campaigns/:id/flow/runs`              | `campaigns.read`   | Also needs `campaigns.manage` or `analytics.read` (403 `FLOW_JOURNEYS_FORBIDDEN`). `?status=&before=&limit=` → `{ items, nextBefore }`, latest activity first.                                 |
 | `GET /campaigns/:id/flow/runs/:runId`       | `campaigns.read`   | Same permission. One journey: step log, messages (status and skip reason; no address or text) and rewards.                                                                                     |
+| `POST /campaigns/:id/flow/start`            | `campaigns.manage` | Phase 8. `{ segmentId? }` → `{ queued }`: starts the live journey (Manual start trigger) for participants without one. 409 `FLOW_NOT_MANUAL`; 404 `FLOW_SEGMENT_NOT_FOUND`.                    |
+| `GET /campaigns/:id/flow/webhook`           | `campaigns.manage` | Phase 8. `{ configured, hint, createdAt, path }`. Never returns the key.                                                                                                                       |
+| `POST /campaigns/:id/flow/webhook/key`      | `campaigns.manage` | Phase 8. Creates a new webhook key, replacing the old one; the response is the only place the key (`key`) appears.                                                                             |
 
 ### Unsubscribe
 
@@ -286,6 +289,14 @@ No sign-in.
 | `GET /public/push/config`  | Anyone | `{ available, publicKey }`: whether web push is set up (`VAPID_PUBLIC_KEY`) and the key to subscribe with.                              |
 
 A push unsubscribe (`channel: "push"`) turns off notifications from that organization on every device.
+
+### Journey webhook (phase 8)
+
+No sign-in: the campaign's webhook key is the proof (`Authorization: Bearer <key>`).
+
+| Method and path                     | Notes                                                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /public/journeys/:id/webhook` | `{ type: "start" \| "purchase" (default start), email \| customerId, amount?, currency?, orderId? }` (a purchase needs `amount` and `orderId`). 202 `{ status }`: `started`, `recorded`, `already_started` or `duplicate`. 401 `FLOW_WEBHOOK_KEY_INVALID`, 404 `FLOW_WEBHOOK_NOT_PARTICIPANT`, 409 `FLOW_WEBHOOK_WRONG_TRIGGER` / `FLOW_WEBHOOK_NOT_LIVE`, 400 for a malformed body. |
 
 ### Web push (phase 6)
 

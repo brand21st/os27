@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
@@ -28,7 +29,9 @@ import { FlowRecommendationsService } from "./flow-recommendations.service.js";
 import {
   EditFlowBody,
   GenerateFlowBody,
+  JourneyWebhookBody,
   ListFlowRunsQuery,
+  ManualStartBody,
   PublishFlowBody,
   RecommendationDecisionBody,
   SaveFlowBody,
@@ -52,6 +55,31 @@ export class UnsubscribeController {
   })
   unsubscribe(@Body({ schema: UnsubscribeBody }) body: UnsubscribeBody) {
     return this.flows.unsubscribe(body.token);
+  }
+}
+
+/**
+ * Journey webhooks: the organization's own systems start journeys (trigger.webhook) or report
+ * purchases (trigger.purchase). No sign-in: the campaign's webhook key is the proof.
+ */
+@ApiTags("flows")
+@Controller("public/journeys/:id/webhook")
+export class JourneyWebhookController {
+  constructor(private readonly flows: FlowsService) {}
+
+  @Post()
+  @Public()
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary:
+      "Start a participant's journey or report a purchase. Send the key as Authorization: Bearer.",
+  })
+  receive(
+    @UuidParam("id") id: string,
+    @Headers("authorization") authorization: string | undefined,
+    @Body({ schema: JourneyWebhookBody }) body: JourneyWebhookBody,
+  ) {
+    return this.flows.receiveWebhook(id, authorization, body);
   }
 }
 
@@ -153,6 +181,52 @@ export class CampaignFlowController {
     @Body({ schema: PublishFlowBody }) body: PublishFlowBody,
   ) {
     return this.flows.publish(user, tenant, meta, id, body.revision);
+  }
+
+  @Post("start")
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions("campaigns.manage")
+  @ApiOperation({
+    summary:
+      "Start the live journey (Manual start trigger) for everyone who joined and hasn't started it, or one segment.",
+  })
+  startManually(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @Meta() meta: RequestMeta,
+    @UuidParam("id") id: string,
+    @Body({ schema: ManualStartBody }) body: ManualStartBody,
+  ) {
+    return this.flows.startManually(user, tenant, meta, id, body.segmentId);
+  }
+
+  @Get("webhook")
+  @RequirePermissions("campaigns.manage")
+  @ApiOperation({
+    summary: "Whether the journey has a webhook key (the key itself is never shown again).",
+  })
+  webhookKey(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+  ) {
+    return this.flows.webhookKey(user, tenant, id);
+  }
+
+  @Post("webhook/key")
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions("campaigns.manage")
+  @ApiOperation({
+    summary:
+      "Create a new webhook key, replacing the old one. The key is shown only in this response.",
+  })
+  rotateWebhookKey(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @Meta() meta: RequestMeta,
+    @UuidParam("id") id: string,
+  ) {
+    return this.flows.rotateWebhookKey(user, tenant, meta, id);
   }
 
   @Get("versions")

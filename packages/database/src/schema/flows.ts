@@ -25,6 +25,12 @@ export const campaignFlows = pgTable("campaign_flows", {
   updatedBy: uuid("updated_by"),
   createdAt,
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  /** Phase 8: the published version whose scheduled start has fired. */
+  scheduleFiredVersion: integer("schedule_fired_version"),
+  /** Phase 8: SHA-256 of the journey webhook key (the key is shown once, never stored). */
+  webhookKeyHash: text("webhook_key_hash"),
+  webhookKeyHint: text("webhook_key_hint"),
+  webhookKeyCreatedAt: timestamp("webhook_key_created_at", { withTimezone: true }),
 });
 
 /** Immutable published snapshots. */

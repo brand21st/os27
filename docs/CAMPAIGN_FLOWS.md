@@ -1,6 +1,6 @@
 # Campaign Flow Builder — plan and design
 
-Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5), Phase 3 (rewards, consent and the participant's journey, §6), Phase 4 (messages, §7), Phase 5 (segments, A/B tests and AI recommendations, §8) Phase 6 (push, managed segments and AI steps, §9) and Phase 7 (AI segmentation and campaign recommendation, §10, 2026-12-08) implemented on the same branch. The remaining spec steps (more triggers, games, coupon-style rewards, webhooks, `ai.content`…) are planned for phase 8.
+Status: Phase 1 implemented (2026-12-07); Phase 2 (AI flow design, §5), Phase 3 (rewards, consent and the participant's journey, §6), Phase 4 (messages, §7), Phase 5 (segments, A/B tests and AI recommendations, §8) Phase 6 (push, managed segments and AI steps, §9) Phase 7 (AI segmentation and campaign recommendation, §10) and Phase 8 (more triggers, §11, 2026-12-08) implemented on the same branch. The remaining spec steps (link and form triggers, games and forms, coupon-style rewards, outgoing webhooks, `ai.content`…) are planned for phase 9.
 
 This plan is based on the code as it is today (M0–M8). It extends what exists instead of rebuilding it.
 
@@ -96,6 +96,8 @@ fields, validation badges on nodes, and a top bar with save status, undo/redo, v
 | 4     | Email/SMS/WhatsApp steps behind a provider interface (log-only test sender), consent and opt-out checks, node analytics, journeys, sponsor results. |
 | 5     | AI recommendations from measured data (with evidence and confidence), A/B split node, segments.                                                     |
 | 6     | Push notifications, automatic segment changes, AI steps inside journeys.                                                                            |
+| 7     | AI segmentation and AI campaign recommendation steps.                                                                                               |
+| 8     | More triggers: check-in QR scan, manual start, scheduled start, journey webhook and purchases.                                                      |
 
 ## 4. Phase 1 node catalogue
 
@@ -401,5 +403,75 @@ segments. The flow-design assistant gets the organization's other draft and publ
 **Demo mode.** Both steps run in demo journeys with the same instant demo picks as phase 6; demo
 campaign ids are mapped to UUIDs like other demo records.
 
-**Not in this phase.** `ai.content` and the other remaining spec steps (phase 8). The AI never
+**Not in this phase.** `ai.content` and the other remaining spec steps (phase 9). The AI never
 creates segments or campaigns.
+
+## 11. Phase 8: more triggers
+
+Migration `20261212090000_flows-phase8.sql` (additive: new nullable `campaign_flows` columns, new
+functions, `engage_flow_event_context` replaced with the same signature). A journey can now start
+in five more ways besides joining the campaign.
+
+**One rule for every trigger.** A trigger starts a journey only for someone who joined the
+campaign (an active participation) and has no journey in it yet. A run still belongs to exactly
+one participation, so each participant goes through a campaign's journey at most once, whatever
+starts it. Events that start nothing leave no run behind.
+
+| Step             | Type                | Starts on                                                   | Settings                                                                     |
+| ---------------- | ------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Check-in QR scan | `trigger.qr_scan`   | `visit.verified` (a participant scanned a check-in QR code) | `checkpointIds` (empty: any checkpoint in the campaign).                     |
+| Manual start     | `trigger.manual`    | `flow.manual_start`, queued by staff                        | None. Staff choose everyone or one segment when they start it.               |
+| Scheduled        | `trigger.scheduled` | `flow.scheduled_start`, queued by the worker at `startAt`   | `startAt` (ISO 8601 with offset; required to publish), optional `segmentId`. |
+| Webhook          | `trigger.webhook`   | `flow.webhook`, from the organization's system              | None. The campaign's webhook key (below).                                    |
+| Purchase         | `trigger.purchase`  | `purchase.recorded`, from the organization's system         | `minAmount` (0: any purchase).                                               |
+
+**How a journey starts now.** `engage_flow_event_context` no longer creates runs. When the
+event's customer joined the campaign and has no run, it returns the live flow as `start`; the
+worker asks `triggerAccepts(graph, event)` (the trigger's type and its `acceptsStart` check, such
+as the checkpoint list or the minimum amount) and only then calls `engage_flow_open_run` (worker
+only), which inserts the run (`on conflict (participation_id) do nothing`) and advances it from the
+trigger. A run opened but not started (a worker stopped in between) is started by the next event.
+Joining the campaign goes through the same path, so `trigger.customer_registered` behaves as before.
+
+**Anonymous scans.** Public `/q/:code` scans are counted without identifying anyone, so they can't
+start a personal journey. `trigger.qr_scan` starts on the authenticated check-in scan (a verified
+visit). The scan that starts the journey doesn't count towards a later check-in step.
+
+**Manual start.** `POST /campaigns/:id/flow/start` (`campaigns.manage`) with an optional
+`segmentId` calls `engage_flow_start_manually`, which checks the live flow starts with
+`trigger.manual` (409 `FLOW_NOT_MANUAL`) and emits one `flow.manual_start` per participant without
+a journey (and without a pending start), up to 20,000 per call. The event's idempotency key is
+`flow.manual_start:<participation>`, so starting again only adds people who joined since. The
+editor shows a "Start now" panel on the trigger once the flow is published.
+
+**Scheduled start.** The worker's `flow-timers` job first calls `engage_flow_fire_schedules`
+(worker only), which finds live flows whose trigger is `trigger.scheduled` with `startAt` in the
+past, emits `flow.scheduled_start` for each participant without a journey (only segment members
+when `segmentId` is set) and records the version in `campaign_flows.schedule_fired_version`, so a
+schedule fires once per published version. People who join afterwards aren't added; publishing a
+new version fires again for everyone still without a journey. The editor shows the time in the
+browser's time zone and stores an ISO instant.
+
+**Journey webhook.** Each campaign can have one webhook key. `POST /campaigns/:id/flow/webhook/key`
+(`campaigns.manage`) creates a random key (`whk_` + 43 characters), returns it once and stores only
+its SHA-256 and last four characters; a new key replaces the old one at once. The organization's
+system calls `POST /public/journeys/:id/webhook` with `Authorization: Bearer <key>` and
+`{ type: "start" | "purchase", email | customerId, amount?, currency?, orderId? }`. The database
+function `engage_flow_webhook` checks the key, that the live trigger matches the call type, and
+that the customer joined; a plain call emits `flow.webhook` once per participant, a purchase emits
+`purchase.recorded` once per order (`orderId`), so a purchase under the minimum doesn't block a
+later, larger one. Responses: 202 `started` / `recorded` / `already_started` / `duplicate`;
+401 `FLOW_WEBHOOK_KEY_INVALID` (also for an unknown campaign); 404 `FLOW_WEBHOOK_NOT_PARTICIPANT`;
+409 `FLOW_WEBHOOK_WRONG_TRIGGER` or `FLOW_WEBHOOK_NOT_LIVE`. The editor's webhook panel shows the
+address, an example body and the key's last four characters, and creates or replaces the key.
+
+**Design assistant.** The AI may use the new triggers when the organiser asks for another start;
+otherwise it keeps `trigger.customer_registered`.
+
+**Demo mode.** Demo journeys start from the flow's trigger: a check-in trigger at the customer's
+first verified visit (only customers with one), a schedule at its time (none before it, only
+segment members when set), and manual, webhook and purchase starts as if everyone who joined had
+been started an hour later. Starting by hand and webhook keys need a signed-in workspace.
+
+**Not in this phase.** `trigger.link_click` (needs tracked links) and `trigger.form_submission`
+(needs forms) move to phase 9 with the rest of the roadmap.

@@ -172,10 +172,10 @@ describe("campaign flows", () => {
     const res = await call("GET", "/flow-nodes", { as: "organizer" });
     expect(res.status).toBe(200);
     const live = res.json.nodes.filter((n: { availability: string }) => n.availability === "live");
-    expect(live.length).toBe(28);
+    expect(live.length).toBe(33);
     expect(res.json.nodes.find((n: { type: string }) => n.type === "ai.content")).toMatchObject({
       availability: "planned",
-      phase: 8,
+      phase: 9,
     });
     expect(res.json.templates.map((t: { id: string }) => t.id)).toEqual(["blank", "treasure_hunt"]);
     expect((await call("GET", "/flow-nodes")).status).toBe(401);
@@ -496,5 +496,138 @@ describe("campaign flows", () => {
       `select status, source from public.consents where purpose = 'marketing_email' order by recorded_at desc limit 1`,
     );
     expect(consent.rows[0]).toMatchObject({ status: "withdrawn", source: "unsubscribe" });
+  });
+
+  it("starts journeys by hand and from the journey webhook (phase 8)", async () => {
+    const node = (id: string, type: string, y: number) => ({
+      id,
+      type,
+      typeVersion: 1,
+      position: { x: 0, y },
+      config: {},
+    });
+    const startsWith = (trigger: string) => ({
+      schemaVersion: 1,
+      nodes: [node("start", trigger, 0), node("done", "end.completed", 120)],
+      edges: [{ id: "e1", source: "start", sourcePort: "out", target: "done" }],
+    });
+    const created = await call("POST", "/campaigns", {
+      as: "organizer",
+      org,
+      body: { config: config({ name: "Hand-started", locationIds: [location] }) },
+    });
+    const id = created.json.id as string;
+    const saveAndPublish = async (revision: number, trigger: string) => {
+      const saved = await call("PUT", `/campaigns/${id}/flow`, {
+        as: "organizer",
+        org,
+        body: { revision, graph: startsWith(trigger) },
+      });
+      expect(saved.status).toBe(200);
+      const published = await call("POST", `/campaigns/${id}/flow/publish`, {
+        as: "organizer",
+        org,
+        body: { revision: saved.json.revision },
+      });
+      expect(published.status).toBe(200);
+      return saved.json.revision as number;
+    };
+    let revision = await saveAndPublish(0, "trigger.manual");
+    expect(
+      (await call("POST", `/campaigns/${id}/publish`, { as: "organizer", org })).status,
+    ).toBeLessThan(300);
+    for (const who of ["priya", "ravi"]) {
+      expect(
+        (await call("POST", `/campaigns/${id}/join`, { as: who, body: {} })).status,
+      ).toBeLessThan(300);
+    }
+
+    // Manual start: managers only; each participant is queued once.
+    const start = (as: string, body: object = {}) =>
+      call("POST", `/campaigns/${id}/flow/start`, { as, org, body });
+    expect((await start("sponsor")).status).toBe(403);
+    expect((await start("organizer", { segmentId: "not-a-uuid" })).status).toBe(400);
+    const missing = await start("organizer", { segmentId: "00000000-0000-4000-8000-000000000000" });
+    expect(missing.status).toBe(404);
+    expect(missing.json.error.code).toBe("FLOW_SEGMENT_NOT_FOUND");
+    expect((await start("organizer")).json).toEqual({ queued: 2 });
+    expect((await start("organizer")).json).toEqual({ queued: 0 });
+    const queued = await admin.query(
+      "select 1 from public.domain_events where campaign_id = $1 and type = 'flow.manual_start'",
+      [id],
+    );
+    expect(queued.rows).toHaveLength(2);
+
+    // Webhook key: shown once, stored as a hash.
+    expect(
+      (await call("GET", `/campaigns/${id}/flow/webhook`, { as: "sponsor", org })).status,
+    ).toBe(403);
+    const none = await call("GET", `/campaigns/${id}/flow/webhook`, { as: "organizer", org });
+    expect(none.json).toEqual({
+      configured: false,
+      hint: null,
+      createdAt: null,
+      path: `/public/journeys/${id}/webhook`,
+    });
+    const made = await call("POST", `/campaigns/${id}/flow/webhook/key`, { as: "organizer", org });
+    expect(made.status).toBe(200);
+    const key = made.json.key as string;
+    expect(key).toMatch(/^whk_[A-Za-z0-9_-]{43}$/);
+    const shown = await call("GET", `/campaigns/${id}/flow/webhook`, { as: "organizer", org });
+    expect(shown.json).toMatchObject({ configured: true, hint: key.slice(-4) });
+    expect(JSON.stringify(shown.json)).not.toContain(key);
+    const stored = await admin.query<{ webhook_key_hash: string }>(
+      "select webhook_key_hash from public.campaign_flows where campaign_id = $1",
+      [id],
+    );
+    expect(stored.rows[0]!.webhook_key_hash).toMatch(/^[0-9a-f]{64}$/);
+
+    const hook = (body: object, auth: string | null = `Bearer ${key}`) =>
+      call("POST", `/public/journeys/${id}/webhook`, {
+        body,
+        ...(auth && { headers: { authorization: auth } }),
+      });
+    const priya = { email: users.priya!.email };
+    expect((await hook(priya, null)).status).toBe(401);
+    expect((await hook(priya, "Bearer whk_wrong")).json.error.code).toBe(
+      "FLOW_WEBHOOK_KEY_INVALID",
+    );
+    expect((await hook({ ...priya, customerId: users.priya!.id })).status).toBe(400);
+    expect((await hook({ type: "purchase", ...priya })).status).toBe(400);
+    const wrong = await hook(priya);
+    expect(wrong.status).toBe(409);
+    expect(wrong.json.error.code).toBe("FLOW_WEBHOOK_WRONG_TRIGGER");
+
+    revision = await saveAndPublish(revision, "trigger.webhook");
+    const accepted = await hook(priya);
+    expect(accepted.status).toBe(202);
+    expect(accepted.json).toEqual({ status: "started" });
+    expect((await hook(priya)).json).toEqual({ status: "already_started" });
+    const stranger = await hook({ email: "nobody@flows.test" });
+    expect(stranger.status).toBe(404);
+    expect(stranger.json.error.code).toBe("FLOW_WEBHOOK_NOT_PARTICIPANT");
+
+    // A new key replaces the old one at once.
+    const rotated = await call("POST", `/campaigns/${id}/flow/webhook/key`, {
+      as: "organizer",
+      org,
+    });
+    expect(rotated.json.key).not.toBe(key);
+    expect((await hook({ email: users.ravi!.email })).status).toBe(401);
+    expect((await hook({ email: users.ravi!.email }, `Bearer ${rotated.json.key}`)).json).toEqual({
+      status: "started",
+    });
+    // Other organizations can't manage it.
+    expect(
+      (await call("POST", `/campaigns/${id}/flow/webhook/key`, { as: "rival", org: otherOrg }))
+        .status,
+    ).toBe(404);
+    const audit = await admin.query<{ type: string }>(
+      "select type from public.domain_events where organization_id = $1 and type like 'campaign_flow.%'",
+      [org],
+    );
+    expect(audit.rows.map((r) => r.type)).toEqual(
+      expect.arrayContaining(["campaign_flow.manual_start", "campaign_flow.webhook_key_created"]),
+    );
   });
 });

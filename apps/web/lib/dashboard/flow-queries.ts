@@ -360,3 +360,77 @@ export function useCheckpointOptions(campaignId: string) {
     },
   });
 }
+
+/* ---------- phase 8: manual starts and the journey webhook (live workspaces only) ---------- */
+
+/** Matches `WebhookKeyView` in apps/api/src/flows/flows.service.ts. */
+export interface WebhookKey {
+  configured: boolean;
+  hint: string | null;
+  createdAt: string | null;
+  /** Path under the API base URL. */
+  path: string;
+}
+
+/** Starts the live journey for everyone who joined and hasn't started it, or one segment. */
+export function useStartJourneys(id: string) {
+  const { orgKey } = useMode();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (segmentId: string | null) =>
+      apiFetch<{ queued: number }>(`/campaigns/${id}/flow/start`, {
+        method: "POST",
+        body: JSON.stringify(segmentId ? { segmentId } : {}),
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+      }),
+    onSuccess: ({ queued }) => {
+      void qc.invalidateQueries({ queryKey: ["campaign-flow", orgKey, id, "stats"] });
+      void qc.invalidateQueries({ queryKey: ["campaign-flow", orgKey, id, "runs"] });
+      toast.success(
+        queued === 0
+          ? "Everyone has already started"
+          : `Starting ${queued.toLocaleString()} journey${queued === 1 ? "" : "s"}`,
+        {
+          description:
+            queued === 0
+              ? "Only people who joined and haven’t started this journey are added."
+              : "They appear under Journeys within a few seconds.",
+        },
+      );
+    },
+    onError: (e) => toast.error("Couldn’t start the journey", { description: e.message }),
+  });
+}
+
+export function useWebhookKey(id: string) {
+  const { demo, orgKey } = useMode();
+  return useQuery({
+    queryKey: ["campaign-flow", orgKey, id, "webhook"],
+    enabled: !demo,
+    queryFn: () => apiFetch<WebhookKey>(`/campaigns/${id}/flow/webhook`),
+  });
+}
+
+/** Creates a new key (the old one stops working). The key is in the result only. */
+export function useCreateWebhookKey(id: string) {
+  const { orgKey } = useMode();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<WebhookKey & { key: string }>(`/campaigns/${id}/flow/webhook/key`, {
+        method: "POST",
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+      }),
+    onSuccess: (created) => {
+      const view: WebhookKey = {
+        configured: created.configured,
+        hint: created.hint,
+        createdAt: created.createdAt,
+        path: created.path,
+      };
+      // The key itself stays out of the query cache.
+      qc.setQueryData(["campaign-flow", orgKey, id, "webhook"], view);
+    },
+    onError: (e) => toast.error("Couldn’t create a key", { description: e.message }),
+  });
+}

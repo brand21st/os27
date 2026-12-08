@@ -192,8 +192,9 @@ export function createWorkerApp(
         }
         if (job.name === "flow-ai-steps") return await aiSteps.run(env.AI_STEP_BATCH);
         if (job.name === "flow-timers") {
+          const scheduled = await flowEngine.fireSchedules();
           const moved = await flowEngine.processDue(env.FLOW_TIMER_BATCH);
-          return { moved };
+          return { moved, scheduled };
         }
         if (job.name !== "refresh-recent-stats") return null;
         const { rows } = await db.query<{ n: number }>(

@@ -1583,6 +1583,219 @@ describe("phase 6: managed segments, push and AI steps", () => {
   });
 });
 
+describe("phase 8: triggers", () => {
+  const step = (id: string, type: string, config: Record<string, unknown> = {}) => ({
+    id,
+    type,
+    typeVersion: 1,
+    position: { x: 0, y: 0 },
+    config,
+  });
+  const link = (source: string, target: string) => ({
+    id: `${source}-out-${target}`,
+    source,
+    sourcePort: "out",
+    target,
+  });
+  /** trigger → tag "started" → completed. */
+  const startFlow = (type: string, config: Record<string, unknown> = {}): FlowGraph => ({
+    schemaVersion: 1,
+    nodes: [
+      step("start", type, config),
+      step("tag", "automation.add_tag", { tag: "started" }),
+      step("done", "end.completed"),
+    ],
+    edges: [link("start", "tag"), link("tag", "done")],
+  });
+  async function joinOnly(name: string, campaignId: string) {
+    const visitor = await createUser(name);
+    const joined = await join(visitor, campaignId);
+    // Joining starts nothing when the trigger is something else.
+    await engine().handleEvent(await lastEvent("participation.created", joined.customer_id));
+    expect(await runOf(joined.participation_id)).toBeUndefined();
+    return { visitor, ...joined };
+  }
+  const startManually = (
+    campaignId: string,
+    segmentId: string | null,
+    userId = owner,
+    orgId = org,
+  ) =>
+    inOrg(
+      userId,
+      async (tx) => {
+        const r = await tx.execute<{ n: number }>(
+          sql`select public.engage_flow_start_manually(${campaignId}::uuid, ${segmentId}::uuid) as n`,
+        );
+        return r.rows[0]!.n;
+      },
+      orgId,
+    );
+  const KEY = "whk_test_key_0123456789abcdef";
+  const keyHash = createHash("sha256").update(KEY, "utf8").digest("hex");
+  const webhook = (
+    campaignId: string,
+    args: {
+      key?: string;
+      kind?: string;
+      customer?: string;
+      email?: string;
+      amount?: number;
+      order?: string;
+    },
+  ) =>
+    inOrg(owner, async (tx) => {
+      const hash = createHash("sha256")
+        .update(args.key ?? KEY, "utf8")
+        .digest("hex");
+      const r = await tx.execute<{ r: { status: string } }>(
+        sql`select public.engage_flow_webhook(${campaignId}::uuid, ${hash}, ${args.kind ?? "start"},
+          ${args.customer ?? null}::uuid, ${args.email ?? null}, ${args.amount ?? null}::numeric,
+          ${"eur"}, ${args.order ?? null}) as r`,
+      );
+      return r.rows[0]!.r.status;
+    });
+
+  it("check-in QR scan starts the journey at the chosen checkpoint only", async () => {
+    const hunt = await createHunt("Scan to start");
+    await publishFlow(
+      hunt.campaignId,
+      startFlow("trigger.qr_scan", { checkpointIds: [hunt.checkpoints[0]] }),
+    );
+    const p = await joinOnly("Sana Scan", hunt.campaignId);
+    await verifyVisit(p.visitor, hunt.checkpoints[1]!);
+    await engine().handleEvent(await lastEvent("visit.verified", p.customer_id));
+    expect(await runOf(p.participation_id)).toBeUndefined();
+    await verifyVisit(p.visitor, hunt.checkpoints[0]!);
+    await engine().handleEvent(await lastEvent("visit.verified", p.customer_id));
+    expect(await runOf(p.participation_id)).toMatchObject({ status: "completed", node: "done" });
+  });
+
+  it("manual start queues everyone who hasn't started, or one segment, once", async () => {
+    const hunt = await createHunt("Start by hand");
+    await publishFlow(hunt.campaignId, startFlow("trigger.manual"));
+    const a = await joinOnly("Asha Manual", hunt.campaignId);
+    const b = await joinOnly("Bilal Manual", hunt.campaignId);
+    const vip = await inOrg(owner, async (tx) => {
+      const r = await tx.execute<{ id: string }>(
+        sql`insert into public.customer_segments (organization_id, name, kind, definition, created_by)
+            values (${org}::uuid, ${`Manual VIPs ${process.pid}`}, 'managed', '{}'::jsonb, ${owner}::uuid)
+            returning id`,
+      );
+      return r.rows[0]!.id;
+    });
+    await admin.query(
+      "insert into public.customer_segment_members (organization_id, segment_id, customer_id) values ($1, $2, $3)",
+      [org, vip, a.customer_id],
+    );
+
+    expect(await startManually(hunt.campaignId, vip)).toBe(1);
+    // Asking again before the worker ran doesn't queue a second start.
+    expect(await startManually(hunt.campaignId, vip)).toBe(0);
+    await engine().handleEvent(await lastEvent("flow.manual_start", a.customer_id));
+    expect(await runOf(a.participation_id)).toMatchObject({ status: "completed" });
+    expect(await runOf(b.participation_id)).toBeUndefined();
+
+    expect(await startManually(hunt.campaignId, null)).toBe(1);
+    await engine().handleEvent(await lastEvent("flow.manual_start", b.customer_id));
+    expect(await runOf(b.participation_id)).toMatchObject({ status: "completed" });
+    expect(await startManually(hunt.campaignId, null)).toBe(0);
+
+    // Only for flows that start by hand, and only in the caller's organization.
+    const scan = await createHunt("Not manual");
+    await publishFlow(scan.campaignId, startFlow("trigger.qr_scan", { checkpointIds: [] }));
+    expect(await pgMessage(startManually(scan.campaignId, null))).toMatch(/FLOW_NOT_MANUAL/);
+    expect(await pgMessage(startManually(hunt.campaignId, null, otherOwner, otherOrg))).toMatch(
+      /FLOW_NOT_FOUND/,
+    );
+  });
+
+  it("scheduled start fires once per published version when the time has come", async () => {
+    const later = await createHunt("Starts next week");
+    await publishFlow(
+      later.campaignId,
+      startFlow("trigger.scheduled", {
+        startAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+        segmentId: "",
+      }),
+    );
+    const due = await createHunt("Started an hour ago");
+    await publishFlow(
+      due.campaignId,
+      startFlow("trigger.scheduled", {
+        startAt: new Date(Date.now() - 3_600_000).toISOString(),
+        segmentId: "",
+      }),
+    );
+    const early = await joinOnly("Chen Early", due.campaignId);
+    const waiting = await joinOnly("Dana Waiting", later.campaignId);
+    expect(await engine().fireSchedules()).toBe(1);
+    expect(await engine().fireSchedules()).toBe(0);
+    await engine().handleEvent(await lastEvent("flow.scheduled_start", early.customer_id));
+    expect(await runOf(early.participation_id)).toMatchObject({ status: "completed" });
+    expect(await runOf(waiting.participation_id)).toBeUndefined();
+    const { rows } = await admin.query(
+      "select 1 from public.domain_events where type = 'flow.scheduled_start' and customer_id = $1",
+      [waiting.customer_id],
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  it("webhook starts a participant found by email; purchases start above the minimum", async () => {
+    const hooked = await createHunt("Webhook start");
+    await publishFlow(hooked.campaignId, startFlow("trigger.webhook"));
+    const e = await joinOnly("Esi Webhook", hooked.campaignId);
+    const email = (
+      await admin.query<{ email: string }>("select email from public.customers where id = $1", [
+        e.customer_id,
+      ])
+    ).rows[0]!.email;
+
+    expect(await webhook(hooked.campaignId, { email })).toBe("invalid_key");
+    await admin.query(
+      "update public.campaign_flows set webhook_key_hash = $2, webhook_key_hint = 'cdef' where campaign_id = $1",
+      [hooked.campaignId, keyHash],
+    );
+    expect(await webhook(hooked.campaignId, { key: "wrong", email })).toBe("invalid_key");
+    expect(await webhook(hooked.campaignId, { email: "nobody@example.com" })).toBe(
+      "not_participant",
+    );
+    expect(
+      await webhook(hooked.campaignId, { kind: "purchase", email, amount: 5, order: "X1" }),
+    ).toBe("wrong_trigger");
+    expect(await webhook(hooked.campaignId, { email: email.toUpperCase() })).toBe("started");
+    expect(await webhook(hooked.campaignId, { customer: e.customer_id })).toBe("already_started");
+    await engine().handleEvent(await lastEvent("flow.webhook", e.customer_id));
+    expect(await runOf(e.participation_id)).toMatchObject({ status: "completed" });
+
+    const shop = await createHunt("Purchase start");
+    await publishFlow(shop.campaignId, startFlow("trigger.purchase", { minAmount: 20 }));
+    await admin.query(
+      "update public.campaign_flows set webhook_key_hash = $2 where campaign_id = $1",
+      [shop.campaignId, keyHash],
+    );
+    const f = await joinOnly("Femi Purchase", shop.campaignId);
+    const buy = (amount: number, order: string) =>
+      webhook(shop.campaignId, { kind: "purchase", customer: f.customer_id, amount, order });
+    expect(await buy(12, "A-1")).toBe("recorded");
+    expect(await buy(12, "A-1")).toBe("duplicate");
+    await engine().handleEvent(await lastEvent("purchase.recorded", f.customer_id));
+    expect(await runOf(f.participation_id)).toBeUndefined();
+    expect(await buy(25, "A-2")).toBe("recorded");
+    await engine().handleEvent(await lastEvent("purchase.recorded", f.customer_id));
+    expect(await runOf(f.participation_id)).toMatchObject({ status: "completed" });
+    expect(await buy(40, "A-3")).toBe("already_started");
+    expect(await pgMessage(buy(Number.NaN, ""))).toMatch(/FLOW_WEBHOOK_INVALID/);
+
+    // The worker alone opens runs and fires schedules.
+    expect(
+      await pgMessage(
+        inOrg(owner, (tx) => tx.execute(sql`select public.engage_flow_fire_schedules(10)`)),
+      ),
+    ).toMatch(/permission denied/);
+  });
+});
+
 describe("reliability", () => {
   it("never applies an event twice, even when delivered concurrently", async () => {
     const hunt = await createHunt("Duplicate delivery");

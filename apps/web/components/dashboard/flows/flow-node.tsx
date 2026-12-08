@@ -237,6 +237,18 @@ function summary(data: StepNode["data"]): string {
       return `AI recommends: ${labels(c.campaigns)}`;
     case "end.thank_you":
       return `“${String(c.title ?? "")}”`;
+    case "trigger.qr_scan": {
+      const n = Array.isArray(c.checkpointIds) ? c.checkpointIds.length : 0;
+      return n ? `Check-in at ${n} checkpoint${n === 1 ? "" : "s"}` : "Check-in anywhere";
+    }
+    case "trigger.scheduled": {
+      const at = typeof c.startAt === "string" && c.startAt ? new Date(c.startAt) : null;
+      return at && !Number.isNaN(at.getTime())
+        ? `Starts ${at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}${c.segmentId ? " · one segment" : ""}`
+        : "Choose a start time";
+    }
+    case "trigger.purchase":
+      return Number(c.minAmount) > 0 ? `Purchase of ${c.minAmount} or more` : "Any purchase";
     case "engagement.shop_checkin":
       return `${c.count ?? 1} shop${c.count === 1 ? "" : "s"}${c.timeoutHours ? ` · within ${c.timeoutHours} h` : ""}`;
     case "reward.loyalty_points":

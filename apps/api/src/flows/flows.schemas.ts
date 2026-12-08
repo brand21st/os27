@@ -24,6 +24,40 @@ export type PublishFlowBody = z.infer<typeof PublishFlowBody>;
 
 export const VersionParam = z.coerce.number().int().min(1).max(1_000_000);
 
+export const ManualStartBody = z.object({
+  /** Only members of this segment; leave out to start everyone who joined and hasn't started. */
+  segmentId: z.uuid().toLowerCase().optional(),
+});
+export type ManualStartBody = z.infer<typeof ManualStartBody>;
+
+/**
+ * A call to a journey webhook from the organization's own system. The customer is named by
+ * Engage customer id or by email; they must have joined the campaign.
+ */
+export const JourneyWebhookBody = z
+  .object({
+    type: z.enum(["start", "purchase"]).default("start"),
+    customerId: z.uuid().toLowerCase().optional(),
+    email: z.email().max(254).optional(),
+    /** Purchases: the amount in your currency, and your order id (each order counts once). */
+    amount: z.number().min(0).max(100_000_000).optional(),
+    currency: z
+      .string()
+      .regex(/^[A-Za-z]{3}$/, "Use a three-letter currency code.")
+      .optional(),
+    orderId: z.string().trim().min(1).max(100).optional(),
+  })
+  .strict()
+  .refine((b) => !!b.customerId !== !!b.email, {
+    message: "Send either customerId or email.",
+    path: ["customerId"],
+  })
+  .refine((b) => b.type !== "purchase" || (b.amount !== undefined && !!b.orderId), {
+    message: "A purchase needs amount and orderId.",
+    path: ["amount"],
+  });
+export type JourneyWebhookBody = z.infer<typeof JourneyWebhookBody>;
+
 const AiText = z
   .string()
   .trim()
