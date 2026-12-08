@@ -126,6 +126,8 @@ function BuilderForm({ hunt }: { hunt: TreasureHunt | null }) {
   const [journeyView, setJourneyView] = useState<"list" | "flow">("list");
   const [focus, setFocus] = useState<{ index: number; nonce: number } | null>(null);
   const beforeAi = useRef<HuntInput | null>(null);
+  // Bumped when the AI replaces the journey, so the flow drops hand-placed positions.
+  const [flowKey, setFlowKey] = useState(0);
   const errors = formState.errors;
 
   const businesses = useBusinesses({
@@ -179,11 +181,13 @@ function BuilderForm({ hunt }: { hunt: TreasureHunt | null }) {
     beforeAi.current ??= current;
     const { input, dropped } = planToInput(plan, current, locations.data ?? []);
     form.reset(input, { keepDefaultValues: true });
+    setFlowKey((k) => k + 1);
     setJourneyView("flow");
     return dropped;
   };
   const undoAiPlan = () => {
     if (beforeAi.current) form.reset(beforeAi.current, { keepDefaultValues: true });
+    setFlowKey((k) => k + 1);
     beforeAi.current = null;
   };
 
@@ -381,6 +385,7 @@ function BuilderForm({ hunt }: { hunt: TreasureHunt | null }) {
             </div>
             {journeyView === "flow" ? (
               <JourneyFlow
+                key={flowKey}
                 control={control}
                 setValue={setValue}
                 locations={locationOptions}

@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  flowOrderFromPositions,
+  indexesAfterInsert,
+  indexesAfterRemove,
   journeyLayout,
+  orderAfterConnect,
+  remapPositions,
 } from "@/components/dashboard/hunts/journey-flow-layout";
 import { HuntAiPlan, HuntInput, type HuntAiCheckpoint } from "./contracts";
 import { demoHuntPlan } from "./demo-hunt-ai";
@@ -128,10 +131,37 @@ describe("journey flow layout", () => {
     expect(l.start.y).toBeLessThan(l.checkpoints[0]!.y);
     expect(l.finish.y).toBeGreaterThan(l.checkpoints[2]!.y);
   });
+});
 
-  it("derives order from vertical positions, keeping ties stable", () => {
-    expect(flowOrderFromPositions([100, 300, 200])).toEqual([0, 2, 1]);
-    expect(flowOrderFromPositions([400, 200, 300])).toEqual([1, 2, 0]);
-    expect(flowOrderFromPositions([100, 100])).toEqual([0, 1]);
+describe("journey flow connectors", () => {
+  it("moves the target straight after the source", () => {
+    expect(orderAfterConnect(4, "cp-0", "cp-3")).toEqual([0, 3, 1, 2]);
+    expect(orderAfterConnect(4, "cp-3", "cp-1")).toEqual([0, 2, 3, 1]);
+  });
+
+  it("start and finish pin a stop to the ends", () => {
+    expect(orderAfterConnect(3, "start", "cp-2")).toEqual([2, 0, 1]);
+    expect(orderAfterConnect(3, "cp-0", "finish")).toEqual([1, 2, 0]);
+  });
+
+  it("rejects connectors that change nothing or make no sense", () => {
+    expect(orderAfterConnect(3, "cp-0", "cp-1")).toBeNull();
+    expect(orderAfterConnect(3, "cp-1", "cp-1")).toBeNull();
+    expect(orderAfterConnect(3, "cp-1", "start")).toBeNull();
+    expect(orderAfterConnect(3, "finish", "cp-1")).toBeNull();
+    expect(orderAfterConnect(3, "start", "finish")).toBeNull();
+    expect(orderAfterConnect(3, "cp-0", "cp-9")).toBeNull();
+  });
+
+  it("keeps hand-placed positions with their checkpoints", () => {
+    const placed = { 0: { x: 1, y: 1 }, 2: { x: 3, y: 3 } };
+    expect(remapPositions(placed, [2, 0, 1])).toEqual({ 0: { x: 3, y: 3 }, 1: { x: 1, y: 1 } });
+    expect(remapPositions(placed, indexesAfterInsert(3, 1))).toEqual({
+      0: { x: 1, y: 1 },
+      3: { x: 3, y: 3 },
+    });
+    expect(remapPositions(placed, indexesAfterRemove(3, new Set([0])))).toEqual({
+      1: { x: 3, y: 3 },
+    });
   });
 });

@@ -41,7 +41,7 @@ export type LocationOption = { id: string; name: string; hint?: string; business
 
 type Ctl = Control<HuntInput, unknown, HuntInputParsed>;
 
-const NEW_CHECKPOINT: Record<"physical" | "digital", HuntCheckpointInput> = {
+export const NEW_CHECKPOINT: Record<"physical" | "digital", HuntCheckpointInput> = {
   physical: {
     kind: "physical",
     name: "",
