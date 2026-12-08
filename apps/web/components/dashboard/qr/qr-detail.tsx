@@ -294,6 +294,10 @@ function Analytics({ qr }: { qr: QrCodeSummary }) {
                   <Legend
                     iconType="plainline"
                     wrapperStyle={{ fontSize: 12, color: "var(--muted-foreground)" }}
+                    // Recharts colours the label with the series colour, which is too faint in dark mode.
+                    formatter={(label) => (
+                      <span style={{ color: "var(--muted-foreground)" }}>{label}</span>
+                    )}
                   />
                   {series.map((s) => (
                     <Line

@@ -225,7 +225,7 @@ function Progress_({ g, me, slug }: { g: PlayCampaign; me: PlayerState; slug: st
         </div>
         <Progress value={pct} aria-label="Progress to finish" />
         {me.finishedAt ? (
-          <p className="text-sm font-medium text-emerald-700">
+          <p className="text-sm font-medium text-emerald-700 dark:text-emerald-400">
             You finished the hunt
             {g.completionBonus > 0 && ` and earned ${g.completionBonus} bonus points`}!
           </p>

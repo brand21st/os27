@@ -54,7 +54,7 @@ export function PlayShell({ children }: { children: ReactNode }) {
       {demo && (
         <div
           role="status"
-          className="flex items-center justify-center gap-2 bg-amber-500/15 px-4 py-1.5 text-center text-xs text-amber-900"
+          className="flex items-center justify-center gap-2 bg-amber-500/15 px-4 py-1.5 text-center text-xs text-amber-900 dark:text-amber-200"
         >
           <FlaskConical className="size-3.5 shrink-0" />
           <span>

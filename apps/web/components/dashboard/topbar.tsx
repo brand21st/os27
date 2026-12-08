@@ -332,14 +332,14 @@ export function Topbar({
       </Suspense>
       {demo && <DemoBadge className="hidden md:inline-flex" label="Demo mode" />}
 
-      <div className="ml-auto flex items-center gap-1.5">
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <BusinessSwitcher />
         <button
           type="button"
           onClick={onOpenSearch}
           className={cn(
             "flex h-8 items-center gap-2 rounded-md border bg-card px-2 text-sm text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50",
-            "w-8 justify-center sm:w-52 sm:justify-start",
+            "w-8 justify-center sm:w-40 sm:justify-start xl:w-52",
           )}
           aria-label="Search (Ctrl or Command K)"
         >
