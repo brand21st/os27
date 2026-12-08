@@ -6,7 +6,6 @@ import { Menu, X } from "lucide-react";
 import { navLinks } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import { Logo } from "./primitives";
-import { WaitlistLink } from "./cta-link";
 import { ctaClasses } from "@/lib/cta";
 
 export function Nav() {
@@ -85,7 +84,9 @@ export function Nav() {
             >
               Log in
             </Link>
-            <WaitlistLink size="sm">Get started</WaitlistLink>
+            <Link href="/signup" className={ctaClasses("primary", "sm")}>
+              Get started
+            </Link>
           </div>
 
           <button
@@ -121,9 +122,13 @@ export function Nav() {
           ))}
         </ul>
         <div className="mt-8 grid gap-3">
-          <WaitlistLink size="lg" onNavigate={() => setOpen(false)}>
+          <Link
+            href="/signup"
+            onClick={() => setOpen(false)}
+            className={ctaClasses("primary", "lg")}
+          >
             Get started
-          </WaitlistLink>
+          </Link>
           <Link
             href="/login"
             onClick={() => setOpen(false)}
