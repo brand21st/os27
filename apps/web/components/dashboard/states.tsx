@@ -150,7 +150,7 @@ export function QueryErrorState({
             <Button
               size="sm"
               nativeButton={false}
-              render={<Link href="/sign-in?next=/dashboard" />}
+              render={<Link href="/login?next=/dashboard" />}
             >
               Sign in
             </Button>
