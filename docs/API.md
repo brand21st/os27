@@ -95,9 +95,10 @@ transaction (`business.created`, `business.approved`, `invitation.accepted`, …
 | `POST /qr-codes/bulk`                                            | `qr.manage`                               | `QrBulkInput`, at most 200 codes.                                                                                                                                                      |
 | `PATCH /qr-codes/:id`                                            | `qr.manage`                               | `{ label?, status?, destination? }`. Changing the destination changes where printed copies go.                                                                                         |
 
-Only `treasure_hunt` and `digital_passport` campaigns can be published so far
-(`CAMPAIGN_TYPE_NOT_AVAILABLE`), and only with `rotating_qr` or `merchant_confirm` verification
-(`VERIFICATION_NOT_AVAILABLE`). Other types can be saved as drafts.
+Campaigns of type `treasure_hunt`, `digital_passport`, `loyalty`, `coupon`, `scan_and_win` and
+`spin_and_win` can be published; other types can only be saved as drafts
+(`CAMPAIGN_TYPE_NOT_AVAILABLE`). Only `rotating_qr` and `merchant_confirm` verification is live
+(`VERIFICATION_NOT_AVAILABLE`). [Campaign engines](#campaign-engines) lists what each type needs.
 
 ### Customers (signed in, no organization header)
 
@@ -243,6 +244,48 @@ can lag a live action by a second or two; QR scans are rolled up every few minut
 | `ALREADY_REPLAYED`     | 409    |                                                                        |
 | `EVENT_GONE`           | 410    | The job's event was deleted (its organization was removed).            |
 | `INVALID_RANGE`        | 422    | Stats rebuild range is reversed or longer than 400 days (worker only). |
+
+## Campaign engines
+
+How each publishable type plays. All of them verify visits with the visit engine above.
+
+| Type                                | Before publishing                                                                                              | How customers play                                                                                                                    |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `treasure_hunt`, `digital_passport` | Nothing extra.                                                                                                 | Verify a visit at each checkpoint; each pays the checkpoint's points.                                                                 |
+| `loyalty`                           | Nothing extra.                                                                                                 | Every verified visit pays points: one per location per day, up to `maxParticipationsPerCustomer` per location. Spend them on rewards. |
+| `coupon`                            | An active coupon linked to the campaign (`campaignId` on `POST /coupons`) with codes left (`COUPON_REQUIRED`). | `POST /me/campaigns/:id/coupons` hands out one code per linked coupon and returns the same codes after that. Redeemed at the counter. |
+| `scan_and_win`, `spin_and_win`      | At least one prize with an active reward (`PRIZES_REQUIRED`).                                                  | Each verified visit earns one play. `POST /me/campaigns/:id/plays` draws on the server; a win is a reward claim at no points cost.    |
+
+### Dashboard (organization header)
+
+| Method and path             | Who                | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /campaigns/:id/prizes` | `campaigns.read`   | `{ items: [{ id, label, reward: { id, name, status }, chancePercent, quantity, awarded, remaining }] }`. Scan & win and spin & win only.                                                                                                                                                                                                                                                                                                                      |
+| `PUT /campaigns/:id/prizes` | `campaigns.manage` | `{ prizes: [{ id?, rewardId, label, chancePercent, quantity? }] }`, at most 12. Replaces the table: send an existing `id` to keep its awarded count; prizes left out are taken off. Chances are per play (0.01–100, two decimals) and add up to 100% at most; the rest is a loss. `quantity` (null = only the reward's stock) can't go below what has been won. Applies from the next play, also on live campaigns. Duplicating a campaign copies its prizes. |
+
+The dashboard edits prizes on the campaign's Setup tab.
+
+### Customers (signed in, no organization header)
+
+| Method and path                     | Notes                                                                                                                                                                                                                                            |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /me/campaigns/:id/coupons`    | Coupon campaigns. `{ items: [{ couponId, name, kind, code, discount: { kind, value, minSpend }, validUntil, redeemed, soldOut }] }`. Single-use coupons hand out an unused code; `code: null, soldOut: true` when none are left. Safe to repeat. |
+| `GET /me/campaigns/:id/instant-win` | `{ playsLeft, prizes: [{ id, label }], plays: [{ id, playedAt, won, prize, claimId }] }` (last 50 plays). Chances aren't shown to customers.                                                                                                     |
+| `POST /me/campaigns/:id/plays`      | Spends the oldest unplayed verified visit → `{ playId, won, prize, claim: { id, status, reward, staffCode, expiresAt } or null, playsLeft }`. Show the claim like any reward claim (`POST /me/reward-claims/:id/token`).                         |
+
+A prize that has run out (its `quantity`, or its reward's stock, status or dates) counts as a
+loss; its chance doesn't pass to the other prizes. Plays emit `instant_win.played` (and
+`reward.claimed` on a win); coupon hand-outs emit `coupon.granted`; prize edits are audited as
+`campaign.prizes_updated`.
+
+| Code                     | Status    | Meaning                                                                        |
+| ------------------------ | --------- | ------------------------------------------------------------------------------ |
+| `PRIZES_REQUIRED`        | 422       | Scan & win / spin & win without an active prize.                               |
+| `COUPON_REQUIRED`        | 422       | Coupon campaign without an active linked coupon that has codes left.           |
+| `UNKNOWN_PRIZE`          | 422       | A prize `id` that isn't on this campaign.                                      |
+| `PRIZE_QUANTITY_TOO_LOW` | 422       | Quantity below the number already won.                                         |
+| `WRONG_CAMPAIGN_TYPE`    | 422 / 409 | Prizes on a type that has none (422); a customer route for another type (409). |
+| `NO_PLAYS_LEFT`          | 409       | Verify a visit to earn a play.                                                 |
 
 ## Dashboard overview and festival screens (M7)
 

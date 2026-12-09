@@ -51,6 +51,13 @@ const STEPS: { title: string; fields: Field[] }[] = [
   { title: "Review & publish", fields: [] },
 ];
 
+/** Types that need setup outside the wizard before they can go live. */
+const SETUP_FIRST: Record<string, string> = {
+  scan_and_win: "add prizes on its Setup tab",
+  spin_and_win: "add prizes on its Setup tab",
+  coupon: "link a coupon to it from Coupons",
+};
+
 const VERIFICATION = [
   { value: "merchant_confirm", label: "Merchant confirms on their device" },
   { value: "rotating_qr", label: "Rotating checkpoint code (60–120 s)" },
@@ -812,7 +819,12 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
                 {save.isPending ? "Saving…" : `Save as version ${campaign.configVersion + 1}`}
               </Button>
             ) : last ? (
-              <div className="flex gap-2">
+              <div className="flex items-center gap-2">
+                {!demo && SETUP_FIRST[values.type ?? ""] && (
+                  <span className="text-xs text-muted-foreground">
+                    Save a draft, then {SETUP_FIRST[values.type ?? ""]} before publishing.
+                  </span>
+                )}
                 <Button
                   type="button"
                   variant="outline"
@@ -823,7 +835,7 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
                 </Button>
                 <Button
                   type="button"
-                  disabled={!can.allowed || pending}
+                  disabled={!can.allowed || pending || (!demo && !!SETUP_FIRST[values.type ?? ""])}
                   onClick={() => submit(true)}
                 >
                   <Rocket /> Schedule campaign

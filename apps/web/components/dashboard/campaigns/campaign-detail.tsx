@@ -40,6 +40,7 @@ import {
 } from "@/lib/dashboard/contracts";
 import { formatDate, formatNumber } from "@/lib/dashboard/format";
 import { useCampaignAction, type CampaignAction } from "@/lib/dashboard/queries";
+import { INSTANT_WIN_TYPES } from "@/lib/dashboard/prize-queries";
 import { useRewards } from "@/lib/dashboard/reward-queries";
 import { CampaignStatusBadge } from "../campaign-status";
 import { Panel } from "../overview/panels";
@@ -48,6 +49,7 @@ import { useQrOptions } from "../qr/qr-form";
 import { DemoBadge, EmptyState, QueryErrorState, StatePanel } from "../states";
 import { useWorkspace } from "../workspace-context";
 import { ArchiveDialog, PreviewDialog } from "./campaigns-page";
+import { PrizeEditor } from "./prize-editor";
 
 const AUDIENCE: Record<string, string> = {
   everyone: "Everyone",
@@ -217,6 +219,8 @@ function Activity({ campaign }: { campaign: Campaign }) {
 /* ---------- Setup ---------- */
 
 function Setup({ campaign, canEdit }: { campaign: Campaign; canEdit: boolean }) {
+  const { demo } = useWorkspace();
+  const canWrite = useCanWrite("campaigns");
   const options = useQrOptions();
   const rewards = useRewards({ q: "", type: "all", status: "all" });
   const c = campaign.config;
@@ -306,6 +310,9 @@ function Setup({ campaign, canEdit }: { campaign: Campaign; canEdit: boolean }) 
           </Panel>
         ))}
       </div>
+      {INSTANT_WIN_TYPES.has(c.type) && !demo && (
+        <PrizeEditor campaignId={campaign.id} canEdit={canEdit && canWrite.allowed} />
+      )}
       <p className="text-xs text-muted-foreground">
         Showing version {campaign.configVersion}.{" "}
         {canEdit

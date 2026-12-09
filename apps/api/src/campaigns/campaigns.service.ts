@@ -20,6 +20,7 @@ import { and, asc, count, desc, eq, ilike, inArray, notInArray, type SQL, sql } 
 import type { AuthUser, RequestMeta, TenantAccess } from "../auth/auth.types.js";
 import { recordChange } from "../common/changes.js";
 import { DATABASE } from "../database/database.tokens.js";
+import { EnginesService } from "./engines.service.js";
 import type {
   CampaignAction,
   CampaignConfig,
@@ -68,8 +69,15 @@ export interface CheckpointView {
   verifiedVisits: number;
 }
 
-/** Campaign types and verification methods whose engine ships in M4. */
-const PUBLISHABLE_TYPES = new Set<string>(["treasure_hunt", "digital_passport"]);
+/** Campaign types whose engine is live, and the verification methods that are. */
+const PUBLISHABLE_TYPES = new Set<string>([
+  "treasure_hunt",
+  "digital_passport",
+  "loyalty",
+  "coupon",
+  "scan_and_win",
+  "spin_and_win",
+]);
 const LIVE_VERIFICATION = new Set<string>(["rotating_qr", "merchant_confirm"]);
 
 /** What the dashboard calls the status: lifecycle plus the campaign window. */
@@ -89,7 +97,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class CampaignsService {
-  constructor(@Inject(DATABASE) private readonly database: DatabaseHandle) {}
+  constructor(
+    @Inject(DATABASE) private readonly database: DatabaseHandle,
+    private readonly engines: EnginesService,
+  ) {}
 
   /* ---------- Campaigns ---------- */
 
@@ -537,10 +548,9 @@ export class CampaignsService {
     const config = v!.config as CampaignConfig;
 
     if (!PUBLISHABLE_TYPES.has(config.type)) {
-      throw new UnprocessableEntityException(
-        "This campaign type can't go live yet. Treasure hunts and digital passports can.",
-        { errorCode: "CAMPAIGN_TYPE_NOT_AVAILABLE" },
-      );
+      throw new UnprocessableEntityException("This campaign type can't go live yet.", {
+        errorCode: "CAMPAIGN_TYPE_NOT_AVAILABLE",
+      });
     }
     if (!LIVE_VERIFICATION.has(config.rules.verification)) {
       throw new UnprocessableEntityException(
@@ -550,6 +560,7 @@ export class CampaignsService {
     }
     await this.assertLocations(tx, tenant, config.locationIds, true);
     await this.assertRewards(tx, tenant, config.rewards.rewardIds);
+    await this.engines.assertReady(tx, tenant, id, config.type);
     const window = await this.window(tx, tenant, config);
     if (window.endsAt <= new Date()) {
       throw new UnprocessableEntityException("The end date has passed. Choose a later end date.", {
@@ -645,6 +656,7 @@ export class CampaignsService {
       createdBy: user.id,
     });
     await this.syncLocations(tx, tenant, row!.id, config.locationIds);
+    await this.engines.copyPrizes(tx, tenant.organizationId, id, row!.id);
     await recordChange(tx, user, meta, {
       organizationId: tenant.organizationId,
       type: "campaign.duplicated",

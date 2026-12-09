@@ -36,11 +36,13 @@ import {
   JoinCampaignBody,
   ListCampaignsQuery,
   SearchCheckpointsQuery,
+  SetPrizesBody,
   UpdateCheckpointBody,
   UpdateConfigBody,
   VerifyVisitBody,
 } from "./campaigns.schemas.js";
 import { CampaignsService } from "./campaigns.service.js";
+import { EnginesService } from "./engines.service.js";
 import { VisitsService } from "./visits.service.js";
 
 @ApiTags("campaigns")
@@ -50,7 +52,10 @@ import { VisitsService } from "./visits.service.js";
 @Controller("campaigns")
 @UseInterceptors(IdempotencyInterceptor)
 export class CampaignsController {
-  constructor(private readonly campaigns: CampaignsService) {}
+  constructor(
+    private readonly campaigns: CampaignsService,
+    private readonly engines: EnginesService,
+  ) {}
 
   @Get()
   @RequirePermissions("campaigns.read")
@@ -140,6 +145,35 @@ export class CampaignsController {
     @Body({ schema: CreateCheckpointBody }) body: CreateCheckpointBody,
   ) {
     return this.campaigns.createCheckpoint(user, tenant, meta, id, body);
+  }
+
+  @Get(":id/prizes")
+  @RequirePermissions("campaigns.read")
+  @ApiOperation({ summary: "Scan & win / spin & win: the prize table with chances and stock." })
+  prizes(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+  ) {
+    return this.engines.prizes(user, tenant, id);
+  }
+
+  @Put(":id/prizes")
+  @RequirePermissions("campaigns.manage")
+  @ApiOperation({
+    summary: "Scan & win / spin & win: replace the prize table. Applies to the next play.",
+    description:
+      "Send existing prizes with their `id` to keep their awarded count; prizes left out are " +
+      "taken off. Chances are per play and may add up to 100% at most; the rest is a loss.",
+  })
+  setPrizes(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @Meta() meta: RequestMeta,
+    @UuidParam("id") id: string,
+    @Body({ schema: SetPrizesBody }) body: SetPrizesBody,
+  ) {
+    return this.engines.setPrizes(user, tenant, meta, id, body);
   }
 
   @Post(":id/:action")
@@ -266,7 +300,10 @@ export class StaffClaimsController {
 @Controller()
 @UseInterceptors(IdempotencyInterceptor)
 export class ParticipationController {
-  constructor(private readonly visits: VisitsService) {}
+  constructor(
+    private readonly visits: VisitsService,
+    private readonly engines: EnginesService,
+  ) {}
 
   @Get("public/campaigns/:id")
   @Public()
@@ -292,6 +329,37 @@ export class ParticipationController {
     @Body({ schema: JoinCampaignBody }) body: JoinCampaignBody,
   ) {
     return this.visits.join(user, id, body);
+  }
+
+  @Post("me/campaigns/:id/coupons")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "Coupon campaigns: your codes for the campaign's coupons.",
+    description:
+      "Hands out a code per active coupon on the first call (an unused single-use code, or the " +
+      "shared code) and returns the same codes after that. Show the code at the counter.",
+  })
+  myCoupons(@CurrentUser() user: AuthUser, @UuidParam("id") id: string) {
+    return this.engines.myCoupons(user, id);
+  }
+
+  @Get("me/campaigns/:id/instant-win")
+  @ApiOperation({
+    summary: "Scan & win / spin & win: plays left, the prizes on offer and your recent plays.",
+  })
+  myInstantWin(@CurrentUser() user: AuthUser, @UuidParam("id") id: string) {
+    return this.engines.myInstantWin(user, id);
+  }
+
+  @Post("me/campaigns/:id/plays")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "Scan & win / spin & win: spend a play and draw. Each verified visit earns one play.",
+    description:
+      "The draw happens on the server. A win returns a reward claim to show at the counter.",
+  })
+  play(@CurrentUser() user: AuthUser, @UuidParam("id") id: string) {
+    return this.engines.play(user, id);
   }
 
   @Post("visits/verify")

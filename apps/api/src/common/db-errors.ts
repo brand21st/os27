@@ -111,6 +111,9 @@ export const DOMAIN_ERROR_STATUS: Record<string, number> = {
   NOT_A_JUDGE: 403,
   ENTRY_LIMIT: 409,
   ENTRIES_CLOSED: 409,
+  // Campaign engines
+  WRONG_CAMPAIGN_TYPE: 409,
+  NO_PLAYS_LEFT: 409,
   // Experiments
   EXPERIMENT_LOCKED: 409,
   EXPERIMENT_STATUS: 409,

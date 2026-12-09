@@ -1,6 +1,7 @@
 export * from "./analytics.js";
 export * from "./automations.js";
 export * from "./billing.js";
+export * from "./campaign-engines.js";
 export * from "./campaigns.js";
 export * from "./challenges.js";
 export * from "./contests.js";

@@ -149,3 +149,39 @@ export const SearchCheckpointsQuery = z.object({
   campaignId: z.uuid().toLowerCase().optional(),
 });
 export type SearchCheckpointsQuery = z.infer<typeof SearchCheckpointsQuery>;
+
+/* ---------- Campaign engines ---------- */
+
+/** Campaign types whose verified visits earn instant-win plays. */
+export const INSTANT_WIN_TYPES = new Set<string>(["scan_and_win", "spin_and_win"]);
+
+const Prize = z.object({
+  /** Keep an existing prize (its awarded count stays); omit to add one. */
+  id: z.uuid().toLowerCase().optional(),
+  rewardId: z.uuid("Choose a reward").toLowerCase(),
+  label: z.string().trim().min(1, "Name the prize").max(40),
+  /** Chance per play, in percent with up to two decimals (0.01–100). */
+  chancePercent: z.coerce
+    .number()
+    .min(0.01, "At least 0.01%")
+    .max(100, "100% at most")
+    .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, "Two decimals at most"),
+  /** How many the campaign gives away. null = only the reward's own stock. */
+  quantity: z.coerce.number().int().min(1).max(1_000_000).nullish(),
+});
+
+export const SetPrizesBody = z
+  .object({ prizes: z.array(Prize).max(12, "12 prizes at most") })
+  .superRefine((v, ctx) => {
+    const total = v.prizes.reduce((sum, p) => sum + Math.round(p.chancePercent * 100), 0);
+    if (total > 10_000)
+      ctx.addIssue({
+        code: "custom",
+        path: ["prizes"],
+        message: "Chances add up to more than 100%",
+      });
+    const ids = v.prizes.map((p) => p.id).filter(Boolean);
+    if (new Set(ids).size !== ids.length)
+      ctx.addIssue({ code: "custom", path: ["prizes"], message: "A prize is listed twice" });
+  });
+export type SetPrizesBody = z.infer<typeof SetPrizesBody>;
