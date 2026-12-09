@@ -58,6 +58,16 @@ export const envSchema = z
       .optional()
       .transform((value) => value?.trim() || undefined),
     OPENROUTER_MODEL: z.string().min(1).default("anthropic/claude-opus-5.5"),
+
+    /**
+     * Which InsForge Razorpay environment bills organisations: "test" while trying it out,
+     * "live" to charge real money. Unset = billing is shown but nothing can be bought.
+     */
+    RAZORPAY_ENVIRONMENT: z
+      .string()
+      .optional()
+      .transform((value) => value?.trim() || undefined)
+      .pipe(z.enum(["test", "live"]).optional()),
   })
   .transform((env) => ({
     ...env,

@@ -49,6 +49,8 @@ export const ledgerReasons = [
   "expiry",
   "loyalty_rule",
   "tier_bonus",
+  "challenge",
+  "automation",
 ] as const;
 export type LedgerReason = (typeof ledgerReasons)[number];
 

@@ -19,7 +19,7 @@ import {
 import { rewardClaims } from "./rewards.js";
 import { organizations } from "./tenancy.js";
 
-/** Activities that earn XP. Hunts and contests aren't recorded yet, so their rates stay 0. */
+/** Activities that earn XP. Hunts aren't recorded yet, so their rates stay 0. */
 export const xpSources = [
   "verified_visit",
   "checkpoint",
@@ -28,7 +28,7 @@ export const xpSources = [
   "contest_entry",
 ] as const;
 export type XpSource = (typeof xpSources)[number];
-export const unavailableXpSources = ["checkpoint", "hunt_completed", "contest_entry"] as const;
+export const unavailableXpSources = ["checkpoint", "hunt_completed"] as const;
 
 export const achievementIcons = [
   "trophy",

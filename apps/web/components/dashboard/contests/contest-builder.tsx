@@ -67,7 +67,8 @@ function Builder({ contest }: { contest: Contest | null }) {
     formState: { errors, isDirty },
   } = useForm<ContestInput, unknown, ContestInputParsed>({
     resolver: zodResolver(ContestInput),
-    defaultValues: contestToInput(contest),
+    // Photo entries need uploads, which the API doesn't have yet; live contests are creative.
+    defaultValues: { ...contestToInput(contest), ...(!demo && !contest && { kind: "creative" }) },
   });
   const criteria = useFieldArray({ control, name: "criteria" });
   const prizes = useFieldArray({ control, name: "prizes" });
@@ -132,15 +133,29 @@ function Builder({ contest }: { contest: Contest | null }) {
                 >
                   {(
                     [
-                      ["photo", "Photo contest", "Entrants upload one photo per entry."],
+                      [
+                        "photo",
+                        "Photo contest",
+                        demo
+                          ? "Entrants upload one photo per entry."
+                          : "Available once photo uploads are live.",
+                      ],
                       ["creative", "Creative contest", "A sketch, design or written piece."],
                     ] as const
                   ).map(([v, label, help]) => (
                     <label
                       key={v}
-                      className="flex cursor-pointer items-start gap-2 rounded-md border p-3 text-sm has-data-checked:border-primary has-data-checked:bg-primary/5"
+                      className={cn(
+                        "flex cursor-pointer items-start gap-2 rounded-md border p-3 text-sm has-data-checked:border-primary has-data-checked:bg-primary/5",
+                        !demo && v === "photo" && "cursor-not-allowed opacity-60",
+                      )}
                     >
-                      <RadioGroupItem value={v} aria-label={label} className="mt-0.5" />
+                      <RadioGroupItem
+                        value={v}
+                        aria-label={label}
+                        disabled={!demo && v === "photo"}
+                        className="mt-0.5"
+                      />
                       <span>
                         <span className="block font-medium">{label}</span>
                         <span className="block text-xs text-muted-foreground">{help}</span>

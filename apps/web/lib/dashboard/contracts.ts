@@ -894,6 +894,8 @@ export const LedgerReason = z.enum([
   "expiry",
   "loyalty_rule",
   "tier_bonus",
+  "challenge",
+  "automation",
 ]);
 export type LedgerReason = z.infer<typeof LedgerReason>;
 
@@ -1536,11 +1538,12 @@ export interface AuditEntry {
   requestId: string | null;
 }
 
-/* ---------- Billing (Later, proposed) ---------- */
+/* ---------- Billing (M6) ---------- */
 /*
- * The API owns the subscription; the payment provider's webhooks update it. Card details never
- * reach Engage OS: the payment method and invoice PDFs live on the provider's hosted pages,
- * which the API opens with a short-lived session link.
+ * Razorpay subscriptions through InsForge's managed payments integration. The API owns the
+ * subscription; Razorpay webhooks (verified by InsForge) keep it current. Card details never
+ * reach Engage OS: Razorpay Checkout collects them in the browser, and invoices open on
+ * Razorpay's own page.
  */
 
 export const PlanId = z.enum(["starter", "growth", "scale"]);
@@ -1554,8 +1557,8 @@ export interface Plan {
   id: PlanId;
   name: string;
   summary: string;
-  /** Price per interval in whole currency units, before tax. */
-  price: Record<BillingInterval, number>;
+  /** Per interval in whole currency units, exactly as Razorpay charges it. null = not on sale. */
+  price: Record<BillingInterval, number | null>;
   currency: string;
   /** null = unlimited. */
   limits: Record<UsageMetric, number | null>;
@@ -1566,14 +1569,16 @@ export interface Invoice {
   id: string;
   number: string;
   issuedAt: string;
-  periodStart: string;
-  periodEnd: string;
+  periodStart: string | null;
+  periodEnd: string | null;
   description: string;
   subtotal: number;
   tax: number;
   total: number;
   currency: string;
   status: "paid" | "open" | "void";
+  /** Razorpay's page for the invoice. */
+  url: string | null;
 }
 
 export interface BillingDetails {
@@ -1584,21 +1589,48 @@ export interface BillingDetails {
   address: string;
 }
 
+/**
+ * none: never subscribed. activating: Checkout done, waiting for the first charge.
+ * past_due: Razorpay couldn't charge and is retrying. cancelled: ended.
+ */
+export type SubscriptionStatus =
+  "none" | "activating" | "active" | "past_due" | "paused" | "cancelled";
+
 export interface BillingOverview {
-  plan: PlanId;
-  interval: BillingInterval;
-  status: "active" | "past_due" | "cancelled";
-  currentPeriodStart: string;
-  currentPeriodEnd: string;
-  /** Cancels at the end of the current period; can be undone until then. */
+  /** false until Razorpay is connected and a plan is on sale; nothing can be bought. */
+  ready: boolean;
+  setupNote: string | null;
+  environment: "test" | "live" | null;
+  plan: PlanId | null;
+  interval: BillingInterval | null;
+  status: SubscriptionStatus;
+  currentPeriodStart: string | null;
+  currentPeriodEnd: string | null;
+  /** Ends with the current period. Razorpay can't undo this; keeping going starts a new one. */
   cancelAtPeriodEnd: boolean;
-  /** A downgrade or interval change waiting for the end of the period. */
+  /** A switch that starts when the current period ends. */
   scheduledChange: { plan: PlanId; interval: BillingInterval; at: string } | null;
-  /** Display only, from the provider. */
-  paymentMethod: { brand: string; last4: string; expMonth: number; expYear: number } | null;
-  details: BillingDetails;
+  /** From the last charge, e.g. "Visa •••• 4242" or "UPI". */
+  paymentMethod: { label: string } | null;
+  details: BillingDetails | null;
   usage: Record<UsageMetric, number>;
   invoices: Invoice[];
+}
+
+/** Passed to Razorpay Checkout.js. Holds only the public key id. */
+export interface RazorpayCheckoutOptions {
+  key: string;
+  subscription_id: string;
+  name?: string | null;
+  description?: string | null;
+  prefill: { name?: string | null; email?: string | null; contact?: string | null };
+  callback_url?: string | null;
+}
+
+export interface BillingChangeResult {
+  billing: BillingOverview;
+  /** Set when the customer has to authorise a subscription in Razorpay Checkout. */
+  checkout: RazorpayCheckoutOptions | null;
 }
 
 /** GSTIN: 2-digit state code, PAN, entity number, Z, checksum. */
@@ -1876,7 +1908,7 @@ export const FraudReviewInput = z.object({
 });
 export type FraudReviewInput = z.infer<typeof FraudReviewInput>;
 
-/* ---------- Contests (Later, proposed) ---------- */
+/* ---------- Contests (M6) ---------- */
 
 export type ContestStatus = "draft" | "scheduled" | "open" | "judging" | "published";
 export type ContestKind = "photo" | "creative";
@@ -2285,12 +2317,8 @@ export const XP_SOURCES = [
   "contest_entry",
 ] as const;
 export type XpSource = (typeof XP_SOURCES)[number];
-/** Not recorded by the API yet (treasure hunts and contests): their XP stays 0 in live mode. */
-export const UNAVAILABLE_XP_SOURCES: readonly XpSource[] = [
-  "checkpoint",
-  "hunt_completed",
-  "contest_entry",
-];
+/** Not recorded by the API yet (treasure hunts): their XP stays 0 in live mode. */
+export const UNAVAILABLE_XP_SOURCES: readonly XpSource[] = ["checkpoint", "hunt_completed"];
 
 export interface GameLevel {
   id: string;
@@ -2800,11 +2828,12 @@ export interface AnalyticsData {
   sponsors: SponsorAnalytics;
 }
 
-/* ---------- AI Intelligence (Later, proposed) ---------- */
+/* ---------- AI Intelligence (M6) ---------- */
 /*
  * Answers and recommendations are built server-side from aggregates the caller is allowed to
  * see (analytics.read). They never include customer-level details. Nothing the assistant
- * suggests runs until someone with campaigns.publish approves it and publishes a campaign.
+ * suggests runs until someone with campaigns.manage approves it and publishes a campaign.
+ * Live answers cover the whole organisation for the last 30 days.
  */
 
 export interface MetricReference {
@@ -2837,6 +2866,11 @@ export interface AssistantAnswer {
   alreadyOpen?: boolean;
   /** true when the question couldn't be answered from the data available. */
   unanswered: boolean;
+  /**
+   * Live only. "ai" when a model worded the answer from the cited figures; "rules" when the
+   * fixed wording was used (AI not set up, unavailable, or it cited a figure it wasn't given).
+   */
+  wording?: "ai" | "rules";
 }
 
 export interface PerformanceSummary {

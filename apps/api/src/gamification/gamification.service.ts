@@ -22,8 +22,8 @@ export interface GameSettingsView {
 }
 
 /**
- * `GameOverview` in apps/web/lib/dashboard/contracts.ts. Hunts, checkpoints and contests are
- * null because those modules don't record anything yet.
+ * `GameOverview` in apps/web/lib/dashboard/contracts.ts. Hunts and checkpoints are null
+ * because treasure hunts don't record anything yet.
  */
 export interface GameOverviewView {
   players: number;
@@ -124,6 +124,8 @@ export class GamificationService {
         challenges_total: number;
         boards_live: number;
         boards_total: number;
+        contests_open: number;
+        contests_total: number;
       }>(sql`
         select public.engage_game_overview(${org}::uuid) as game,
           (select count(*)::int from public.challenges c
@@ -137,7 +139,12 @@ export class GamificationService {
           (select count(*)::int from public.leaderboards b
            where b.organization_id = ${org}::uuid and b.status = 'live') as boards_live,
           (select count(*)::int from public.leaderboards b
-           where b.organization_id = ${org}::uuid) as boards_total`);
+           where b.organization_id = ${org}::uuid) as boards_total,
+          (select count(*)::int from public.contests c
+           where c.organization_id = ${org}::uuid
+             and public.engage_contest_display_status(c) = 'open') as contests_open,
+          (select count(*)::int from public.contests c
+           where c.organization_id = ${org}::uuid) as contests_total`);
       const row = r.rows[0]!;
       const settings = await this.readSettings(tx, tenant);
       const counts = new Map(row.game.levels.map((l) => [l.id, l.players]));
@@ -154,7 +161,7 @@ export class GamificationService {
         checkpoints: null,
         challenges: { live: row.challenges_live, total: row.challenges_total },
         leaderboards: { live: row.boards_live, total: row.boards_total },
-        contests: null,
+        contests: { open: row.contests_open, total: row.contests_total },
       };
     });
   }

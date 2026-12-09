@@ -235,6 +235,7 @@ describe("worker app", () => {
       "expire-points",
       "purge-webhook-deliveries",
       "refresh-recent-stats",
+      "run-automations",
     ]);
     expect(schedulers.find((s) => s.key === "expire-points")).toMatchObject({
       pattern: "30 0 * * *",
@@ -246,5 +247,12 @@ describe("worker app", () => {
       return done?.returnvalue ?? null;
     });
     expect(result).toEqual({ expired: expect.any(Number) });
+
+    const tick = await app.maintenance.add("run-automations", {});
+    const advanced = await waitFor(async () => {
+      const done = await app!.maintenance.getJob(tick.id!);
+      return done?.returnvalue ?? null;
+    });
+    expect(advanced).toEqual({ advanced: expect.any(Number) });
   });
 });

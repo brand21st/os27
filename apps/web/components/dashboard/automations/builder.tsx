@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   ACTION_LABEL,
+  actionAvailable,
   FIELD_LABEL,
   NUMERIC_FIELDS,
   defaultStep,
@@ -346,9 +347,11 @@ function StepEditor({
 
 function AddStep({
   onAdd,
+  o,
   label = "Add step",
 }: {
   onAdd: (s: WorkflowStep) => void;
+  o: AutomationOptions;
   label?: string;
 }) {
   return (
@@ -380,6 +383,9 @@ function AddStep({
           {ACTION_KINDS.map((k) => (
             <DropdownMenuItem key={k} onClick={() => onAdd(defaultStep("action", k))}>
               {k === "send_whatsapp" ? <MessageCircle /> : <Zap />} {ACTION_LABEL[k]}
+              {!actionAvailable(k, o) && (
+                <span className="ml-auto text-xs text-muted-foreground">Coming soon</span>
+              )}
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>
@@ -433,13 +439,11 @@ function StepList({
                   aria-expanded={readOnly ? undefined : editing}
                 >
                   {stepLabel(s, o)}
-                  {s.type === "action" &&
-                    s.action.kind === "send_whatsapp" &&
-                    !o.integrations.whatsapp && (
-                      <span className="ml-2 text-xs text-amber-700 dark:text-amber-300">
-                        Coming soon
-                      </span>
-                    )}
+                  {s.type === "action" && !actionAvailable(s.action.kind, o) && (
+                    <span className="ml-2 text-xs text-amber-700 dark:text-amber-300">
+                      Coming soon
+                    </span>
+                  )}
                 </button>
                 {!readOnly && (
                   <div className="flex shrink-0 items-center">
@@ -508,6 +512,7 @@ function StepList({
       {!readOnly && !ended && (
         <li>
           <AddStep
+            o={o}
             onAdd={(step) => {
               setSteps((all) => editList(all, listId, (l) => [...l, step]));
               setOpen(step.type === "end" ? null : step.id);

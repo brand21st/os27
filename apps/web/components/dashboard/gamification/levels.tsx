@@ -193,16 +193,14 @@ function Editor({ settings }: { settings: GameSettings }) {
         <Panel title="XP per activity">
           <div className="space-y-3">
             {XP_SOURCES.map((k) => {
-              // Hunts and contests don't record play yet, so the API keeps their XP at 0.
+              // Treasure hunts don't record play yet, so the API keeps their XP at 0.
               const unavailable = !demo && UNAVAILABLE_XP_SOURCES.includes(k);
               return (
                 <div key={k} className="flex items-start justify-between gap-3">
                   <Label htmlFor={`xp-${k}`} className="block flex-1 font-normal">
                     {XP_LABEL[k].label}
                     <span className="block text-xs text-muted-foreground">
-                      {unavailable
-                        ? `Available once ${k === "contest_entry" ? "contests" : "treasure hunts"} are live.`
-                        : XP_LABEL[k].help}
+                      {unavailable ? "Available once treasure hunts are live." : XP_LABEL[k].help}
                     </span>
                   </Label>
                   <div className="w-24">

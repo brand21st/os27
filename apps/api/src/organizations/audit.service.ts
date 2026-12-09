@@ -42,6 +42,12 @@ const CATEGORY_OF: Record<string, string> = {
   challenge: "challenges",
   gamification: "gamification",
   achievement: "gamification",
+  contest: "contests",
+  contest_entry: "contests",
+  experiment: "experiments",
+  workflow: "automations",
+  billing: "billing",
+  recommendation: "intelligence",
   api_key: "integrations",
   webhook: "integrations",
   points: "customers",
@@ -73,6 +79,12 @@ const TARGET_LABEL: Record<string, string> = {
   challenge: "Challenge",
   gamification: "Levels and XP",
   achievement: "Achievement",
+  contest: "Contest",
+  contest_entry: "Contest entry",
+  experiment: "Experiment",
+  workflow: "Workflow",
+  billing: "Billing",
+  recommendation: "Recommendation",
   api_key: "API key",
   webhook_endpoint: "Webhook endpoint",
   visit_claim: "Visit request",
@@ -225,6 +237,10 @@ function toEntry(r: AuditRow, names: Map<string, string>): AuditEntryView {
 
 const words = (s: string) => s.replace(/_/g, " ");
 
+const PLAN_NAME: Record<string, string> = { starter: "Starter", growth: "Growth", scale: "Scale" };
+const planLabel = (m: Record<string, unknown>) =>
+  `${PLAN_NAME[String(m.plan)] ?? String(m.plan ?? "a plan")}, ${m.interval === "year" ? "yearly" : "monthly"}`;
+
 /** A plain sentence for the log. Unknown actions fall back to "<verb> <subject>". */
 export function summarize(
   subject: string,
@@ -349,6 +365,62 @@ export function summarize(
       return `Restored the achievement ${name}`;
     case "achievement.delete":
       return `Deleted the achievement ${name}`;
+    case "contest.created":
+      return `Created the contest ${name}`;
+    case "contest.updated":
+      return `Updated the contest ${name}`;
+    case "contest.publish":
+      return `Published the contest ${name}`;
+    case "contest.close_entries":
+      return `Closed entries for ${name} and started judging`;
+    case "contest.publish_results":
+      return `Published the results of ${name} and awarded the prizes`;
+    case "contest.entry_approved":
+      return `Approved an entry in ${name}`;
+    case "contest.entry_rejected":
+      return `Rejected an entry in ${name}`;
+    case "contest.scored":
+      return `Scored an entry in ${name}`;
+    case "contest.score_changed":
+      return `Changed a score in ${name}`;
+    case "experiment.created":
+      return `Created the draft experiment “${name}”`;
+    case "experiment.updated":
+      return `Edited the draft experiment “${name}”`;
+    case "experiment.started":
+      return `Started the experiment “${name}”`;
+    case "experiment.stopped":
+      return `Stopped the experiment “${name}” early: ${String(m.reason ?? "")}`;
+    case "workflow.created":
+      return `Created the draft workflow “${name}”`;
+    case "workflow.updated":
+      return `Saved version ${String(m.version ?? "")} of the workflow “${name}”`;
+    case "workflow.activated":
+      return `Switched on the workflow “${name}”`;
+    case "workflow.paused":
+      return `Paused the workflow “${name}”`;
+    case "workflow.resumed":
+      return `Resumed the workflow “${name}”`;
+    case "billing.checkout_started":
+      return `Opened checkout for ${planLabel(m)}`;
+    case "billing.subscribed":
+      return `Subscribed to ${planLabel(m)}`;
+    case "billing.change_scheduled":
+      return `Scheduled a switch to ${planLabel(m)} at the end of the billing period`;
+    case "billing.renewed":
+      return `Kept the subscription going on ${planLabel(m)} after the current period`;
+    case "billing.change_cancelled":
+      return "Kept the current plan and dropped the scheduled switch";
+    case "billing.cancel_scheduled":
+      return "Set the subscription to end at the close of the billing period";
+    case "billing.details_updated":
+      return "Updated the billing details";
+    case "recommendation.approved":
+      return `Approved the recommendation “${name}”`;
+    case "recommendation.dismissed":
+      return `Dismissed the recommendation “${name}”`;
+    case "recommendation.requested":
+      return `Sent an assistant suggestion for approval: “${name}”`;
     case "api_key.created":
       return `Created the API key ${name}`;
     case "api_key.revoked":

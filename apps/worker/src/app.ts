@@ -176,6 +176,14 @@ export function createWorkerApp(
           );
           return { expired: rows[0]?.n ?? 0 };
         }
+        if (job.name === "run-automations") {
+          // Resumes automation runs whose wait is over and starts runs for customers who've
+          // gone quiet. Each run advances in its own subtransaction, so one failure stays put.
+          const { rows } = await db.query<{ n: number }>(
+            "select public.engage_automation_tick(500) as n",
+          );
+          return { advanced: rows[0]?.n ?? 0 };
+        }
         if (job.name === "purge-webhook-deliveries") {
           const { rows } = await db.query<{ n: number }>(
             "select public.engage_webhook_purge($1) as n",
@@ -257,6 +265,11 @@ export function createWorkerApp(
         "expire-points",
         { pattern: env.POINTS_EXPIRY_CRON, tz: "UTC" },
         { name: "expire-points", data: {} },
+      );
+      await maintenance.upsertJobScheduler(
+        "run-automations",
+        { every: 60_000 },
+        { name: "run-automations", data: {} },
       );
       await maintenance.upsertJobScheduler(
         "purge-webhook-deliveries",

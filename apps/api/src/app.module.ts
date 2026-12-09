@@ -7,6 +7,11 @@ import type { Env } from "./config/env.js";
 import { AuthModule } from "./auth/auth.module.js";
 import { BusinessesModule } from "./businesses/businesses.module.js";
 import { CounterModule } from "./counter/counter.module.js";
+import { ContestsModule } from "./contests/contests.module.js";
+import { AutomationsModule } from "./automations/automations.module.js";
+import { BillingModule } from "./billing/billing.module.js";
+import { ExperimentsModule } from "./experiments/experiments.module.js";
+import { IntelligenceModule } from "./intelligence/intelligence.module.js";
 import { GamificationModule } from "./gamification/gamification.module.js";
 import { LoyaltyModule } from "./loyalty/loyalty.module.js";
 import { CouponsModule } from "./coupons/coupons.module.js";
@@ -87,6 +92,11 @@ export class AppModule {
         IntegrationsModule,
         ChallengesModule,
         GamificationModule,
+        ContestsModule,
+        ExperimentsModule,
+        AutomationsModule,
+        BillingModule,
+        IntelligenceModule,
         LeaderboardsModule,
         CustomersModule,
         CampaignsModule,

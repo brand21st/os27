@@ -22,12 +22,12 @@ import type {
   Plan,
   UsageMetric,
 } from "@/lib/dashboard/contracts";
-import { USAGE_LABEL, isUpgrade, overLimits } from "@/lib/dashboard/demo-billing";
+import { USAGE_LABEL, overLimits } from "@/lib/dashboard/demo-billing";
 import { formatDate, formatNumber } from "@/lib/dashboard/format";
 import { cn } from "@/lib/utils";
 import { DemoBadge, PageHeader, QueryErrorState } from "../states";
 import { useWorkspace } from "../workspace-context";
-import { GST_RATE, changeTiming, formatMoney, intervalLabel, perInterval } from "./shared";
+import { RAZORPAY_NOTE, formatMoney, intervalLabel, isRunning, perInterval } from "./shared";
 
 type Target = { plan: Plan; interval: BillingInterval };
 
@@ -35,68 +35,65 @@ function ConfirmDialog({
   b,
   target,
   current,
+  demo,
   onClose,
 }: {
   b: BillingOverview;
   target: Target | null;
   current?: Plan;
+  demo: boolean;
   onClose: () => void;
 }) {
   const change = useChangePlan();
   if (!target) return null;
   const { plan, interval } = target;
-  const price = plan.price[interval];
-  const now = changeTiming(b, plan.id, interval) === "now";
+  const price = plan.price[interval]!;
+  const running = isRunning(b);
+  const keeping = running && plan.id === b.plan && interval === b.interval;
+  const from = b.currentPeriodEnd ? formatDate(b.currentPeriodEnd) : "the end of this period";
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
-            Switch to {plan.name}, {intervalLabel(interval)}?
+            {keeping
+              ? `Keep ${plan.name} after ${from}?`
+              : running
+                ? `Switch to ${plan.name}, ${intervalLabel(interval)}?`
+                : `Subscribe to ${plan.name}, ${intervalLabel(interval)}?`}
           </DialogTitle>
           <DialogDescription>
-            {now
-              ? interval !== b.interval
-                ? "A new yearly period starts today and is charged now, less credit for the unused part of this period."
-                : "The new plan starts right away. You’re charged now for the rest of this period, less credit for the unused part of your current plan."
-              : `You keep ${current?.name ?? "your current plan"}, ${intervalLabel(b.interval)} until ${formatDate(b.currentPeriodEnd)}, then the new plan starts. You can undo this until then.`}
+            {running
+              ? `You keep ${current?.name ?? "your current plan"} until ${from}; ${keeping ? "it then carries on" : "then the new plan starts"}. You authorise it now in Razorpay Checkout, and the first charge is on ${from}.`
+              : `You pay now in Razorpay Checkout, then every ${interval} until you cancel.`}
+            {demo ? " In demo mode Razorpay doesn’t open and nothing is charged." : ""}
           </DialogDescription>
         </DialogHeader>
         <dl className="space-y-1.5 rounded-md border p-3 text-sm">
-          <div className="flex justify-between">
-            <dt className="text-muted-foreground">{plan.name}</dt>
+          <div className="flex justify-between font-medium">
+            <dt>{plan.name}</dt>
             <dd className="tabular-nums">
               {formatMoney(price, plan.currency)}
               {perInterval(interval)}
             </dd>
           </div>
-          <div className="flex justify-between">
-            <dt className="text-muted-foreground">GST (18%)</dt>
-            <dd className="tabular-nums">
-              {formatMoney(Math.round(price * GST_RATE), plan.currency)}
-            </dd>
-          </div>
-          <div className="flex justify-between border-t pt-1.5 font-medium">
-            <dt>Each {interval}</dt>
-            <dd className="tabular-nums">
-              {formatMoney(price + Math.round(price * GST_RATE), plan.currency)}
-            </dd>
-          </div>
-        </dl>
-        {b.cancelAtPeriodEnd && now && (
           <p className="text-xs text-muted-foreground">
-            This also keeps your subscription running instead of ending it.
+            Charged exactly as shown. Razorpay’s invoice shows the tax.
           </p>
-        )}
+        </dl>
+        <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+          <Lock className="mt-0.5 size-3 shrink-0" />
+          {RAZORPAY_NOTE}
+        </p>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" />}>Not now</DialogClose>
           <Button
             disabled={change.isPending}
             onClick={() =>
-              change.mutate({ plan: plan.id, interval }, { onSuccess: () => onClose() })
+              change.mutate({ plan: plan.id, interval }, { onSettled: () => onClose() })
             }
           >
-            {now ? "Switch now" : "Schedule switch"}
+            {change.isPending ? "Opening Razorpay…" : "Continue to payment"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -117,29 +114,41 @@ function PlanCard({
   locked?: string;
   onPick: () => void;
 }) {
-  const isCurrent = plan.id === b.plan && interval === b.interval;
+  const running = isRunning(b);
+  const isCurrent = running && plan.id === b.plan && interval === b.interval;
   const isScheduled =
     b.scheduledChange?.plan === plan.id && b.scheduledChange.interval === interval;
-  const blocked = isCurrent ? [] : overLimits(b.usage, plan.id);
+  const over = isCurrent ? [] : overLimits(b.usage, plan);
   const price = plan.price[interval];
   const keys = Object.keys(USAGE_LABEL) as UsageMetric[];
-  const verb =
-    plan.id === b.plan
-      ? `Switch to ${intervalLabel(interval)}`
-      : isUpgrade(b.plan, plan.id)
-        ? `Upgrade to ${plan.name}`
-        : `Move to ${plan.name}`;
-  const reason = isCurrent
-    ? undefined
-    : isScheduled
-      ? `Starts on ${formatDate(b.scheduledChange!.at)}.`
-      : locked
-        ? locked
-        : b.status === "past_due"
-          ? "Update the card and pay the open invoice first."
-          : blocked.length
-            ? "Your current usage is over this plan’s limits."
-            : undefined;
+  const verb = !running
+    ? `Subscribe to ${plan.name}`
+    : isCurrent
+      ? `Keep ${plan.name}`
+      : plan.id === b.plan
+        ? `Switch to ${intervalLabel(interval)}`
+        : `Switch to ${plan.name}`;
+  const showButton = !isCurrent || b.cancelAtPeriodEnd || !!b.scheduledChange;
+  const reason =
+    price === null
+      ? `Not available ${intervalLabel(interval)} yet.`
+      : isScheduled
+        ? `Starts on ${formatDate(b.scheduledChange!.at)}.`
+        : locked
+          ? locked
+          : !b.ready
+            ? (b.setupNote ?? "Billing isn’t open yet.")
+            : b.status === "past_due"
+              ? "The last payment didn’t go through. Plan changes wait until it’s paid."
+              : b.status === "activating"
+                ? "Your subscription is starting. Try again once the first payment has gone through."
+                : undefined;
+  const yearly = plan.price.year;
+  const monthly = plan.price.month;
+  const saving =
+    interval === "year" && yearly !== null && monthly !== null && yearly < monthly * 12
+      ? Math.round(((monthly * 12 - yearly) / (monthly * 12)) * 100)
+      : null;
 
   return (
     <section
@@ -163,26 +172,35 @@ function PlanCard({
       </div>
       <p className="mt-1 text-sm text-muted-foreground">{plan.summary}</p>
       <p className="mt-4">
-        <span className="text-2xl font-semibold tabular-nums">
-          {formatMoney(price, plan.currency)}
-        </span>
-        <span className="text-sm text-muted-foreground">{perInterval(interval)} + GST</span>
+        {price === null ? (
+          <span className="text-sm text-muted-foreground">Not on sale {intervalLabel(interval)}</span>
+        ) : (
+          <>
+            <span className="text-2xl font-semibold tabular-nums">
+              {formatMoney(price, plan.currency)}
+            </span>
+            <span className="text-sm text-muted-foreground">{perInterval(interval)}</span>
+          </>
+        )}
       </p>
-      {interval === "year" && (
+      {saving !== null && saving > 0 && (
         <p className="text-xs text-muted-foreground">
-          {formatMoney(Math.round(price / 12), plan.currency)}/month, two months free
+          {saving}% less than paying monthly for a year
         </p>
       )}
 
       <ul className="mt-4 space-y-1.5 text-sm">
         {keys.map((k) => {
           const limit = plan.limits[k];
-          const over = limit !== null && b.usage[k] > limit;
+          const isOver = limit !== null && b.usage[k] > limit;
           return (
             <li key={k} className="flex justify-between gap-2">
               <span className="text-muted-foreground">{USAGE_LABEL[k]}</span>
               <span
-                className={cn("tabular-nums", over && "font-medium text-red-700 dark:text-red-300")}
+                className={cn(
+                  "tabular-nums",
+                  isOver && "font-medium text-amber-700 dark:text-amber-300",
+                )}
               >
                 {limit === null ? "Unlimited" : formatNumber(limit)}
               </span>
@@ -190,25 +208,27 @@ function PlanCard({
           );
         })}
       </ul>
-      <ul className="mt-4 space-y-1.5 border-t pt-4 text-sm">
-        {plan.features.map((f) => (
-          <li key={f} className="flex items-start gap-2">
-            <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
-            {f}
-          </li>
-        ))}
-      </ul>
+      {plan.features.length > 0 && (
+        <ul className="mt-4 space-y-1.5 border-t pt-4 text-sm">
+          {plan.features.map((f) => (
+            <li key={f} className="flex items-start gap-2">
+              <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
+              {f}
+            </li>
+          ))}
+        </ul>
+      )}
 
       <div className="mt-auto space-y-2 pt-5">
-        {!isCurrent && (
+        {showButton && (
           <Button className="w-full" disabled={!!reason} onClick={onPick}>
             {verb}
           </Button>
         )}
         {reason && <p className="text-xs text-muted-foreground">{reason}</p>}
-        {!isCurrent && !isScheduled && blocked.length > 0 && (
-          <ul className="space-y-0.5 text-xs text-red-700 dark:text-red-300">
-            {blocked.map((l) => (
+        {!isScheduled && over.length > 0 && (
+          <ul className="space-y-0.5 text-xs text-amber-700 dark:text-amber-300">
+            {over.map((l) => (
               <li key={l}>{l}</li>
             ))}
           </ul>
@@ -219,8 +239,13 @@ function PlanCard({
 }
 
 export function PlansPage() {
-  const { demo } = useWorkspace();
+  const { demo, permissions } = useWorkspace();
   const can = useCanWrite("billing");
+  const locked = !can.allowed
+    ? can.reason
+    : !demo && !permissions.has("billing.manage")
+      ? "Only organisation owners can change the plan."
+      : undefined;
   const billing = useBilling();
   const plans = usePlans();
   const [interval, setInterval] = useState<BillingInterval | null>(null);
@@ -239,7 +264,7 @@ export function PlansPage() {
       </Link>
       <PageHeader
         title={<span className="flex items-center gap-2">Plans {demo && <DemoBadge />}</span>}
-        description="Upgrades start right away. Downgrades wait for the end of the period you’ve paid for."
+        description="Switches start when the period you’ve paid for ends, so nothing paid for is lost."
         actions={
           <div
             role="radiogroup"
@@ -259,7 +284,7 @@ export function PlansPage() {
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                {i === "month" ? "Monthly" : "Yearly · 2 months free"}
+                {i === "month" ? "Monthly" : "Yearly"}
               </button>
             ))}
           </div>
@@ -268,7 +293,7 @@ export function PlansPage() {
       {demo && (
         <p className="flex items-start gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/5 p-2 text-xs">
           <Info className="mt-0.5 size-3.5 shrink-0" />
-          Example plans and prices for the demo, not Engage OS pricing. Prices exclude 18% GST.
+          Example plans and prices for the demo, not Engage OS pricing.
         </p>
       )}
 
@@ -288,6 +313,10 @@ export function PlansPage() {
           }}
           className="py-16"
         />
+      ) : plans.data.length === 0 ? (
+        <p className="rounded-lg border bg-card p-6 text-sm text-muted-foreground">
+          No plans are set up yet. {b.setupNote ?? ""}
+        </p>
       ) : (
         <>
           <div className="grid gap-3 md:grid-cols-3">
@@ -297,7 +326,7 @@ export function PlansPage() {
                 plan={p}
                 b={b}
                 interval={shown}
-                locked={can.allowed ? undefined : can.reason}
+                locked={locked}
                 onPick={() => setTarget({ plan: p, interval: shown })}
               />
             ))}
@@ -317,14 +346,14 @@ export function PlansPage() {
             b={b}
             target={target}
             current={plans.data.find((p) => p.id === b.plan)}
+            demo={demo}
             onClose={() => setTarget(null)}
           />
         </>
       )}
       <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
         <Lock className="mt-0.5 size-3.5 shrink-0" />
-        Only organisation owners can change the plan. The API checks limits again when the switch
-        happens.
+        Only organisation owners can change the plan. Prices come from Razorpay.
       </p>
     </div>
   );

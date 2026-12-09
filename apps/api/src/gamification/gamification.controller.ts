@@ -32,7 +32,7 @@ export class GamificationController {
   @RequirePermissions("campaigns.read")
   @ApiOperation({
     summary: "Players with XP, people per level, achievements earned and the games running.",
-    description: "`hunts`, `checkpoints` and `contests` are null until those modules record play.",
+    description: "`hunts` and `checkpoints` are null until treasure hunts record play.",
   })
   overview(@CurrentUser() user: AuthUser, @Tenant() tenant: TenantAccess) {
     return this.game.overview(user, tenant);
@@ -52,8 +52,8 @@ export class GamificationController {
   @ApiOperation({
     summary: "Save the levels and XP rules, and re-level everyone from their XP.",
     description:
-      "Hunt checkpoints, finished hunts and contest entries must earn 0 XP until those modules " +
-      "ship (`XP_SOURCE_NOT_AVAILABLE`). Reaching a level with a perk issues the reward once.",
+      "Hunt checkpoints and finished hunts must earn 0 XP until treasure hunts record play " +
+      "(`XP_SOURCE_NOT_AVAILABLE`). Reaching a level with a perk issues the reward once.",
   })
   saveSettings(
     @CurrentUser() user: AuthUser,

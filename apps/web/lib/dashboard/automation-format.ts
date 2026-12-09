@@ -27,6 +27,14 @@ export interface AutomationOptions {
   templates: WhatsAppTemplate[];
   /** Whether the integration is live for this organisation. */
   integrations: { whatsapp: boolean; pos: boolean };
+  /** Actions the server can't carry out yet. A workflow using one can't be switched on. */
+  unavailableActions?: ActionKind[];
+}
+
+/** Whether runs can carry out this action today. */
+export function actionAvailable(kind: ActionKind, o: AutomationOptions) {
+  if (o.unavailableActions?.includes(kind)) return false;
+  return kind !== "send_whatsapp" || o.integrations.whatsapp;
 }
 
 const nameOf = (list: { id: string; name: string }[], id: string | null) =>
@@ -216,6 +224,12 @@ export function workflowProblems(
       if (s.type !== "action") return;
       actions++;
       const a = s.action;
+      if (a.kind !== "send_whatsapp" && !actionAvailable(a.kind, o)) {
+        out.push(
+          `${where}: “${ACTION_LABEL[a.kind]}” isn’t available yet. Remove this step to switch the workflow on.`,
+        );
+        return;
+      }
       if (a.kind === "award_points" && !(a.points >= 1)) out.push(`${where}: enter the points.`);
       if ((a.kind === "assign_tag" && !a.tag) || (a.kind === "add_to_segment" && !a.segment))
         out.push(`${where}: enter a name.`);

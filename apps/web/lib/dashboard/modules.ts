@@ -56,6 +56,11 @@ export interface DashboardModule {
   endpoint?: string;
   /** Permission the API will require; used only to decide what to show. */
   permission: string;
+  /**
+   * Permission the API requires for changes, when it differs from reading. Live pages use it
+   * to disable actions the caller can't take; the API enforces it either way.
+   */
+  managePermission?: string;
   orgTypes?: OrgType[];
   description: string;
   keywords?: string[];
@@ -108,6 +113,7 @@ export const NAV_GROUPS: NavGroup[] = [
         milestone: "M4",
         endpoint: "GET /campaigns",
         permission: "campaigns.read",
+        managePermission: "campaigns.manage",
         description: "Create, publish and monitor campaigns.",
       }),
       m({
@@ -157,7 +163,7 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Gavel,
         status: "ready",
         milestone: "Later",
-        endpoint: "GET /judging/assignments",
+        endpoint: "GET /contests",
         permission: "contests.judge",
         description: "Contest entries assigned to you, and your scores.",
       }),
@@ -333,9 +339,9 @@ export const NAV_GROUPS: NavGroup[] = [
         href: "/dashboard/intelligence",
         icon: Sparkles,
         status: "ready",
-        milestone: "Later",
+        milestone: "M6",
         endpoint: "GET /intelligence/recommendations",
-        permission: "intelligence.read",
+        permission: "analytics.read",
         description: "Ask questions about your business and review evidence-based recommendations.",
       }),
       m({
@@ -405,9 +411,10 @@ export const NAV_GROUPS: NavGroup[] = [
         href: "/dashboard/billing",
         icon: CreditCard,
         status: "ready",
-        milestone: "Later",
+        milestone: "M6",
         endpoint: "GET /billing",
         permission: "billing.read",
+        managePermission: "billing.manage",
         description: "Plan, invoices and usage.",
       }),
       m({

@@ -27,15 +27,15 @@ import {
 } from "./demo-automations";
 
 /*
- * Proposed API (Later):
+ * API (M6):
  *   GET  /automations/workflows                  POST /automations/workflows
  *   GET  /automations/workflows/:id              PUT  /automations/workflows/:id { …, version }
  *   POST /automations/workflows/:id/activate|pause|resume
  *   GET  /automations/workflows/:id/runs         POST /automations/workflows/:id/test
- *   GET  /automations/options (campaigns, locations, rewards, coupons, tiers, approved templates)
- * Runs execute server-side in a queue. Every action is idempotent per run and step, consent is
- * checked at send time (not when the run started), and activation re-runs the same checks as
- * the builder. Needs automations.manage; reading needs automations.read.
+ *   GET  /automations/options (campaigns, locations, rewards, coupons, tiers, unavailable actions)
+ * The database runs workflows when a join, verified visit or reward claim is recorded; the worker
+ * resumes waits and finds inactive customers. Points are posted once per run and step. Reading
+ * needs campaigns.read; changing needs campaigns.manage.
  */
 
 const delay = <T>(v: T, ms = 350) => new Promise<T>((r) => setTimeout(() => r(v), ms));

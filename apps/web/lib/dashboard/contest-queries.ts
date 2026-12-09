@@ -26,7 +26,7 @@ import {
 export type { ContestAction };
 
 /*
- * Proposed API (Later):
+ * API (M6, apps/api/src/contests):
  *   GET  /contests                         GET /contests/:id
  *   POST /contests                         PATCH /contests/:id   (draft or scheduled only)
  *   POST /contests/:id/publish | /close-entries | /publish-results

@@ -18,7 +18,9 @@ import { ROLES } from "./team-roles";
 const WEB = fileURLToPath(new URL("../..", import.meta.url));
 const ROLES_LIST = Object.keys(ROLES) as TeamRole[];
 const MODULE_IDS = new Set(ALL_MODULES.map((m) => m.id));
-const PERMISSIONS = new Set(ALL_MODULES.map((m) => m.permission));
+const PERMISSIONS = new Set(
+  ALL_MODULES.flatMap((m) => [m.permission, ...(m.managePermission ? [m.managePermission] : [])]),
+);
 
 /** The app/ page file that serves a URL path, if any. */
 const pageFor = (href: string) => join(WEB, "app", ...href.split("/").filter(Boolean), "page.tsx");

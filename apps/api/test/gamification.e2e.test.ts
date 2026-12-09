@@ -315,7 +315,7 @@ describe("levels and XP rules", () => {
       achievementsEarned: 0,
       hunts: null,
       checkpoints: null,
-      contests: null,
+      contests: { open: 0, total: 0 },
       challenges: { live: 0, total: 0 },
       leaderboards: { live: 0, total: 0 },
     });

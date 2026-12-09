@@ -2,14 +2,15 @@
 
 Every call the web app makes goes through `apiFetch` (`lib/dashboard/api.ts`) to `/api/v1`.
 This file records how those calls line up with the NestJS routes in `apps/api/src` as of
-2026-12-08. It's checked by comparing every `apiFetch` path with every controller route.
+2026-12-09. It's checked by comparing every `apiFetch` path with every controller route.
 
-**Summary:** 94 calls hit routes the API serves today. 54 calls are proposed contracts for
+**Summary:** 122 calls hit routes the API serves today. 21 calls are proposed contracts for
 modules the API hasn't built yet; those pages show the "not available yet" error state in live
 mode and work in demo mode. Demo mode never calls the API.
 
 Settings, Team, Customers, the Counter, Businesses, Locations, Smart QR codes, Campaigns,
-Rewards, Loyalty, Coupons, Sponsors, Leaderboards, Integrations, Challenges and Gamification are fully live: reads and writes go to the API
+Rewards, Loyalty, Coupons, Sponsors, Leaderboards, Integrations, Challenges, Gamification,
+Contests, A/B Experiments, Automations, Billing and AI Intelligence are fully live: reads and writes go to the API
 (`LIVE_WRITES` in `lib/dashboard/capabilities.ts`).
 
 ## The spec's required endpoints
@@ -25,9 +26,9 @@ Rewards, Loyalty, Coupons, Sponsors, Leaderboards, Integrations, Challenges and 
 | `GET /businesses`                   | ✅ served                                  | Businesses      |
 | `GET /locations`                    | ✅ served                                  | Locations       |
 | `GET /sponsors`                     | ✅ served                                  | Sponsors        |
-| `GET /intelligence/recommendations` | ❌ proposed                                | AI Intelligence |
-| `GET /automations`                  | ❌ proposed as `/automations/workflows`    | Automations     |
-| `GET /experiments`                  | ❌ proposed                                | A/B Experiments |
+| `GET /intelligence/recommendations` | ✅ served                                  | AI Intelligence |
+| `GET /automations`                  | ✅ served as `/automations/workflows`      | Automations     |
+| `GET /experiments`                  | ✅ served                                  | A/B Experiments |
 | `GET /integrations`                 | ✅ served as `/api-keys` and `/webhooks/*` | Integrations    |
 
 ## Repointed to existing routes (no duplicate APIs)
@@ -141,6 +142,16 @@ the existing route.
   and are disabled in the live form. Deliveries add a `pending` status ("Queued"). Limits: 10
   active keys (`API_KEY_LIMIT`), 5 endpoints (`WEBHOOK_LIMIT`).
 
+- **Billing (Razorpay via InsForge):** `GET /billing`, `GET /billing/plans`,
+  `POST /billing/subscription`, `/subscription/verify`, `/subscription/cancel`,
+  `PATCH /billing/details`. Owners manage (`billing.manage`); admins read. Returns
+  `BILLING_NOT_SET_UP` (503) until Razorpay keys are configured in InsForge and a plan is linked.
+  Plan limits are shown, not enforced yet.
+- **AI Intelligence:** reads and asking need `analytics.read`; deciding on a recommendation needs
+  `campaigns.manage`. Answers cover the whole organisation for the last 30 days (the
+  `businessId` filter isn't applied yet). With `OPENROUTER_API_KEY` set a model words answers
+  (`wording: "ai"`); any wording citing a figure it wasn't given falls back to the fixed text.
+
 ## API routes the dashboard doesn't call
 
 - Customer-side routes used by the festival app and the player app: `/me/*`, `/public/campaigns/:id/rewards`,
@@ -153,14 +164,9 @@ the existing route.
 
 Calls with no API route yet, from the query hooks named in the first column.
 
-| Module       | Proposed                                                                                                                                                                                                                                                                                                                |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| admin        | `GET /admin/api-monitoring`<br>`GET /admin/billing`<br>`GET /admin/organizations`<br>`GET /admin/organizations/:id`<br>`POST /admin/organizations/:id/reactivate`<br>`POST /admin/organizations/:id/suspend`<br>`GET /admin/security-events`<br>`GET /admin/usage`<br>`GET /admin/users`<br>`POST /admin/users/:id/:id` |
-| analytics    | `GET /analytics/:id`<br>`GET /analytics/filters`                                                                                                                                                                                                                                                                        |
-| automation   | `GET /automations/options`<br>`GET /automations/workflows`<br>`POST /automations/workflows`<br>`GET /automations/workflows/:id`<br>`PUT /automations/workflows/:id`<br>`POST /automations/workflows/:id/:id`<br>`GET /automations/workflows/:id/runs`<br>`POST /automations/workflows/:id/test`                         |
-| billing      | `GET /billing`                                                                                                                                                                                                                                                                                                          |
-| contest      | `GET /contests`                                                                                                                                                                                                                                                                                                         |
-| experiment   | `GET /experiments`<br>`GET /experiments/:id`<br>`POST /experiments/:id/start`<br>`POST /experiments/:id/stop`<br>`GET /experiments/options`                                                                                                                                                                             |
-| hunt         | `GET /treasure-hunts`<br>`GET /treasure-hunts/:id`<br>`POST /treasure-hunts/:id/:id`<br>`GET /treasure-hunts/:id/leaderboard`<br>`POST /treasure-hunts/:id/publish`                                                                                                                                                     |
-| intelligence | `GET /intelligence/answers`<br>`POST /intelligence/answers/:id/proposal`<br>`POST /intelligence/ask`<br>`GET /intelligence/growth-plan`<br>`GET /intelligence/recommendations`<br>`POST /intelligence/recommendations/:id/decision`<br>`GET /intelligence/summary`                                                      |
-| play         | `POST /public/actions/verify`<br>`POST /public/campaigns/:id/join`<br>`GET /public/campaigns/:id/leaderboard`<br>`GET /public/campaigns/:id/me`<br>`POST /public/campaigns/:id/reward-claim`                                                                                                                            |
+| Module    | Proposed                                                                                                                                                                                                                                                                                                                |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| admin     | `GET /admin/api-monitoring`<br>`GET /admin/billing`<br>`GET /admin/organizations`<br>`GET /admin/organizations/:id`<br>`POST /admin/organizations/:id/reactivate`<br>`POST /admin/organizations/:id/suspend`<br>`GET /admin/security-events`<br>`GET /admin/usage`<br>`GET /admin/users`<br>`POST /admin/users/:id/:id` |
+| analytics | `GET /analytics/:section` (engagement, acquisition, retention…)<br>`GET /analytics/filters`                                                                                                                                                                                                                             |
+| hunt      | `GET /treasure-hunts`<br>`GET /treasure-hunts/:id`<br>`POST /treasure-hunts/:id/:id`<br>`GET /treasure-hunts/:id/leaderboard`<br>`POST /treasure-hunts/:id/publish`                                                                                                                                                     |
+| play      | `POST /public/actions/verify`<br>`POST /public/campaigns/:id/join`<br>`GET /public/campaigns/:id/leaderboard`<br>`GET /public/campaigns/:id/me`<br>`POST /public/campaigns/:id/reward-claim`                                                                                                                            |
