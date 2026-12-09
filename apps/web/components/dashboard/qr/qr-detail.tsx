@@ -352,7 +352,7 @@ export function QrDetail() {
   }
 
   if (error || !qr) {
-    const notFound = demo && error instanceof ApiError && error.status === 404;
+    const notFound = error instanceof ApiError && error.status === 404;
     return (
       <div className="space-y-5">
         {back}
