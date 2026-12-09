@@ -1,32 +1,25 @@
 "use client";
 
 import type { BillingInterval, BillingOverview, Plan, PlanId } from "@/lib/dashboard/contracts";
-import { isUpgrade } from "@/lib/dashboard/demo-billing";
 import { cn } from "@/lib/utils";
-
-export const GST_RATE = 0.18;
 
 export function formatMoney(n: number, currency = "INR") {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency,
-    maximumFractionDigits: 0,
+    maximumFractionDigits: Number.isInteger(n) ? 0 : 2,
   }).format(n);
 }
 
 export const intervalLabel = (i: BillingInterval) => (i === "month" ? "monthly" : "yearly");
 export const perInterval = (i: BillingInterval) => (i === "month" ? "/month" : "/year");
 
-/** Same rule the API applies: upgrades (and moving to yearly) start now, the rest wait. */
-export function changeTiming(
-  b: Pick<BillingOverview, "plan">,
-  plan: PlanId,
-  interval: BillingInterval,
-) {
-  return isUpgrade(b.plan, plan) || (plan === b.plan && interval === "year") ? "now" : "period_end";
-}
-
 export const STATUS: Record<BillingOverview["status"], { label: string; style: string }> = {
+  none: { label: "No plan", style: "border-border bg-muted text-muted-foreground" },
+  activating: {
+    label: "Starting",
+    style: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+  },
   active: {
     label: "Active",
     style: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
@@ -35,7 +28,11 @@ export const STATUS: Record<BillingOverview["status"], { label: string; style: s
     label: "Payment failed",
     style: "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300",
   },
-  cancelled: { label: "Cancelled", style: "border-border bg-muted text-muted-foreground" },
+  paused: {
+    label: "Paused",
+    style: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  },
+  cancelled: { label: "Ended", style: "border-border bg-muted text-muted-foreground" },
 };
 
 export function SubscriptionBadge({
@@ -62,16 +59,14 @@ export function SubscriptionBadge({
   );
 }
 
-export function planName(plans: Plan[] | undefined, id: PlanId) {
+export function planName(plans: Plan[] | undefined, id: PlanId | null) {
+  if (!id) return "No plan";
   return plans?.find((p) => p.id === id)?.name ?? id;
 }
 
-export const PROVIDER_NOTE =
-  "Card details and invoice PDFs stay with the payment provider. This opens their secure page once billing goes live; it can’t be tried in demo mode.";
+/** A subscription that is still running; switches wait for its period to end. */
+export const isRunning = (b: Pick<BillingOverview, "status">) =>
+  b.status === "active" || b.status === "paused" || b.status === "past_due";
 
-/** A card works through the last day of its expiry month. */
-export function isCardExpired(pm: BillingOverview["paymentMethod"], now: number) {
-  if (!pm) return false;
-  const d = new Date(now);
-  return pm.expYear * 12 + pm.expMonth < d.getUTCFullYear() * 12 + d.getUTCMonth() + 1;
-}
+export const RAZORPAY_NOTE =
+  "Payments go through Razorpay Checkout. Card, UPI and bank details stay with Razorpay; Engage OS never sees them.";

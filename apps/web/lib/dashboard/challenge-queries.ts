@@ -22,11 +22,12 @@ import {
 export type { ChallengeAction };
 
 /*
- * Proposed API (Later):
+ * API (apps/api/src/challenges):
  *   GET  /challenges                 GET /challenges/:id         GET /challenges/:id/results
- *   POST /challenges                 PATCH /challenges/:id       (draft, scheduled or paused)
+ *   POST /challenges                 PATCH /challenges/:id       (draft or paused)
  *   POST /challenges/:id/activate | /pause | /resume | /end
- * The server checks answers and codes, so players never receive them, and awards points and
+ * Players use /me/organizations/:orgId/challenges and /me/challenges/:id/quiz | /code. The
+ * server checks answers and codes, so players never receive them, and awards points and
  * rewards in the same transaction as the completion.
  */
 

@@ -98,6 +98,41 @@ holders, staff at the location and the customer. Sponsors (`campaigns.read`) see
 aggregate counts (`engage_campaign_counts`) only. `visit_tokens` and `visit_claims` have no grants
 at all.
 
+## Campaign engines
+
+Migration `20261222080000_campaign-engines.sql`. Loyalty campaigns need no new tables: they run
+on the visit engine (one visit per location per local day, up to `maxParticipationsPerCustomer`).
+
+- **`campaign_prizes`**: a scan & win or spin & win campaign's prize table. `odds_bp` is the
+  chance per play in basis points (1–10000); `quantity` (null = no campaign limit) and `awarded`
+  track stock (`awarded <= quantity`). Prizes are never deleted: taking one off sets
+  `status = 'removed'`, so past wins still point at it. The API role may insert rows and update
+  some columns (`campaigns.manage`), never `awarded`.
+- **`instant_win_plays`**: one row per draw. `visit_id` is unique, so each verified visit buys
+  exactly one play. A win links the prize and the `reward_claims` row it created.
+- **`campaign_coupon_grants`**: which participant got which coupon code. Unique per
+  participation and coupon, and per single-use code (`code_id`), so no code goes to two people.
+
+All three are written only by `SECURITY DEFINER` functions (granted to `engage_app`):
+
+- `engage_play_instant_win(campaign)` locks the caller's participation (one draw at a time per
+  person), takes the oldest unplayed verified visit (`NO_PLAYS_LEFT`), rolls 0–9999 and walks the
+  active prizes in order. The chosen prize and its reward are locked and re-checked (prize
+  quantity, reward status, stock and dates); a prize that has run out is a loss. A win inserts a
+  `claimed` reward claim with no points spent, bumps `rewards.inventory_used` and
+  `campaign_prizes.awarded`, and redeems `points` rewards at once. Lock order: participation,
+  prize, reward.
+- `engage_my_instant_win(campaign)` returns plays left, prize labels and the last 50 plays.
+- `engage_campaign_coupons(campaign)` locks the participation and, for each linked active coupon
+  the caller doesn't have yet, grants the shared code or the oldest unused single-use code
+  (`for update skip locked`, so concurrent callers take different codes). Redemption is
+  unchanged (`engage_redeem_coupon`). Single-use codes are shared with the Coupons page's export:
+  a code handed out by hand can also be granted here.
+
+`engage_live_participation(campaign, types)` (private) is the shared check: campaign published,
+in its window and of the right type (`WRONG_CAMPAIGN_TYPE`), and the caller joined
+(`NOT_JOINED`). Reads: prizes and plays need `campaigns.read`; grants need `rewards.read`.
+
 ## Points and rewards (M5)
 
 **Points.** Each customer has one `point_wallets` row per organization. The balance changes only

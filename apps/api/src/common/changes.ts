@@ -38,7 +38,11 @@ export async function recordChange(
     action: change.type,
     targetType: change.targetType,
     targetId: change.targetId,
-    metadata: { ...change.eventMetadata, ...change.auditMetadata },
+    metadata: {
+      ...change.eventMetadata,
+      ...change.auditMetadata,
+      ...(meta.apiKeyPrefix ? { apiKey: meta.apiKeyPrefix } : {}),
+    },
     requestId: meta.requestId,
     ipAddress: meta.ip,
   });

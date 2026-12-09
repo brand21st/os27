@@ -17,13 +17,14 @@ import {
 import type { ExperimentOptions } from "./experiment-stats";
 
 /*
- * Proposed API (Later):
+ * API (M6, apps/api/src/experiments):
  *   GET  /experiments                 POST /experiments              (draft)
  *   GET  /experiments/:id             PUT  /experiments/:id          (drafts only)
  *   POST /experiments/:id/start       POST /experiments/:id/stop { reason }
  *   GET  /experiments/options         (campaigns, rewards, locations the caller may use)
  * Assignment is sticky per customer and happens server-side; results are computed by the API
- * from verified events only. Needs experiments.manage; reading needs experiments.read.
+ * from verified events only. Changing needs campaigns.manage; reading needs campaigns.read.
+ * The player app asks POST /me/organizations/:orgId/experiments/exposures which variant to show.
  */
 
 const delay = <T>(v: T, ms = 350) => new Promise<T>((r) => setTimeout(() => r(v), ms));

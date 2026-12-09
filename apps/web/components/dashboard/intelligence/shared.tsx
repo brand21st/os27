@@ -70,3 +70,14 @@ export function RefChip({ r, className }: { r: MetricReference; className?: stri
 
 export const ANALYTICS_HREF = (section?: string) =>
   section ? `/dashboard/analytics?view=${section}` : "/dashboard/analytics";
+
+/** Live pages that show the figures behind each kind of recommendation. */
+const LIVE_SECTION_HREF: Record<string, string> = {
+  retention: "/dashboard/customers",
+  campaigns: "/dashboard/campaigns",
+  locations: "/dashboard/locations",
+  rewards: "/dashboard/rewards",
+};
+
+export const evidenceHref = (section: string, demo: boolean) =>
+  demo ? ANALYTICS_HREF(section) : (LIVE_SECTION_HREF[section] ?? "/dashboard");

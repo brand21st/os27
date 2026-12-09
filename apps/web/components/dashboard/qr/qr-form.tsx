@@ -61,6 +61,15 @@ export function useQrOptions() {
       hint: l.businessName,
     })) as Option[],
     loading: campaigns.isPending || businesses.isPending || locations.isPending,
+    /** Lists that failed to load; pickers say so instead of looking empty. */
+    failed: {
+      campaigns: !!campaigns.error,
+      businesses: !!businesses.error,
+      locations: !!locations.error,
+    },
+    retry: () => {
+      for (const q of [campaigns, businesses, locations]) if (q.error) q.refetch();
+    },
   };
 }
 
@@ -71,6 +80,8 @@ export function OptionSelect({
   placeholder,
   label,
   invalid,
+  failed,
+  onRetry,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -78,7 +89,21 @@ export function OptionSelect({
   placeholder: string;
   label: string;
   invalid?: boolean;
+  /** The list didn't load. Shown instead of an empty picker. */
+  failed?: boolean;
+  onRetry?: () => void;
 }) {
+  if (failed)
+    return (
+      <p className="flex flex-wrap items-center gap-2 rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground">
+        Couldn’t load the {label.toLowerCase()} list.
+        {onRetry && (
+          <Button type="button" size="sm" variant="outline" onClick={onRetry}>
+            Try again
+          </Button>
+        )}
+      </p>
+    );
   return (
     <Select
       value={value || null}
@@ -199,6 +224,7 @@ export function GenerateQrSheet({
 }) {
   const create = useCreateQr();
   const can = useCanWrite("qr");
+  const coupons = useCanWrite("couponQr");
   const opts = useQrOptions();
   const { register, control, handleSubmit, reset, setValue, formState } = useForm<QrInput>({
     resolver: zodResolver(QrInput),
@@ -259,16 +285,29 @@ export function GenerateQrSheet({
               >
                 {QR_TYPE_ORDER.map((t) => {
                   const { label, icon: Icon, description } = QR_TYPES[t];
+                  // Coupon codes open the customer coupon page, which isn’t built yet.
+                  const off = t === "coupon" && !coupons.allowed;
                   return (
                     <label
                       key={t}
-                      className="flex cursor-pointer items-start gap-2.5 rounded-md border p-2.5 text-sm has-data-checked:border-primary has-data-checked:bg-primary/5"
+                      className={cn(
+                        "flex items-start gap-2.5 rounded-md border p-2.5 text-sm has-data-checked:border-primary has-data-checked:bg-primary/5",
+                        off ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+                      )}
+                      title={off ? coupons.reason : undefined}
                     >
-                      <RadioGroupItem value={t} className="mt-0.5" aria-label={label} />
+                      <RadioGroupItem
+                        value={t}
+                        disabled={off}
+                        className="mt-0.5"
+                        aria-label={label}
+                      />
                       <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                       <span>
                         <span className="block font-medium">{label}</span>
-                        <span className="block text-xs text-muted-foreground">{description}</span>
+                        <span className="block text-xs text-muted-foreground">
+                          {off ? "Available once the customer coupon page is live." : description}
+                        </span>
                       </span>
                     </label>
                   );
@@ -297,6 +336,8 @@ export function GenerateQrSheet({
                       value={field.value}
                       onChange={field.onChange}
                       options={opts.campaigns}
+                      failed={opts.failed.campaigns}
+                      onRetry={opts.retry}
                       placeholder="Choose a campaign"
                       invalid={!!errors.campaignId}
                     />
@@ -318,6 +359,8 @@ export function GenerateQrSheet({
                       value={field.value}
                       onChange={field.onChange}
                       options={opts.businesses}
+                      failed={opts.failed.businesses}
+                      onRetry={opts.retry}
                       placeholder="Choose a business"
                       invalid={!!errors.businessId}
                     />
@@ -339,6 +382,8 @@ export function GenerateQrSheet({
                       value={field.value}
                       onChange={field.onChange}
                       options={opts.locations}
+                      failed={opts.failed.locations}
+                      onRetry={opts.retry}
                       placeholder="Choose a location"
                       invalid={!!errors.locationId}
                     />

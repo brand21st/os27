@@ -227,6 +227,38 @@ describe("campaign lifecycle", () => {
     expect(res.json.error.code).toBe("CAMPAIGN_TYPE_NOT_AVAILABLE");
   });
 
+  it("schedules a future campaign and starts it now when published again", async () => {
+    const later = config({ name: "Starts next week", locationIds: [location] });
+    later.rules.startsAt = inDays(3);
+    later.rules.endsAt = inDays(10);
+    const created = await call("POST", "/campaigns", {
+      as: "organizer",
+      org,
+      body: { config: later, publish: true },
+    });
+    expect(created.json).toMatchObject({ status: "scheduled", configVersion: 1 });
+
+    const started = await call("POST", `/campaigns/${created.json.id}/publish`, {
+      as: "organizer",
+      org,
+    });
+    expect(started.status).toBe(200);
+    expect(started.json).toMatchObject({ status: "active", configVersion: 2 });
+
+    const detail = await call("GET", `/campaigns/${created.json.id}`, { as: "organizer", org });
+    expect(detail.json).toMatchObject({ publishedVersion: 2, hasUnpublishedChanges: false });
+    expect(detail.json.config.rules.startsAt).toBe(today());
+    expect(detail.json.versions[1].changed).toEqual(["rules"]);
+
+    // Already live with nothing new: publishing again is still refused.
+    const again = await call("POST", `/campaigns/${created.json.id}/publish`, {
+      as: "organizer",
+      org,
+    });
+    expect(again.status).toBe(409);
+    await call("POST", `/campaigns/${created.json.id}/archive`, { as: "organizer", org });
+  });
+
   it("versions edits, publishes, republishes edits, pauses, resumes, duplicates and archives", async () => {
     const edit = await call("PUT", `/campaigns/${draftId}/config`, {
       as: "organizer",
@@ -258,6 +290,13 @@ describe("campaign lifecycle", () => {
       configVersion: 3,
       hasUnpublishedChanges: true,
     });
+    // The dashboard's detail page reads the version history from this response.
+    expect(detail.json.versions).toEqual([
+      expect.objectContaining({ version: 1, changed: [], savedBy: expect.any(String) }),
+      expect.objectContaining({ version: 2, changed: expect.arrayContaining(["name"]) }),
+      expect.objectContaining({ version: 3, changed: expect.arrayContaining(["name", "rules"]) }),
+    ]);
+    expect(typeof detail.json.versions[0].savedAt).toBe("string");
     const typeChange = await call("PUT", `/campaigns/${draftId}/config`, {
       as: "organizer",
       org,
@@ -498,6 +537,124 @@ describe("smart QR codes and short links", () => {
     expect(after.json.stats.scans30d).toBe(3); // disabled scans aren't counted
   });
 
+  it("renames, moves to a custom short link and keeps the old link working", async () => {
+    await call("PATCH", `/qr-codes/${qrId}`, { as: "organizer", org, body: { status: "active" } });
+    const renamed = await call("PATCH", `/qr-codes/${qrId}`, {
+      as: "organizer",
+      org,
+      body: { label: "Main gate poster", code: "diwali-24" },
+    });
+    expect(renamed.status, JSON.stringify(renamed.json)).toBe(200);
+    expect(renamed.json).toMatchObject({
+      label: "Main gate poster",
+      code: "DIWALI-24",
+      shortUrl: "https://go.engage.test/q/DIWALI-24",
+    });
+    // New link, its lower-case form, and the printed old link all open the same code.
+    expect((await scan("DIWALI-24")).headers.location).toBe("https://example.org/menu");
+    expect((await scan("diwali-24")).headers.location).toBe("https://example.org/menu");
+    expect((await scan(code)).headers.location).toBe("https://example.org/menu");
+
+    const got = await call("GET", `/qr-codes/${qrId}`, { as: "organizer", org });
+    expect(got.json.previousShortUrls).toEqual([`https://go.engage.test/q/${code}`]);
+    expect(got.json.stats.scans30d).toBe(6);
+
+    // Taking back its own old link drops the alias instead of colliding with it.
+    const back = await call("PATCH", `/qr-codes/${qrId}`, { as: "organizer", org, body: { code } });
+    expect(back.status, JSON.stringify(back.json)).toBe(200);
+    const again = await call("GET", `/qr-codes/${qrId}`, { as: "organizer", org });
+    expect(again.json.previousShortUrls).toEqual(["https://go.engage.test/q/DIWALI-24"]);
+
+    const other = await call("POST", "/qr-codes", {
+      as: "organizer",
+      org,
+      body: {
+        type: "campaign",
+        label: "Flyer",
+        campaignId,
+        destination: { kind: "default" },
+        style: { color: "#000000", ecc: "M" },
+      },
+    });
+    const taken = await call("PATCH", `/qr-codes/${other.json.id}`, {
+      as: "organizer",
+      org,
+      body: { code: "DIWALI-24" },
+    });
+    expect(taken.status).toBe(409);
+    expect(taken.json.error.code).toBe("SHORT_LINK_TAKEN");
+    const bad = await call("PATCH", `/qr-codes/${other.json.id}`, {
+      as: "organizer",
+      org,
+      body: { code: "no spaces!" },
+    });
+    expect(bad.status).toBe(400);
+  });
+
+  it("saves a visual design and returns its picture only on the detail view", async () => {
+    const design = {
+      v: 1,
+      format: "stamp",
+      dark: "#111111",
+      light: "#FFFFFF",
+      background: "#ffffff",
+      image: { zoom: 1.2, x: 0, y: 0.1, brightness: 1, contrast: 1.1, saturation: 1, opacity: 1 },
+      subject: {
+        shape: "ellipse",
+        x: 0,
+        y: 0.08,
+        w: 0.58,
+        h: 0.8,
+        soft: 0.35,
+        onSubject: 0.4,
+        onBackground: 1,
+      },
+      protection: 0.5,
+    };
+    const png = "data:image/png;base64,iVBORw0KGgo=";
+    const saved = await call("PATCH", `/qr-codes/${qrId}`, {
+      as: "organizer",
+      org,
+      body: { design, designImage: png, ecc: "H" },
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    expect(saved.json).toMatchObject({
+      design: { ...design, light: "#ffffff" },
+      hasDesignImage: true,
+      style: { ecc: "H" },
+    });
+    const detail = await call("GET", `/qr-codes/${qrId}`, { as: "organizer", org });
+    expect(detail.json.designImage).toBe(png);
+    const list = await call("GET", "/qr-codes", { as: "organizer", org });
+    const row = list.json.items.find((i: { id: string }) => i.id === qrId);
+    expect(row.hasDesignImage).toBe(true);
+    expect(row).not.toHaveProperty("designImage");
+
+    const cleared = await call("PATCH", `/qr-codes/${qrId}`, {
+      as: "organizer",
+      org,
+      body: { design: null, designImage: null, ecc: "Q" },
+    });
+    expect(cleared.json).toMatchObject({ design: null, hasDesignImage: false });
+  });
+
+  it("refuses coupon codes until coupons are live", async () => {
+    const res = await call("POST", "/qr-codes", {
+      as: "organizer",
+      org,
+      body: {
+        type: "coupon",
+        label: "Coupon",
+        campaignId,
+        couponCode: "SAVE10",
+        destination: { kind: "default" },
+        style: { color: "#000000", ecc: "M" },
+      },
+    });
+    expect(res.status).toBe(422);
+    expect(res.json.error.code).toBe("FEATURE_NOT_AVAILABLE");
+  });
+
   it("rejects http destinations, unknown colours and other orgs' campaigns", async () => {
     const base = {
       type: "campaign",
@@ -605,5 +762,103 @@ describe("smart QR codes and short links", () => {
     expect(res.status).toBe(201);
     expect(res.json.items).toHaveLength(2);
     expect(new Set(res.json.items.map((i: { code: string }) => i.code)).size).toBe(2);
+  });
+});
+
+describe("business and location stats", () => {
+  it("counts real checkpoints, campaigns, visits and scans", async () => {
+    const count = async (q: string) => Number((await admin.query(q, [location])).rows[0].n);
+    const visits = await count(
+      `select count(*) as n from public.visits where location_id = $1
+         and verified_at > now() - interval '30 days'`,
+    );
+    const scans = await count(
+      `select count(*) as n from public.qr_scans s
+         join public.qr_codes q on q.id = s.qr_code_id
+         left join public.checkpoints cp on cp.id = q.checkpoint_id
+        where (q.location_id = $1 or cp.location_id = $1)
+          and s.scanned_at > now() - interval '30 days'`,
+    );
+    const checkpoints = await count(
+      `select count(*) as n from public.checkpoints where location_id = $1 and status = 'active'`,
+    );
+    // The earlier tests verified visits and scanned codes here; make sure that happened.
+    expect(visits).toBeGreaterThan(0);
+    expect(checkpoints).toBeGreaterThan(0);
+
+    const loc = await call("GET", `/locations/${location}`, { as: "organizer", org });
+    expect(loc.json.stats).toMatchObject({
+      checkpoints,
+      verifiedVisits30d: visits,
+      qrScans30d: scans,
+    });
+    expect(loc.json.campaigns.length).toBeGreaterThan(0);
+    const perCampaign = loc.json.campaigns.reduce(
+      (n: number, c: { verifiedVisits: number }) => n + c.verifiedVisits,
+      0,
+    );
+    expect(perCampaign).toBe(visits);
+
+    const biz = await call("GET", `/businesses/${loc.json.businessId}`, { as: "organizer", org });
+    expect(biz.json.stats.verifiedVisits30d).toBe(visits);
+    expect(biz.json.stats.locations).toBe(1); // was always 0 before the subquery fix
+    const published = await count(
+      `select count(distinct c.id) as n from public.campaign_locations cl
+         join public.campaigns c on c.id = cl.campaign_id
+        where cl.location_id = $1 and c.lifecycle = 'published'
+          and (c.ends_at is null or c.ends_at > now())`,
+    );
+    expect(biz.json.stats.activeCampaigns).toBe(published);
+    const listed = await call("GET", "/businesses", { as: "organizer", org });
+    expect(listed.json.items[0].stats).toEqual(biz.json.stats);
+  });
+});
+
+describe("campaign links", () => {
+  it("lists the campaign's QR codes and the rewards that depend on it", async () => {
+    const { rows } = await admin.query(
+      `select q.campaign_id as id, count(*)::int as n from public.qr_codes q
+        where q.organization_id = $1 and q.campaign_id is not null
+        group by 1 order by 2 desc limit 1`,
+      [org],
+    );
+    const campaignId = rows[0].id as string;
+    const reward = await admin.query(
+      `insert into public.rewards (organization_id, name, type, points_cost, status, eligibility)
+       values ($1, 'Joiner gift', 'physical_gift', 0, 'active',
+               jsonb_build_object('match', 'all', 'rules',
+                 jsonb_build_array(jsonb_build_object('type', 'campaign_joined', 'refId', $2::text))))
+       returning id`,
+      [org, campaignId],
+    );
+
+    const res = await call("GET", `/campaigns/${campaignId}/links`, { as: "organizer", org });
+    expect(res.status).toBe(200);
+    expect(res.json.qrCodes).toHaveLength(rows[0].n);
+    expect(res.json.qrCodes[0]).toEqual({
+      id: expect.any(String),
+      name: expect.any(String),
+      type: expect.any(String),
+      status: expect.any(String),
+      scans: expect.any(Number),
+    });
+    expect(res.json.rewards).toContainEqual({
+      id: reward.rows[0].id,
+      name: "Joiner gift",
+      status: "active",
+      via: "eligibility",
+    });
+    expect(res.json).toMatchObject({ hunts: [], coupons: [] });
+
+    // Without analytics or QR permissions, scan counts are hidden rather than shown as 0.
+    const sponsor = await call("GET", `/campaigns/${campaignId}/links`, { as: "sponsor", org });
+    if (sponsor.status === 200) {
+      for (const q of sponsor.json.qrCodes) expect(q.scans).toBeNull();
+    } else {
+      expect(sponsor.status).toBe(403);
+    }
+    // Outsiders can't tell the organisation exists.
+    const rival = await call("GET", `/campaigns/${campaignId}/links`, { as: "rival", org });
+    expect(rival.status).toBe(404);
   });
 });

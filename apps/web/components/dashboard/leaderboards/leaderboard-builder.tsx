@@ -199,17 +199,29 @@ function Builder({ board }: { board: Leaderboard | null }) {
                 >
                   {(["hunt", "challenges", "loyalty"] as const).map((k) => {
                     const S = SOURCE[k];
+                    // The API ranks loyalty points today; hunt and challenge boards come with
+                    // those modules.
+                    const unavailable = !demo && k !== "loyalty";
                     return (
                       <label
                         key={k}
-                        className="flex cursor-pointer items-start gap-2 rounded-md border p-3 text-sm has-data-checked:border-primary has-data-checked:bg-primary/5 has-data-disabled:cursor-default"
+                        className="flex cursor-pointer items-start gap-2 rounded-md border p-3 text-sm has-data-checked:border-primary has-data-checked:bg-primary/5 has-data-disabled:cursor-default has-data-disabled:opacity-60"
                       >
-                        <RadioGroupItem value={k} aria-label={S.label} className="mt-0.5" />
+                        <RadioGroupItem
+                          value={k}
+                          aria-label={S.label}
+                          className="mt-0.5"
+                          disabled={unavailable}
+                        />
                         <span>
                           <span className="flex items-center gap-1 font-medium">
                             <S.icon className="size-3.5" /> {S.label}
                           </span>
-                          <span className="block text-xs text-muted-foreground">{S.help}</span>
+                          <span className="block text-xs text-muted-foreground">
+                            {unavailable
+                              ? `Available once ${k === "hunt" ? "treasure hunts" : "challenges"} are live.`
+                              : S.help}
+                          </span>
                         </span>
                       </label>
                     );

@@ -35,6 +35,11 @@ export const envSchema = z.object({
   CONSUMER_CONCURRENCY: int(1, 50, 5),
   /** Scheduled roll-up of today's and yesterday's aggregates (QR scans have no events). */
   STATS_REFRESH_MS: int(10_000, 86_400_000, 300_000),
+  /** When loyalty points expire (cron, UTC). Daily at 00:30 by default. */
+  POINTS_EXPIRY_CRON: z
+    .string()
+    .regex(/^\S+( \S+){4,5}$/, "Must be a cron pattern")
+    .default("30 0 * * *"),
   /** How often due flow timers (delays, check-in deadlines) are fired. */
   FLOW_TIMER_MS: int(1000, 3_600_000, 15_000),
   FLOW_TIMER_BATCH: int(1, 500, 100),
@@ -88,6 +93,20 @@ export const envSchema = z.object({
   WEBHOOK_BATCH: int(1, 100, 20),
   WEBHOOK_TIMEOUT_MS: int(1000, 30_000, 10_000),
   SHUTDOWN_TIMEOUT_MS: int(1000, 120_000, 25_000),
+
+  /**
+   * Integration webhooks (signed deliveries to organisations' endpoints): how often the sender
+   * looks for due deliveries when it is idle, and how many it leases at once. Each POST uses
+   * WEBHOOK_TIMEOUT_MS, like flow webhook requests.
+   */
+  WEBHOOK_SENDER_INTERVAL_MS: int(100, 60_000, 1000),
+  WEBHOOK_BATCH_SIZE: int(1, 100, 20),
+  /** How long a leased delivery stays hidden from other senders; must exceed the timeout. */
+  WEBHOOK_LEASE_SECONDS: int(15, 600, 60),
+  /** Attempts per delivery before it is marked failed (tests are tried once). */
+  WEBHOOK_MAX_ATTEMPTS: int(1, 20, 6),
+  /** Settled deliveries older than this are deleted daily. */
+  WEBHOOK_RETENTION_DAYS: int(1, 365, 30),
 });
 
 export type Env = z.output<typeof envSchema>;

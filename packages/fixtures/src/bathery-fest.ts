@@ -34,6 +34,16 @@ export interface SeedResult {
   created: boolean;
 }
 
+/**
+ * What the sample is, for apps that offer it. The festival is sample data only: the product
+ * itself never names it, so it reads the name and summary from here.
+ */
+export const SAMPLE_FESTIVAL = {
+  name: "Bathery Fest 2027",
+  slug: "bathery-fest-2027",
+  summary: "six stalls, a digital passport campaign and three rewards",
+} as const;
+
 const TIMEZONE = "Asia/Kolkata";
 const ADDRESS = "Fest grounds, Sultan Bathery, Wayanad, Kerala";
 
@@ -104,8 +114,8 @@ export async function seedBatheryFest(
   call: ApiCall,
   options: SeedOptions = {},
 ): Promise<SeedResult> {
-  const slug = options.slug ?? "bathery-fest-2027";
-  const name = options.name ?? "Bathery Fest 2027";
+  const slug = options.slug ?? SAMPLE_FESTIVAL.slug;
+  const name = options.name ?? SAMPLE_FESTIVAL.name;
   const startsOn = options.startsOn ?? todayInIndia();
   const endsOn = addDays(startsOn, (options.days ?? 10) - 1);
   const log = options.onProgress ?? (() => {});

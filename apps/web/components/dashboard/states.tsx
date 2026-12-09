@@ -26,14 +26,18 @@ export function StatePanel({
   actions,
   className,
   tone = "default",
+  heading = "p",
 }: {
   icon: ReactNode;
   title: string;
+  /** "h1" when the panel replaces the whole page, so the page still has a main heading. */
+  heading?: "h1" | "h2" | "p";
   children?: ReactNode;
   actions?: ReactNode;
   className?: string;
   tone?: "default" | "danger";
 }) {
+  const Heading = heading;
   return (
     <div
       className={cn(
@@ -50,7 +54,7 @@ export function StatePanel({
         {icon}
       </div>
       <div className="max-w-md space-y-1">
-        <p className="text-sm font-medium">{title}</p>
+        <Heading className="text-sm font-medium">{title}</Heading>
         {children ? <div className="text-sm text-muted-foreground">{children}</div> : null}
       </div>
       {actions ? (
@@ -176,9 +180,14 @@ export function QueryErrorState({
   );
 }
 
-export function PermissionDenied({ className }: { className?: string }) {
+export function PermissionDenied({ className, page }: { className?: string; page?: boolean }) {
   return (
-    <StatePanel icon={<Lock />} title="You don't have access to this" className={className}>
+    <StatePanel
+      icon={<Lock />}
+      title="You don't have access to this"
+      className={className}
+      heading={page ? "h1" : "p"}
+    >
       Ask an organisation owner or admin to grant you the right role.
     </StatePanel>
   );

@@ -38,7 +38,7 @@ export const CAMPAIGN_TYPES: CampaignTypeInfo[] = [
     description:
       "Customers visit checkpoints across participating businesses, verify each visit and earn points towards rewards.",
     requires: ["Checkpoints", "Verification method", "Points per checkpoint", "Rewards"],
-    engineLive: false,
+    engineLive: true,
     milestone: "M4",
   },
   {
@@ -47,8 +47,8 @@ export const CAMPAIGN_TYPES: CampaignTypeInfo[] = [
     icon: ScanLine,
     objective: "Acquire new customers",
     description: "Scan a QR code in store for an instant chance to win a reward.",
-    requires: ["QR code", "Win odds", "Reward inventory"],
-    engineLive: false,
+    requires: ["Prizes and chances", "Verified visit per play", "Reward stock"],
+    engineLive: true,
     milestone: "M5",
   },
   {
@@ -59,7 +59,7 @@ export const CAMPAIGN_TYPES: CampaignTypeInfo[] = [
     description:
       "Collect a stamp at each verified visit and unlock a reward when the passport is full.",
     requires: ["Locations", "Stamps to complete", "Completion reward"],
-    engineLive: false,
+    engineLive: true,
     milestone: "M4",
   },
   {
@@ -68,9 +68,9 @@ export const CAMPAIGN_TYPES: CampaignTypeInfo[] = [
     icon: Dices,
     objective: "Lift sales",
     description:
-      "A spin wheel with configurable prizes and odds, gated by a verified purchase or visit.",
-    requires: ["Prize table", "Odds", "Eligibility rule"],
-    engineLive: false,
+      "A spin wheel with configurable prizes and odds; each verified visit earns a spin.",
+    requires: ["Prizes and chances", "Verified visit per play", "Reward stock"],
+    engineLive: true,
     milestone: "Later",
   },
   {
@@ -78,9 +78,9 @@ export const CAMPAIGN_TYPES: CampaignTypeInfo[] = [
     label: "Loyalty Rewards",
     icon: Gift,
     objective: "Drive repeat visits",
-    description: "Earn points on every verified visit or purchase and redeem them for rewards.",
+    description: "Earn points on every verified visit and redeem them for rewards.",
     requires: ["Points rules", "Reward catalogue"],
-    engineLive: false,
+    engineLive: true,
     milestone: "M5",
   },
   {
@@ -140,8 +140,8 @@ export const CAMPAIGN_TYPES: CampaignTypeInfo[] = [
     icon: ClipboardList,
     objective: "Lift sales",
     description: "Issue single-use coupons and track redemptions at the counter.",
-    requires: ["Discount", "Coupon limits", "Redemption locations"],
-    engineLive: false,
+    requires: ["A coupon linked to the campaign", "Coupon limits", "Redemption locations"],
+    engineLive: true,
     milestone: "M5",
   },
 ];

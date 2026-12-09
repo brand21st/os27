@@ -57,7 +57,7 @@ function Verifier({
 
   if (found)
     return (
-      <p className="flex items-center gap-2 text-sm font-medium text-emerald-700">
+      <p className="flex items-center gap-2 text-sm font-medium text-emerald-700 dark:text-emerald-400">
         <CheckCircle2 className="size-5" /> You found this one.
       </p>
     );
@@ -181,7 +181,7 @@ function ScanView({ g, me }: { g: PlayCampaign; me: PlayerState }) {
                   c.id === picked
                     ? "border-primary bg-primary text-primary-foreground"
                     : "bg-background",
-                  done && c.id !== picked && "text-emerald-700 line-through",
+                  done && c.id !== picked && "text-emerald-700 line-through dark:text-emerald-400",
                 )}
               >
                 {c.number}. {c.name}

@@ -134,7 +134,7 @@ export function OverviewPage() {
         }
       />
 
-      {demo && <OnboardingChecklist completed={4} />}
+      <OnboardingChecklist />
 
       {error && !data ? (
         <QueryErrorState

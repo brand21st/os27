@@ -21,13 +21,13 @@ import {
 } from "./demo-intelligence";
 
 /*
- * Proposed API (Later):
+ * API (M6):
  *   GET  /intelligence/summary?businessId          GET /intelligence/growth-plan
  *   GET  /intelligence/recommendations             POST /intelligence/recommendations/:id/decision
  *   POST /intelligence/ask { question, businessId } GET /intelligence/answers
  *   POST /intelligence/answers/:id/proposal        (creates a pending recommendation)
  * Answers are computed from aggregates the caller may read (analytics.read). Deciding on a
- * recommendation needs intelligence.approve; publishing a campaign still needs campaigns.publish.
+ * recommendation needs campaigns.manage; it runs nothing until a campaign is published.
  */
 
 const delay = <T>(v: T, ms = 350) => new Promise<T>((r) => setTimeout(() => r(v), ms));

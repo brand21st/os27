@@ -74,6 +74,13 @@ const CONDITION_ITEMS = (Object.keys(CONDITIONS) as EligibilityCondition[]).map(
   value: c,
   label: CONDITIONS[c].label,
 }));
+/** Conditions the server's rule engine evaluates today; the others need purchases, hunts or tiers. */
+const LIVE_CONDITIONS = new Set<EligibilityCondition>([
+  "points_balance",
+  "verified_visits",
+  "unique_businesses",
+  "campaign_joined",
+]);
 const TIER_ITEMS = LOYALTY_TIERS.map((t) => ({
   value: t,
   label: `${t[0].toUpperCase()}${t.slice(1)}`,
@@ -548,7 +555,13 @@ function RewardForm({ reward }: { reward: Reward | null }) {
                               setValue(`rules.${i}.refId`, "");
                               setValue(`rules.${i}.min`, 1);
                             }}
-                            items={CONDITION_ITEMS}
+                            items={
+                              demo
+                                ? CONDITION_ITEMS
+                                : CONDITION_ITEMS.filter(
+                                    (c) => LIVE_CONDITIONS.has(c.value) || c.value === field.value,
+                                  )
+                            }
                             className="h-9 w-56"
                           />
                         )}

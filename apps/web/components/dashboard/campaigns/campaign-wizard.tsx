@@ -2,21 +2,13 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Controller, useForm, useWatch, type FieldPath } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Construction,
-  Gift,
-  MapPin,
-  Rocket,
-  Save,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Construction, MapPin, Rocket, Save } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -30,6 +22,7 @@ import {
 } from "@/components/ui/select";
 import { CAMPAIGN_TYPES, CAMPAIGN_TYPE_BY_ID } from "@/lib/dashboard/campaign-types";
 import { useCanWrite } from "@/lib/dashboard/capabilities";
+import { FieldError } from "../network/shared";
 import {
   CAMPAIGN_OBJECTIVES,
   CampaignConfig,
@@ -58,6 +51,13 @@ const STEPS: { title: string; fields: Field[] }[] = [
   { title: "Review & publish", fields: [] },
 ];
 
+/** Types that need setup outside the wizard before they can go live. */
+const SETUP_FIRST: Record<string, string> = {
+  scan_and_win: "add prizes on its Setup tab",
+  spin_and_win: "add prizes on its Setup tab",
+  coupon: "link a coupon to it from Coupons",
+};
+
 const VERIFICATION = [
   { value: "merchant_confirm", label: "Merchant confirms on their device" },
   { value: "rotating_qr", label: "Rotating checkpoint code (60–120 s)" },
@@ -79,15 +79,6 @@ const AUDIENCE = [
     disabled: true,
   },
 ] as const;
-
-function FieldError({ message }: { message?: string }) {
-  if (!message) return null;
-  return (
-    <p role="alert" className="text-xs text-destructive">
-      {message}
-    </p>
-  );
-}
 
 function ChoiceCard({
   selected,
@@ -136,10 +127,12 @@ function ChoiceCard({
   );
 }
 
+/** `YYYY-MM-DD` in the user's own timezone (toISOString would give the UTC day). */
 function today(offset = 0) {
   const d = new Date();
   d.setDate(d.getDate() + offset);
-  return d.toISOString().slice(0, 10);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 function configFromSummary(c: CampaignDetail): CampaignConfigInput {
@@ -208,8 +201,20 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
   const errors = formState.errors;
   const last = step === STEPS.length - 1;
 
+  const panelRef = useRef<HTMLDivElement>(null);
   const next = async () => {
     const ok = await trigger(STEPS[step].fields, { shouldFocus: true });
+    // Choice cards have no ref for react-hook-form to focus, so move focus to the step's first
+    // invalid field or choice, otherwise it stays on Continue and the error is easy to miss.
+    if (!ok) {
+      const panel = panelRef.current;
+      if (panel && !panel.contains(document.activeElement))
+        panel
+          .querySelector<HTMLElement>(
+            '[aria-invalid="true"], [role="radio"][aria-checked="true"], [role="radio"]:not([disabled])',
+          )
+          ?.focus();
+    }
     const type = form.getValues("type");
     if (ok && step === 1 && type && !usableType(CAMPAIGN_TYPE_BY_ID[type])) {
       form.setError("type", {
@@ -320,7 +325,7 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
             <h2 className="text-base font-semibold">{STEPS[step].title}</h2>
           </div>
 
-          <div className="space-y-4 p-5">
+          <div ref={panelRef} className="space-y-4 p-5">
             {step === 0 && (
               <Controller
                 control={control}
@@ -518,7 +523,19 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
             )}
 
             {step === 4 &&
-              (demo ? (
+              (options.loading ? (
+                <Skeleton className="h-32" />
+              ) : options.failed.locations ? (
+                <StatePanel
+                  icon={<MapPin />}
+                  title="Couldn’t load your locations"
+                  actions={
+                    <Button type="button" size="sm" variant="outline" onClick={options.retry}>
+                      Try again
+                    </Button>
+                  }
+                />
+              ) : options.locations.length > 0 ? (
                 <Controller
                   control={control}
                   name="locationIds"
@@ -561,9 +578,21 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
                   )}
                 />
               ) : (
-                <StatePanel icon={<MapPin />} title="No locations to choose from">
-                  Locations come from the businesses module (M3). Add your first location there once
-                  it ships.
+                <StatePanel
+                  icon={<MapPin />}
+                  title="No active locations yet"
+                  actions={
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      nativeButton={false}
+                      render={<Link href="/dashboard/locations" />}
+                    >
+                      Add a location
+                    </Button>
+                  }
+                >
+                  Customers take part at a location. Add one, then come back to this step.
                 </StatePanel>
               ))}
 
@@ -594,10 +623,20 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
                         <legend className="mb-2 text-sm font-medium">
                           Rewards offered in this campaign
                         </legend>
-                        {!demo ? (
-                          <StatePanel icon={<Gift />} title="No rewards to choose from">
-                            Rewards come from the rewards API (M5).
-                          </StatePanel>
+                        {rewards.isPending ? (
+                          <Skeleton className="h-20" />
+                        ) : rewards.error ? (
+                          <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                            Couldn’t load your rewards.
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => rewards.refetch()}
+                            >
+                              Try again
+                            </Button>
+                          </p>
                         ) : list.length === 0 ? (
                           <p className="text-sm text-muted-foreground">
                             No active rewards.{" "}
@@ -780,7 +819,12 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
                 {save.isPending ? "Saving…" : `Save as version ${campaign.configVersion + 1}`}
               </Button>
             ) : last ? (
-              <div className="flex gap-2">
+              <div className="flex items-center gap-2">
+                {!demo && SETUP_FIRST[values.type ?? ""] && (
+                  <span className="text-xs text-muted-foreground">
+                    Save a draft, then {SETUP_FIRST[values.type ?? ""]} before publishing.
+                  </span>
+                )}
                 <Button
                   type="button"
                   variant="outline"
@@ -791,7 +835,7 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
                 </Button>
                 <Button
                   type="button"
-                  disabled={!can.allowed || pending}
+                  disabled={!can.allowed || pending || (!demo && !!SETUP_FIRST[values.type ?? ""])}
                   onClick={() => submit(true)}
                 >
                   <Rocket /> Schedule campaign

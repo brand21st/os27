@@ -41,10 +41,11 @@ export function TierBadge({ loyalty }: { loyalty: CustomerSummary["loyalty"] }) 
     <span
       className={cn(
         "inline-flex rounded border px-1.5 py-0.5 text-xs font-medium",
-        TIER[loyalty.tierId],
+        loyalty.tierId ? TIER[loyalty.tierId] : "border-border text-muted-foreground",
       )}
     >
-      {loyalty.tierName}
+      {/* Without a loyalty programme there are points but no tiers. */}
+      {loyalty.tierName ?? "Member"}
     </span>
   );
 }

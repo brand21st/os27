@@ -113,19 +113,51 @@ const demoRun = <R>(fn: () => R) => {
   }
 };
 
+/** The API's body: one role, plus the business for business roles. */
+function inviteBody(input: InviteParsed) {
+  return input.scope === "business"
+    ? { email: input.email, role: input.businessRole, businessId: input.businessId }
+    : { email: input.email, role: input.orgRole, businessId: null };
+}
+
+/**
+ * Invitation emails need SMTP, which isn't set up yet, so the API returns the accept link once.
+ * The toast keeps it on screen with a copy button; it is not shown again.
+ */
 export function useInvite() {
-  return useTeamMutation(
-    (input: InviteParsed, { demo, orgId, you }) =>
-      demo
-        ? demoRun(() => inviteDemo(orgId, input, you))
-        : apiFetch<TeamInvite>("/invitations", {
+  const mode = useMode();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: InviteParsed): Promise<TeamInvite & { acceptUrl?: string }> =>
+      mode.demo
+        ? demoRun(() => inviteDemo(mode.orgId, input, mode.you))
+        : apiFetch("/invitations", {
             method: "POST",
-            body: JSON.stringify(input),
+            body: JSON.stringify(inviteBody(input)),
             headers: { "Idempotency-Key": crypto.randomUUID() },
           }),
-    (i) => `Invite sent to ${i.email}`,
-    "Couldn’t send the invite",
-  );
+    onSuccess: (i) => {
+      qc.invalidateQueries({ queryKey: ["team"] });
+      qc.invalidateQueries({ queryKey: ["audit-log"] });
+      if (mode.demo) return toast.success(`Invite sent to ${i.email}`, DEMO_NOTE);
+      const url = i.acceptUrl;
+      if (!url) return toast.success(`Invite created for ${i.email}`);
+      toast.success(`Invite created for ${i.email}`, {
+        description: "Emails aren’t switched on yet. Copy the link and send it yourself.",
+        duration: Infinity,
+        closeButton: true,
+        action: {
+          label: "Copy link",
+          onClick: () =>
+            void navigator.clipboard
+              .writeText(url)
+              .then(() => toast.success("Invite link copied"))
+              .catch(() => toast.error("Couldn’t copy", { description: url })),
+        },
+      });
+    },
+    onError: (e) => toast.error("Couldn’t send the invite", { description: e.message }),
+  });
 }
 
 export function useResendInvite() {
@@ -146,8 +178,8 @@ export function useRevokeInvite() {
     (invite: TeamInvite, { demo, orgId }) =>
       demo
         ? demoRun(() => revokeDemoInvite(orgId, invite.id))
-        : apiFetch<TeamInvite>(`/invitations/${encodeURIComponent(invite.id)}`, {
-            method: "DELETE",
+        : apiFetch<TeamInvite>(`/invitations/${encodeURIComponent(invite.id)}/revoke`, {
+            method: "POST",
           }),
     (_r, i) => `Invite to ${i.email} revoked`,
     "Couldn’t revoke the invite",

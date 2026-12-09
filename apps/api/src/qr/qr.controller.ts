@@ -13,6 +13,7 @@ import {
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiExcludeEndpoint, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { ApiKeyScope } from "../auth/api-keys.js";
 import type { AuthUser, RequestMeta, TenantAccess } from "../auth/auth.types.js";
 import {
   CurrentUser,
@@ -44,6 +45,7 @@ export class QrCodesController {
   constructor(private readonly qr: QrService) {}
 
   @Get()
+  @ApiKeyScope("qr:read")
   @ApiOperation({ summary: "QR codes (QrCodeSummary). Stats need analytics.read or qr.manage." })
   list(
     @CurrentUser() user: AuthUser,
@@ -54,11 +56,13 @@ export class QrCodesController {
   }
 
   @Get(":id")
+  @ApiKeyScope("qr:read")
   get(@CurrentUser() user: AuthUser, @Tenant() tenant: TenantAccess, @UuidParam("id") id: string) {
     return this.qr.get(user, tenant, id);
   }
 
   @Get(":id/analytics")
+  @ApiKeyScope("qr:read")
   @ApiOperation({ summary: "Daily scans, unique visitors and verified visits." })
   analytics(
     @CurrentUser() user: AuthUser,

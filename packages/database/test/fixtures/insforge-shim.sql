@@ -56,3 +56,51 @@ as $$ insert into realtime.messages (event_name, channel_name, payload)
 grant usage on schema realtime to project_admin, anon, authenticated;
 grant select, insert on realtime.channels to project_admin;
 grant execute on function realtime.publish(text, text, jsonb) to project_admin;
+
+-- Payments (InsForge's managed Razorpay integration). In InsForge these tables belong to the
+-- platform, yet project migrations may add triggers, row-level security and policies to them,
+-- so here project_admin owns them. Only the columns Engage OS reads are reproduced.
+create schema payments authorization project_admin;
+create table payments.razorpay_plans (
+  id uuid primary key default gen_random_uuid(),
+  environment text not null,
+  plan_id text not null,
+  item_id text,
+  period text,
+  interval integer,
+  amount bigint,
+  unit_amount bigint,
+  currency text,
+  active boolean not null default true,
+  unique (environment, plan_id)
+);
+create table payments.razorpay_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  environment text not null,
+  subscription_id text not null,
+  plan_id text not null,
+  subject_type text,
+  subject_id text,
+  status text,
+  current_start timestamptz,
+  current_end timestamptz,
+  notes jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now(),
+  unique (environment, subscription_id)
+);
+create table payments.webhook_events (
+  id uuid primary key default gen_random_uuid(),
+  provider text not null,
+  environment text not null,
+  event_type text not null,
+  provider_event_id text,
+  processing_status text not null default 'pending',
+  payload jsonb not null,
+  received_at timestamptz not null default now(),
+  processed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table payments.razorpay_plans owner to project_admin;
+alter table payments.razorpay_subscriptions owner to project_admin;
+alter table payments.webhook_events owner to project_admin;

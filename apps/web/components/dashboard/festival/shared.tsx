@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { Compass } from "lucide-react";
 import type { FestivalMetricKey, FestivalProfile } from "@/lib/dashboard/contracts";
 import { formatDate } from "@/lib/dashboard/format";
+import { ALL_MODULES } from "@/lib/dashboard/modules";
 import { cn } from "@/lib/utils";
 import { FilterSelect } from "../rewards/shared";
 import { DemoBadge, PermissionDenied, StatePanel } from "../states";
@@ -36,11 +37,14 @@ export const METRIC_LABEL: Record<FestivalMetricKey, { label: string; help: stri
 
 export const PERIOD_LABEL = { "30d": "Last 30 days", edition: "This edition", now: "Right now" };
 
-/** Sidebar hiding isn't security: the page checks too, and the API checks festival.read. */
+/** The permission the festival module declares; the demo viewer is granted module permissions. */
+const FESTIVAL_PERMISSION = ALL_MODULES.find((m) => m.id === "festival")!.permission;
+
+/** Sidebar hiding isn't security: the page checks too, and the API enforces permissions itself. */
 export function FestivalGate({ children }: { children: React.ReactNode }) {
   const { viewer } = useWorkspace();
-  if (viewer.permissions && !viewer.permissions.includes("festival.read"))
-    return <PermissionDenied className="py-16" />;
+  if (viewer.permissions && !viewer.permissions.includes(FESTIVAL_PERMISSION))
+    return <PermissionDenied page className="py-16" />;
   if (viewer.orgType !== "festival")
     return (
       <StatePanel

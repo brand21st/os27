@@ -64,6 +64,8 @@ export default async function setup(project: TestProject) {
     password: "postgres",
     port,
     persistent: false,
+    // Match InsForge (UTF8). On Windows initdb otherwise picks the code page, e.g. WIN1252.
+    initdbFlags: ["--encoding=UTF8", "--locale=C"],
     onLog: () => {},
   });
   await server.initialise();

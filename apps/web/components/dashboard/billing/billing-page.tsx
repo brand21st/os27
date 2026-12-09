@@ -29,10 +29,10 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import {
   useBilling,
+  useCancelSubscription,
+  useChangePlan,
   usePlans,
   useSaveBillingDetails,
-  useSetCancel,
-  useChangePlan,
 } from "@/lib/dashboard/billing-queries";
 import { useCanWrite } from "@/lib/dashboard/capabilities";
 import {
@@ -43,7 +43,6 @@ import {
   type UsageMetric,
 } from "@/lib/dashboard/contracts";
 import { USAGE_LABEL } from "@/lib/dashboard/demo-billing";
-import { DEMO_NOW } from "@/lib/dashboard/demo-rewards";
 import { formatDate, formatNumber } from "@/lib/dashboard/format";
 import { cn } from "@/lib/utils";
 import { FieldError } from "../network/shared";
@@ -51,11 +50,11 @@ import { Panel } from "../overview/panels";
 import { DemoBadge, PageHeader, QueryErrorState } from "../states";
 import { useWorkspace } from "../workspace-context";
 import {
-  PROVIDER_NOTE,
+  RAZORPAY_NOTE,
   SubscriptionBadge,
-  isCardExpired,
   formatMoney,
   intervalLabel,
+  isRunning,
   perInterval,
   planName,
 } from "./shared";
@@ -99,22 +98,29 @@ function Banner({
   );
 }
 
-function Banners({
-  b,
-  plans,
-  locked,
-  now,
-}: {
-  b: BillingOverview;
-  plans?: Plan[];
-  locked?: string;
-  now: number;
-}) {
+function Banners({ b, plans, locked }: { b: BillingOverview; plans?: Plan[]; locked?: string }) {
   const change = useChangePlan();
-  const cancel = useSetCancel();
   const open = b.invoices.find((i) => i.status === "open");
+  const keep =
+    b.plan && b.interval
+      ? () => change.mutate({ plan: b.plan!, interval: b.interval! })
+      : undefined;
   return (
     <>
+      {!b.ready && b.setupNote && (
+        <Banner tone="amber" icon={Info}>
+          <p className="font-medium">Billing isn’t open yet.</p>
+          <p className="text-muted-foreground">{b.setupNote}</p>
+        </Banner>
+      )}
+      {b.environment === "test" && b.ready && (
+        <Banner tone="blue" icon={Info}>
+          <p className="font-medium">Razorpay test mode.</p>
+          <p className="text-muted-foreground">
+            Payments here use Razorpay’s test cards and UPI ids. No real money moves.
+          </p>
+        </Banner>
+      )}
       {b.status === "past_due" && (
         <Banner tone="red" icon={AlertTriangle}>
           <p className="font-medium">The last payment didn’t go through.</p>
@@ -122,32 +128,39 @@ function Banners({
             {open
               ? `Invoice ${open.number} for ${formatMoney(open.total, open.currency)} is unpaid. `
               : ""}
-            {b.paymentMethod
-              ? `The ${b.paymentMethod.brand} card ending ${b.paymentMethod.last4} ${isCardExpired(b.paymentMethod, now) ? "has expired" : "was declined"}. `
-              : ""}
-            Update the card to retry the payment. Plan changes are paused until then.
+            Razorpay retries the charge automatically. Plan changes wait until it’s paid.
           </p>
         </Banner>
       )}
-      {b.cancelAtPeriodEnd && (
+      {b.status === "activating" && (
+        <Banner tone="blue" icon={CalendarClock}>
+          <p className="font-medium">Your subscription is starting.</p>
+          <p className="text-muted-foreground">
+            It turns active as soon as Razorpay confirms the first payment.
+          </p>
+        </Banner>
+      )}
+      {b.cancelAtPeriodEnd && b.currentPeriodEnd && (
         <Banner
           tone="amber"
           icon={CalendarClock}
           action={
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!!locked || cancel.isPending}
-              onClick={() => cancel.mutate(false)}
-            >
-              Keep subscription
-            </Button>
+            keep && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!!locked || !b.ready || change.isPending}
+                onClick={keep}
+              >
+                Keep subscription
+              </Button>
+            )
           }
         >
           <p className="font-medium">Your subscription ends on {formatDate(b.currentPeriodEnd)}.</p>
           <p className="text-muted-foreground">
-            Everything keeps working until then. After that, campaigns stop accepting scans and the
-            dashboard becomes read-only.
+            Everything keeps working until then. Keeping it starts a new Razorpay subscription from
+            that date, which you authorise in Checkout; nothing is charged before then.
           </p>
         </Banner>
       )}
@@ -156,21 +169,26 @@ function Banners({
           tone="blue"
           icon={CalendarClock}
           action={
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!!locked || change.isPending}
-              onClick={() => change.mutate({ plan: b.plan, interval: b.interval })}
-            >
-              Keep current plan
-            </Button>
+            keep && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!!locked || !b.ready || change.isPending}
+                onClick={keep}
+              >
+                Keep current plan
+              </Button>
+            )
           }
         >
           <p className="font-medium">
             Switching to {planName(plans, b.scheduledChange.plan)},{" "}
             {intervalLabel(b.scheduledChange.interval)} on {formatDate(b.scheduledChange.at)}.
           </p>
-          <p className="text-muted-foreground">You keep {planName(plans, b.plan)} until then.</p>
+          <p className="text-muted-foreground">
+            You keep {planName(plans, b.plan)} until then. Keeping it means authorising it again
+            in Razorpay Checkout.
+          </p>
         </Banner>
       )}
     </>
@@ -188,16 +206,17 @@ function CancelDialog({
   open: boolean;
   onOpenChange: (v: boolean) => void;
 }) {
-  const cancel = useSetCancel();
+  const cancel = useCancelSubscription();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Cancel the subscription?</DialogTitle>
           <DialogDescription>
-            It stays active until {formatDate(b.currentPeriodEnd)} and won’t renew. You can change
-            your mind any time before then. Customer data is kept; nothing is deleted.
-            {b.scheduledChange ? " The scheduled plan change will be dropped." : ""}
+            It stays active until {b.currentPeriodEnd ? formatDate(b.currentPeriodEnd) : "the end of the period"}{" "}
+            and won’t renew. Razorpay can’t undo a cancellation; to carry on afterwards you’d
+            subscribe again. Customer data is kept; nothing is deleted.
+            {b.scheduledChange ? " The scheduled plan switch is dropped too." : ""}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
@@ -205,7 +224,7 @@ function CancelDialog({
           <Button
             variant="destructive"
             disabled={cancel.isPending}
-            onClick={() => cancel.mutate(true, { onSuccess: () => onOpenChange(false) })}
+            onClick={() => cancel.mutate(undefined, { onSuccess: () => onOpenChange(false) })}
           >
             Cancel at period end
           </Button>
@@ -217,40 +236,51 @@ function CancelDialog({
 
 function PlanPanel({ b, plan, locked }: { b: BillingOverview; plan?: Plan; locked?: string }) {
   const [confirm, setConfirm] = useState(false);
-  const price = plan?.price[b.interval];
+  const price = plan && b.interval ? plan.price[b.interval] : null;
+  const subscribed = b.status !== "none" && b.status !== "cancelled";
   return (
     <Panel title="Current plan" action={<SubscriptionBadge b={b} />}>
       <div className="space-y-4">
-        <div>
-          <p className="text-lg font-semibold">{plan?.name ?? b.plan}</p>
-          {price !== undefined && (
-            <p className="text-sm text-muted-foreground">
-              {formatMoney(price, plan?.currency)}
-              {perInterval(b.interval)} + 18% GST, billed {intervalLabel(b.interval)}
-            </p>
-          )}
-        </div>
-        <dl className="grid grid-cols-2 gap-3 text-sm">
+        {subscribed || b.status === "cancelled" ? (
           <div>
-            <dt className="text-xs text-muted-foreground">Period started</dt>
-            <dd>{formatDate(b.currentPeriodStart)}</dd>
+            <p className="text-lg font-semibold">{plan?.name ?? planName(undefined, b.plan)}</p>
+            {price !== null && b.interval && (
+              <p className="text-sm text-muted-foreground">
+                {formatMoney(price, plan?.currency)}
+                {perInterval(b.interval)}, billed {intervalLabel(b.interval)} by Razorpay
+              </p>
+            )}
           </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">
-              {b.cancelAtPeriodEnd ? "Ends" : "Renews"}
-            </dt>
-            <dd>{formatDate(b.currentPeriodEnd)}</dd>
-          </div>
-        </dl>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            You’re not subscribed to a plan yet.
+          </p>
+        )}
+        {(b.currentPeriodStart || b.currentPeriodEnd) && (
+          <dl className="grid grid-cols-2 gap-3 text-sm">
+            <div>
+              <dt className="text-xs text-muted-foreground">
+                {b.status === "activating" ? "Starts" : "Period started"}
+              </dt>
+              <dd>{b.currentPeriodStart ? formatDate(b.currentPeriodStart) : "—"}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted-foreground">
+                {b.cancelAtPeriodEnd || b.status === "cancelled" ? "Ends" : "Renews"}
+              </dt>
+              <dd>{b.currentPeriodEnd ? formatDate(b.currentPeriodEnd) : "—"}</dd>
+            </div>
+          </dl>
+        )}
         <div className="flex flex-wrap gap-2">
           <Button size="sm" nativeButton={false} render={<Link href="/dashboard/billing/plans" />}>
-            Compare plans
+            {subscribed ? "Compare plans" : "Choose a plan"}
           </Button>
-          {!b.cancelAtPeriodEnd && b.status !== "cancelled" && (
+          {isRunning(b) && !(b.cancelAtPeriodEnd && !b.scheduledChange) && (
             <Button
               size="sm"
               variant="outline"
-              disabled={!!locked}
+              disabled={!!locked || !b.ready}
               onClick={() => setConfirm(true)}
             >
               Cancel subscription
@@ -267,7 +297,7 @@ function PlanPanel({ b, plan, locked }: { b: BillingOverview; plan?: Plan; locke
 function UsagePanel({ b, plan }: { b: BillingOverview; plan?: Plan }) {
   const keys = Object.keys(USAGE_LABEL) as UsageMetric[];
   return (
-    <Panel title="Usage this period" className="lg:col-span-2">
+    <Panel title="Usage" className="lg:col-span-2">
       <ul className="grid gap-4 sm:grid-cols-2">
         {keys.map((k) => {
           const used = b.usage[k];
@@ -287,7 +317,7 @@ function UsagePanel({ b, plan }: { b: BillingOverview; plan?: Plan }) {
                 <span>{USAGE_LABEL[k]}</span>
                 <span className="tabular-nums text-muted-foreground">
                   {formatNumber(used)}{" "}
-                  {limit === null ? "· unlimited" : `of ${formatNumber(limit)}`}
+                  {!plan ? "" : limit === null ? "· unlimited" : `of ${formatNumber(limit)}`}
                 </span>
               </div>
               <div
@@ -305,9 +335,7 @@ function UsagePanel({ b, plan }: { b: BillingOverview; plan?: Plan }) {
               </div>
               {limit !== null && pct >= 80 && (
                 <p className="text-xs text-muted-foreground">
-                  {pct >= 100
-                    ? "At the limit. New ones are blocked until you upgrade or free some up."
-                    : "Close to the limit."}
+                  {pct >= 100 ? "Over the plan’s limit." : "Close to the plan’s limit."}
                 </p>
               )}
             </li>
@@ -315,16 +343,15 @@ function UsagePanel({ b, plan }: { b: BillingOverview; plan?: Plan }) {
         })}
       </ul>
       <p className="mt-4 text-xs text-muted-foreground">
-        Counted by the API from live records. Limits are checked when something is created, never by
-        hiding buttons.
+        Counted live from your records. Limits aren’t enforced yet: going over doesn’t block
+        anything.
       </p>
     </Panel>
   );
 }
 
-function PaymentPanel({ b, demo, now }: { b: BillingOverview; demo: boolean; now: number }) {
+function PaymentPanel({ b }: { b: BillingOverview }) {
   const pm = b.paymentMethod;
-  const expired = isCardExpired(pm, now);
   return (
     <Panel title="Payment method">
       <div className="space-y-3">
@@ -334,29 +361,18 @@ function PaymentPanel({ b, demo, now }: { b: BillingOverview; demo: boolean; now
               <CreditCard className="size-4" />
             </span>
             <div className="text-sm">
-              <p className="font-medium">
-                {pm.brand} ending {pm.last4}
-              </p>
-              <p
-                className={cn(
-                  "text-xs",
-                  expired ? "text-red-700 dark:text-red-300" : "text-muted-foreground",
-                )}
-              >
-                {expired ? "Expired" : "Expires"} {String(pm.expMonth).padStart(2, "0")}/
-                {pm.expYear}
-              </p>
+              <p className="font-medium">{pm.label}</p>
+              <p className="text-xs text-muted-foreground">Used for the last charge</p>
             </div>
           </div>
         ) : (
-          <p className="text-sm text-muted-foreground">No card on file.</p>
+          <p className="text-sm text-muted-foreground">
+            Nothing on file yet. You choose how to pay in Razorpay Checkout when you subscribe.
+          </p>
         )}
-        <Button size="sm" variant="outline" disabled>
-          <ExternalLink /> {pm ? "Update card" : "Add a card"}
-        </Button>
         <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
           <Lock className="mt-0.5 size-3 shrink-0" />
-          {demo ? PROVIDER_NOTE : "Available once billing ships (Later)."}
+          {RAZORPAY_NOTE}
         </p>
       </div>
     </Panel>
@@ -372,10 +388,10 @@ function DetailsForm({ b, locked }: { b: BillingOverview; locked?: string }) {
   >({
     resolver: zodResolver(BillingDetailsInput),
     defaultValues: {
-      legalName: b.details.legalName,
-      email: b.details.email,
-      taxId: b.details.taxId ?? "",
-      address: b.details.address,
+      legalName: b.details?.legalName ?? "",
+      email: b.details?.email ?? "",
+      taxId: b.details?.taxId ?? "",
+      address: b.details?.address ?? "",
     },
     mode: "onTouched",
   });
@@ -386,7 +402,8 @@ function DetailsForm({ b, locked }: { b: BillingOverview; locked?: string }) {
         noValidate
         onSubmit={handleSubmit((v) =>
           save.mutate(v, {
-            onSuccess: (r) => reset({ ...r.details, taxId: r.details.taxId ?? "" }),
+            onSuccess: (r) =>
+              r.details && reset({ ...r.details, taxId: r.details.taxId ?? "" }),
           }),
         )}
         className="grid gap-4 sm:grid-cols-2"
@@ -397,7 +414,7 @@ function DetailsForm({ b, locked }: { b: BillingOverview; locked?: string }) {
           <FieldError message={errors.legalName?.message} />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="bill-email">Invoice email</Label>
+          <Label htmlFor="bill-email">Billing email</Label>
           <Input
             id="bill-email"
             type="email"
@@ -416,9 +433,7 @@ function DetailsForm({ b, locked }: { b: BillingOverview; locked?: string }) {
             aria-invalid={!!errors.taxId}
           />
           <FieldError message={errors.taxId?.message} />
-          <p className="text-xs text-muted-foreground">
-            Printed on invoices so you can claim input tax credit.
-          </p>
+          <p className="text-xs text-muted-foreground">Kept with your billing records.</p>
         </div>
         <div className="space-y-1.5 sm:row-span-2">
           <Label htmlFor="bill-address">Billing address</Label>
@@ -449,7 +464,9 @@ function DetailsForm({ b, locked }: { b: BillingOverview; locked?: string }) {
               Discard changes
             </Button>
           )}
-          <span className="text-xs text-muted-foreground">Applies to the next invoice.</span>
+          <span className="text-xs text-muted-foreground">
+            The name and email prefill Razorpay Checkout.
+          </span>
         </div>
       </form>
     </Panel>
@@ -470,9 +487,12 @@ function Invoices({ b, demo }: { b: BillingOverview; demo: boolean }) {
                 <TableHead>Issued</TableHead>
                 <TableHead>Period</TableHead>
                 <TableHead className="text-right">Before tax</TableHead>
-                <TableHead className="text-right">GST</TableHead>
+                <TableHead className="text-right">Tax</TableHead>
                 <TableHead className="text-right">Total</TableHead>
-                <TableHead className="pr-4">Status</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="pr-4">
+                  <span className="sr-only">Open</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -486,7 +506,9 @@ function Invoices({ b, demo }: { b: BillingOverview; demo: boolean }) {
                     {formatDate(i.issuedAt)}
                   </TableCell>
                   <TableCell className="text-sm whitespace-nowrap text-muted-foreground">
-                    {formatDate(i.periodStart)} – {formatDate(i.periodEnd)}
+                    {i.periodStart && i.periodEnd
+                      ? `${formatDate(i.periodStart)} – ${formatDate(i.periodEnd)}`
+                      : "—"}
                   </TableCell>
                   <TableCell className="text-right text-sm tabular-nums">
                     {formatMoney(i.subtotal, i.currency)}
@@ -497,8 +519,20 @@ function Invoices({ b, demo }: { b: BillingOverview; demo: boolean }) {
                   <TableCell className="text-right text-sm font-medium tabular-nums">
                     {formatMoney(i.total, i.currency)}
                   </TableCell>
-                  <TableCell className={cn("pr-4 text-sm font-medium", INVOICE_STATUS[i.status])}>
+                  <TableCell className={cn("text-sm font-medium", INVOICE_STATUS[i.status])}>
                     {INVOICE_LABEL[i.status]}
+                  </TableCell>
+                  <TableCell className="pr-4 text-right">
+                    {i.url && (
+                      <a
+                        href={i.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                      >
+                        View <ExternalLink className="size-3" />
+                      </a>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}
@@ -509,8 +543,8 @@ function Invoices({ b, demo }: { b: BillingOverview; demo: boolean }) {
       <p className="mt-8 flex items-start gap-1.5 text-xs text-muted-foreground">
         <Lock className="mt-0.5 size-3 shrink-0" />
         {demo
-          ? "PDF invoices are issued by the payment provider and open on their page once billing goes live. Demo invoices are examples."
-          : "PDF invoices open on the payment provider’s page once billing ships (Later)."}
+          ? "Demo invoices are examples. Live invoices come from Razorpay and open on its page."
+          : "Invoices come from Razorpay and open on its page."}
       </p>
     </Panel>
   );
@@ -519,14 +553,16 @@ function Invoices({ b, demo }: { b: BillingOverview; demo: boolean }) {
 /* ---------- Page ---------- */
 
 export function BillingPage() {
-  const { demo } = useWorkspace();
-  const [clock] = useState(() => Date.now());
-  const now = demo ? DEMO_NOW : clock;
+  const { demo, permissions } = useWorkspace();
   const can = useCanWrite("billing");
   const { data: b, error, isPending, refetch } = useBilling();
   const plans = usePlans();
   const plan = plans.data?.find((p) => p.id === b?.plan);
-  const locked = can.allowed ? undefined : can.reason;
+  const locked = !can.allowed
+    ? can.reason
+    : !demo && !permissions.has("billing.manage")
+      ? "Only organisation owners can change billing."
+      : undefined;
 
   return (
     <div className="space-y-5">
@@ -537,7 +573,8 @@ export function BillingPage() {
       {demo && (
         <p className="flex items-start gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/5 p-2 text-xs">
           <Info className="mt-0.5 size-3.5 shrink-0" />
-          Example plans and prices for the demo, not Engage OS pricing. No card is charged.
+          Example plans and prices for the demo, not Engage OS pricing. Razorpay never opens and
+          nothing is charged.
         </p>
       )}
 
@@ -556,11 +593,11 @@ export function BillingPage() {
         />
       ) : (
         <>
-          <Banners b={b} plans={plans.data} locked={locked} now={now} />
+          <Banners b={demo ? { ...b, environment: null } : b} plans={plans.data} locked={locked} />
           <div className="grid items-start gap-3 lg:grid-cols-3">
             <PlanPanel b={b} plan={plan} locked={locked} />
             <UsagePanel b={b} plan={plan} />
-            <PaymentPanel b={b} demo={demo} now={now} />
+            <PaymentPanel b={b} />
             <DetailsForm key={JSON.stringify(b.details)} b={b} locked={locked} />
             <Invoices b={b} demo={demo} />
           </div>
@@ -568,8 +605,8 @@ export function BillingPage() {
       )}
       <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
         <Lock className="mt-0.5 size-3.5 shrink-0" />
-        Only organisation owners can change the plan or billing details (proposed billing.manage
-        permission, checked by the API). Admins can view this page.
+        Only organisation owners can change the plan or billing details (billing.manage, checked by
+        the API and the database). Admins can view this page.
       </p>
     </div>
   );

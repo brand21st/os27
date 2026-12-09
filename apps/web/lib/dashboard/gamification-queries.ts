@@ -25,12 +25,13 @@ import {
 export type { AchievementAction };
 
 /*
- * Proposed API (Later):
+ * API (served):
  *   GET /gamification/overview      GET|PUT /gamification/settings   (levels, XP rules, daily cap)
  *   GET /achievements   POST /achievements   PATCH /achievements/:id
  *   POST /achievements/:id/retire | /restore      DELETE /achievements/:id (never earned)
- * XP and badges are awarded only by the API, in the same transaction as the verified activity
- * that earned them. XP never goes down; changing levels re-levels people from their XP.
+ * XP and badges are awarded only by the database, in the same transaction as the verified
+ * activity that earned them. XP never goes down; saving the levels re-levels people from their
+ * XP. Hunt and contest sources stay at 0 until those modules record play.
  */
 
 const delay = <T>(v: T, ms = 300) => new Promise<T>((r) => setTimeout(() => r(v), ms));
@@ -43,8 +44,15 @@ function useMode() {
 }
 
 export function settingsToInput(s: GameSettings): GameSettingsInput {
+  // Nothing saved yet: two empty rows to fill in, so the form starts valid in shape.
+  const levels = s.levels.length
+    ? s.levels.map((l) => ({ id: l.id, name: l.name, xp: l.xp, perkId: l.perk?.id ?? "" }))
+    : [
+        { name: "", xp: 0, perkId: "" },
+        { name: "", xp: 100, perkId: "" },
+      ];
   return {
-    levels: s.levels.map((l) => ({ id: l.id, name: l.name, xp: l.xp, perkId: l.perk?.id ?? "" })),
+    levels,
     xp: { ...s.xp },
     dailyCap: s.dailyCap === null ? "" : String(s.dailyCap),
   };

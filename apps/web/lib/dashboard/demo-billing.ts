@@ -1,9 +1,11 @@
 /*
  * Demo billing per demo organisation. Plans and prices are examples for the demo, not real
- * pricing; live mode reads them from GET /billing/plans. Usage is counted from the other demo
- * stores, so it matches what the rest of the dashboard shows.
+ * pricing; live mode reads them from GET /billing/plans, priced from Razorpay. Usage is counted
+ * from the other demo stores, so it matches what the rest of the dashboard shows. Demo mode
+ * never opens Razorpay Checkout.
  */
 import type {
+  BillingChangeResult,
   BillingDetailsParsed,
   BillingInterval,
   BillingOverview,
@@ -23,7 +25,7 @@ import { demoQrSnapshot } from "./qr-queries";
 const DAY = 86_400_000;
 const iso = (t: number) => new Date(t).toISOString();
 
-export const DEMO_PLANS: Plan[] = [
+export const DEMO_PLANS: (Plan & { price: Record<BillingInterval, number> })[] = [
   {
     id: "starter",
     name: "Starter",
@@ -93,8 +95,8 @@ function invoices(prefix: string, plan: PlanId, count: number, periodStart: numb
   const p = planById(plan);
   return Array.from({ length: count }, (_, i) => {
     const start = periodStart - (i + 1) * 30 * DAY;
-    const subtotal = p.price.month;
-    const tax = Math.round(subtotal * 0.18);
+    const total = p.price.month;
+    const tax = Math.round((total * 18) / 118);
     return {
       id: `${prefix}-inv-${count - i}`,
       number: `EOS-${prefix.toUpperCase()}-${String(1000 + count - i)}`,
@@ -102,20 +104,24 @@ function invoices(prefix: string, plan: PlanId, count: number, periodStart: numb
       periodStart: iso(start),
       periodEnd: iso(start + 30 * DAY),
       description: `${p.name} plan, monthly`,
-      subtotal,
+      subtotal: total - tax,
       tax,
-      total: subtotal + tax,
+      total,
       currency: p.currency,
       status: "paid" as const,
+      url: null,
     };
   });
 }
+
+const base = { ready: true, setupNote: null, environment: "test" as const };
 
 function seed(): Record<string, State> {
   const festStart = DEMO_NOW - 18 * DAY;
   const retailStart = DEMO_NOW - 27 * DAY;
   return {
     "demo-festival": {
+      ...base,
       plan: "growth",
       interval: "month",
       status: "active",
@@ -123,7 +129,7 @@ function seed(): Record<string, State> {
       currentPeriodEnd: iso(festStart + 30 * DAY),
       cancelAtPeriodEnd: false,
       scheduledChange: null,
-      paymentMethod: { brand: "Visa", last4: "4242", expMonth: 8, expYear: 2028 },
+      paymentMethod: { label: "Visa •••• 4242" },
       details: {
         legalName: "Demo Town Festival Committee",
         email: "accounts@festival.demo.invalid",
@@ -133,6 +139,7 @@ function seed(): Record<string, State> {
       invoices: invoices("fest", "growth", 8, festStart + 30 * DAY),
     },
     "demo-retail": {
+      ...base,
       plan: "starter",
       interval: "month",
       status: "past_due",
@@ -140,14 +147,14 @@ function seed(): Record<string, State> {
       currentPeriodEnd: iso(retailStart + 30 * DAY),
       cancelAtPeriodEnd: false,
       scheduledChange: null,
-      paymentMethod: { brand: "Mastercard", last4: "4444", expMonth: 11, expYear: 2026 },
+      paymentMethod: { label: "Mastercard •••• 4444" },
       details: {
         legalName: "Demo Retail Private Limited",
         email: "finance@retail.demo.invalid",
         taxId: null,
         address: "12 Main Street, Demo Town, Kerala 673592, India",
       },
-      // The latest charge failed because the card on file has expired.
+      // The latest charge failed; Razorpay is retrying it.
       invoices: invoices("rtl", "starter", 9, retailStart + 30 * DAY).map((inv, i) =>
         i === 0 ? { ...inv, status: "open" as const } : inv,
       ),
@@ -168,100 +175,77 @@ export function demoBilling(orgId: string): BillingOverview {
 const money = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
 /** Limits the current usage would break on `plan`, as readable lines. */
-export function overLimits(u: BillingOverview["usage"], plan: PlanId) {
-  const p = planById(plan);
+export function overLimits(u: BillingOverview["usage"], plan: Plan) {
   return (Object.keys(USAGE_LABEL) as UsageMetric[])
-    .filter((k) => p.limits[k] !== null && u[k] > p.limits[k]!)
+    .filter((k) => plan.limits[k] !== null && u[k] > plan.limits[k]!)
     .map(
       (k) =>
-        `${USAGE_LABEL[k]}: ${u[k].toLocaleString("en-IN")} in use, ${p.name} allows ${p.limits[k]!.toLocaleString("en-IN")}`,
+        `${USAGE_LABEL[k]}: ${u[k].toLocaleString("en-IN")} in use, ${plan.name} allows ${plan.limits[k]!.toLocaleString("en-IN")}`,
     );
 }
 
+const result = (orgId: string): BillingChangeResult => ({
+  billing: demoBilling(orgId),
+  checkout: null,
+});
+
 /**
- * Upgrades apply now and are charged straight away, less credit for unused time. Downgrades and switching
- * to monthly wait for the end of the paid period, so nothing already paid for is taken away.
+ * Same rules as the API: every switch starts when the paid period ends, so nothing already paid
+ * for is lost. Choosing the current plan drops a scheduled switch, or keeps a cancelled
+ * subscription going after it ends.
  */
-export function changeDemoPlan(orgId: string, plan: PlanId, interval: BillingInterval) {
+export function changeDemoPlan(
+  orgId: string,
+  plan: PlanId,
+  interval: BillingInterval,
+): BillingChangeResult {
   const s = state(orgId);
   if (s.status === "past_due")
-    throw new Error("The last payment failed. Update the card and pay the open invoice first.");
+    throw new Error("The last payment didn’t go through. Plan changes wait until it’s paid.");
+  const p = planById(plan);
+  const label = `${p.name}, ${interval === "month" ? "monthly" : "yearly"}`;
   if (plan === s.plan && interval === s.interval) {
+    if (!s.scheduledChange && !s.cancelAtPeriodEnd)
+      throw new Error(`You’re already on ${label}.`);
     if (s.scheduledChange) {
-      s.scheduledChange = null;
       recordDemoAudit(orgId, {
         action: "billing.change_cancelled",
         category: "billing",
-        summary: "Kept the current plan and cancelled the scheduled change",
+        summary: "Kept the current plan and dropped the scheduled switch",
       });
     }
-    return demoBilling(orgId);
-  }
-  const blocked = overLimits(usage(orgId), plan);
-  if (blocked.length) throw new Error(`Reduce usage first. ${blocked.join(". ")}.`);
-  const p = planById(plan);
-  const label = `${p.name}, ${interval === "month" ? "monthly" : "yearly"}`;
-  const immediate = isUpgrade(s.plan, plan) || (plan === s.plan && interval === "year");
-  if (immediate) {
-    // Charge now: the new price for the rest of the period (or a fresh yearly period), less
-    // credit for the unused part of the old plan.
-    const start = Date.parse(s.currentPeriodStart);
-    const end = Date.parse(s.currentPeriodEnd);
-    const left = Math.max(0, (end - DEMO_NOW) / (end - start));
-    const credit = planById(s.plan).price[s.interval] * left;
-    const newPeriod = interval !== s.interval;
-    if (newPeriod) {
-      s.currentPeriodStart = iso(DEMO_NOW);
-      s.currentPeriodEnd = iso(DEMO_NOW + 365 * DAY);
+    if (s.cancelAtPeriodEnd) {
+      recordDemoAudit(orgId, {
+        action: "billing.renewed",
+        category: "billing",
+        summary: `Kept the subscription going on ${label} after the current period`,
+      });
     }
-    const subtotal = Math.max(0, Math.round(p.price[interval] * (newPeriod ? 1 : left) - credit));
-    const tax = Math.round(subtotal * 0.18);
-    const last = s.invoices[0]?.number ?? "EOS-DEMO-1000";
-    const seq = Number(last.split("-").at(-1)) + 1;
-    s.invoices.unshift({
-      id: `inv-${orgId}-${seq}`,
-      number: `${last.split("-").slice(0, -1).join("-")}-${seq}`,
-      issuedAt: iso(DEMO_NOW),
-      periodStart: iso(DEMO_NOW),
-      periodEnd: s.currentPeriodEnd,
-      description: `${p.name} plan, ${interval === "month" ? "monthly" : "yearly"}, less unused time`,
-      subtotal,
-      tax,
-      total: subtotal + tax,
-      currency: p.currency,
-      status: "paid",
-    });
-    s.plan = plan;
-    s.interval = interval;
     s.scheduledChange = null;
     s.cancelAtPeriodEnd = false;
-    recordDemoAudit(orgId, {
-      action: "billing.plan_changed",
-      category: "billing",
-      summary: `Changed the plan to ${label} (${money(p.price[interval])} before tax)`,
-    });
-  } else {
-    s.scheduledChange = { plan, interval, at: s.currentPeriodEnd };
-    recordDemoAudit(orgId, {
-      action: "billing.change_scheduled",
-      category: "billing",
-      summary: `Scheduled a switch to ${label} at the end of the billing period`,
-    });
+    return result(orgId);
   }
-  return demoBilling(orgId);
+  if (s.scheduledChange?.plan === plan && s.scheduledChange.interval === interval)
+    throw new Error("That change is already scheduled.");
+  s.scheduledChange = { plan, interval, at: s.currentPeriodEnd ?? iso(DEMO_NOW) };
+  s.cancelAtPeriodEnd = false;
+  recordDemoAudit(orgId, {
+    action: "billing.change_scheduled",
+    category: "billing",
+    summary: `Scheduled a switch to ${label} (${money(p.price[interval])}) at the end of the billing period`,
+  });
+  return result(orgId);
 }
 
-export function setDemoCancel(orgId: string, cancel: boolean) {
+export function cancelDemoSubscription(orgId: string) {
   const s = state(orgId);
-  if (s.cancelAtPeriodEnd === cancel) return demoBilling(orgId);
-  s.cancelAtPeriodEnd = cancel;
-  if (cancel) s.scheduledChange = null;
+  if (s.cancelAtPeriodEnd && !s.scheduledChange) return demoBilling(orgId);
+  s.cancelAtPeriodEnd = true;
+  s.scheduledChange = null;
   recordDemoAudit(orgId, {
-    action: cancel ? "billing.cancel_scheduled" : "billing.resumed",
+    action: "billing.cancel_scheduled",
     category: "billing",
-    summary: cancel
-      ? "Set the subscription to end at the close of the billing period"
-      : "Kept the subscription running",
+    summary: "Set the subscription to end at the close of the billing period",
   });
   return demoBilling(orgId);
 }
