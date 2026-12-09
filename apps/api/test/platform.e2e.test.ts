@@ -231,7 +231,7 @@ describe("businesses", () => {
       slug: "malabar-bakery",
       status: "active",
       contact: { phone: "+91 98470 12345", email: "hello@malabar.test", website: null },
-      stats: { locations: 0, activeCampaigns: 0, verifiedVisits30d: null },
+      stats: { locations: 0, activeCampaigns: 0, verifiedVisits30d: 0 },
     });
     bakery = res.json.id;
   });
@@ -506,7 +506,7 @@ describe("members", () => {
     const byEmail = Object.fromEntries(
       members.json.items.map((m: { email: string }) => [m.email, m]),
     );
-    expect(byEmail["owner@platform.test"]).toMatchObject({ role: "org_owner", name: "owner" });
+    expect(byEmail["owner@platform.test"]).toMatchObject({ orgRole: "org_owner", name: "owner" });
     adminMemberId = byEmail["admin@platform.test"].id;
     ownerMemberId = byEmail["owner@platform.test"].id;
   });
@@ -521,16 +521,26 @@ describe("members", () => {
     const promote = await call("PATCH", `/members/${adminMemberId}`, {
       as: "admin",
       org: orgA,
-      body: { role: "org_owner" },
+      body: { orgRole: "org_owner" },
     });
     expect(promote.status).toBe(403);
     expect(promote.json.error.message).toMatch(/Only an organization owner/);
   });
 
   it("keeps at least one owner", async () => {
-    const res = await call("DELETE", `/members/${ownerMemberId}`, { as: "owner", org: orgA });
+    const res = await call("PATCH", `/members/${ownerMemberId}`, {
+      as: "owner",
+      org: orgA,
+      body: { orgRole: "org_admin" },
+    });
     expect(res.status).toBe(409);
     expect(res.json.error.message).toMatch(/at least one active owner/);
+  });
+
+  it("doesn't let you remove yourself", async () => {
+    const res = await call("DELETE", `/members/${ownerMemberId}`, { as: "owner", org: orgA });
+    expect(res.status).toBe(409);
+    expect(res.json.error.code).toBe("CANNOT_REMOVE_SELF");
   });
 
   it("hides the roster from business staff", async () => {

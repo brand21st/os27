@@ -226,7 +226,7 @@ function Detail({ s }: { s: Sponsor }) {
                       {!PLACEMENT[p.kind].measurable ? (
                         "Not measurable"
                       ) : p.impressions === null ? (
-                        "Not running yet"
+                        "Not counted yet"
                       ) : (
                         <>
                           <span className="block text-sm font-medium text-foreground tabular-nums">

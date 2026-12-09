@@ -54,6 +54,13 @@ const EVENTS: Record<EarningEvent, { label: string; help: string; unit: string }
   },
 };
 
+/** Earning rules the API pays out when it doesn't list them (older responses, no programme yet). */
+const LIVE_EVENTS: EarningEvent[] = ["verified_visit", "campaign_joined"];
+
+const UNAVAILABLE: Partial<Record<EarningEvent, string>> = {
+  verified_purchase: "Not available yet: purchases aren’t recorded.",
+};
+
 const DEFAULTS: LoyaltyProgram = {
   name: "Loyalty programme",
   qualifyBy: "lifetime",
@@ -141,9 +148,15 @@ function Benefits({
 function ProgramForm({ program, isNew }: { program: LoyaltyProgram; isNew: boolean }) {
   const save = useSaveLoyalty();
   const can = useCanWrite("loyalty");
+  const { demo } = useWorkspace();
+  // Live mode only offers the rules the server can pay out; the rest stay visible but off.
+  const available = (e: EarningEvent) =>
+    demo || (program.availableEvents ?? LIVE_EVENTS).includes(e);
+  const initial = programToInput(program);
+  initial.rules = initial.rules.map((r) => (available(r.event) ? r : { ...r, enabled: false }));
   const form = useForm<LoyaltyInput, unknown, LoyaltyInputParsed>({
     resolver: zodResolver(LoyaltyInput),
-    defaultValues: programToInput(program),
+    defaultValues: initial,
     mode: "onTouched",
   });
   const { control, register, handleSubmit, formState, reset } = form;
@@ -274,7 +287,8 @@ function ProgramForm({ program, isNew }: { program: LoyaltyProgram; isNew: boole
         <ul className="divide-y">
           {program.rules.map((r, i) => {
             const meta = EVENTS[r.event];
-            const on = rules?.[i]?.enabled;
+            const offered = available(r.event);
+            const on = offered && rules?.[i]?.enabled;
             const capped = rules?.[i]?.capped;
             const err = errors.rules?.[i];
             return (
@@ -287,6 +301,7 @@ function ProgramForm({ program, isNew }: { program: LoyaltyProgram; isNew: boole
                       <Switch
                         checked={field.value}
                         onCheckedChange={field.onChange}
+                        disabled={!offered}
                         aria-label={`Award points for ${meta.label.toLowerCase()}`}
                         className="mt-0.5"
                       />
@@ -294,7 +309,9 @@ function ProgramForm({ program, isNew }: { program: LoyaltyProgram; isNew: boole
                   />
                   <div>
                     <p className="text-sm font-medium">{meta.label}</p>
-                    <p className="text-xs text-muted-foreground">{meta.help}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {offered ? meta.help : (UNAVAILABLE[r.event] ?? "Not available yet.")}
+                    </p>
                   </div>
                 </div>
                 <div className={cn("flex flex-wrap items-start gap-3", !on && "opacity-50")}>
@@ -414,8 +431,8 @@ function ProgramForm({ program, isNew }: { program: LoyaltyProgram; isNew: boole
                   <span>
                     <span className="block font-medium">Points expire</span>
                     <span className="block text-xs text-muted-foreground">
-                      Unspent points expire after a period with no activity. Customers are told 30
-                      days before. Each expiry is a ledger entry.
+                      Unspent points expire after a period with no earning or spending. A daily job
+                      checks; each expiry is a ledger entry. Tiers are not affected.
                     </span>
                   </span>
                   <Switch checked={field.value} onCheckedChange={field.onChange} />

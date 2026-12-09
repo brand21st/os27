@@ -314,7 +314,7 @@ function Builder({ challenge }: { challenge: Challenge | null }) {
           {kind === "quiz" && (
             <Section
               title="Questions"
-              description="Players see the questions and answers in a shuffled order. The right answers never leave the server."
+              description="Players get three tries per period. The right answers never leave the server."
             >
               <ol className="space-y-3">
                 {questions.fields.map((f, i) => (
@@ -417,7 +417,7 @@ function Builder({ challenge }: { challenge: Challenge | null }) {
           {kind === "secret_code" && (
             <Section
               title="Secret code"
-              description="Put the code somewhere people have to go to find it. Codes aren’t case-sensitive."
+              description="Put the code somewhere people have to go to find it. Codes aren’t case-sensitive, and each person gets five wrong guesses a day."
             >
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">

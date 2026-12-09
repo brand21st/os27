@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Gift, MapPin, ScanLine, UserCheck, X } from "lucide-react";
+import { Check, Gift, MapPin, ScanLine, TicketPercent, UserCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -22,8 +22,10 @@ import {
   useCheckIn,
   useCounterActivity,
   useDecideVisit,
+  useLookupCoupon,
   useLookupMember,
   useLookupPickup,
+  useRedeemCoupon,
   useRedeemPickup,
   useVisitQueue,
 } from "@/lib/dashboard/counter-queries";
@@ -32,6 +34,7 @@ import { formatDate } from "@/lib/dashboard/format";
 import { useLocations } from "@/lib/dashboard/network-queries";
 import { cn } from "@/lib/utils";
 import { Pick, timeFmt } from "../automations/shared";
+import { discountText } from "../coupons/shared";
 import { EmptyState, QueryErrorState, StatePanel } from "../states";
 import { DemoBadge } from "../states";
 import { useWorkspace } from "../workspace-context";
@@ -40,6 +43,7 @@ const TABS = [
   { id: "visits", label: "Visit verification", icon: ScanLine },
   { id: "check-in", label: "Customer check-in", icon: UserCheck },
   { id: "pickup", label: "Reward redemption", icon: Gift },
+  { id: "coupon", label: "Coupons", icon: TicketPercent },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
@@ -54,7 +58,7 @@ function DemoCodes({
   locationId,
   onPick,
 }: {
-  kind: "pickups" | "members";
+  kind: "pickups" | "members" | "coupons";
   locationId: string;
   onPick: (code: string) => void;
 }) {
@@ -142,7 +146,14 @@ function Visits({ locationId, now }: { locationId: string; now: number }) {
                   size="sm"
                   disabled={!can.allowed || decide.isPending}
                   title={can.reason}
-                  onClick={() => decide.mutate({ id: v.id, decision: "confirmed", reason: null })}
+                  onClick={() =>
+                    decide.mutate({
+                      id: v.id,
+                      customer: v.customer.label,
+                      decision: "confirmed",
+                      reason: null,
+                    })
+                  }
                 >
                   <Check /> Confirm visit
                 </Button>
@@ -179,7 +190,12 @@ function Visits({ locationId, now }: { locationId: string; now: number }) {
                 disabled={reason.trim().length < 3 || decide.isPending}
                 onClick={() =>
                   decide.mutate(
-                    { id: rejecting.id, decision: "rejected", reason: reason.trim() },
+                    {
+                      id: rejecting.id,
+                      customer: rejecting.customer.label,
+                      decision: "rejected",
+                      reason: reason.trim(),
+                    },
                     { onSettled: () => setRejecting(null) },
                   )
                 }
@@ -202,7 +218,9 @@ function CodeForm({
   onSubmit,
   value,
   setValue,
+  maxLength = 12,
 }: {
+  maxLength?: number;
   id: string;
   label: string;
   placeholder: string;
@@ -226,7 +244,7 @@ function CodeForm({
           autoComplete="off"
           autoCapitalize="characters"
           spellCheck={false}
-          maxLength={12}
+          maxLength={maxLength}
           placeholder={placeholder}
           value={value}
           onChange={(e) => setValue(e.target.value.toUpperCase())}
@@ -257,7 +275,7 @@ function CheckIn({ locationId }: { locationId: string }) {
       <CodeForm
         id="member-code"
         label="Member code"
-        placeholder="M-XXXXX"
+        placeholder="M-XXXXXX"
         pending={lookup.isPending}
         value={code}
         setValue={(v) => {
@@ -314,7 +332,9 @@ function CheckIn({ locationId }: { locationId: string }) {
             <Button
               disabled={!can.allowed || checkIn.isPending}
               title={can.reason}
-              onClick={() => checkIn.mutate({ customerId: c.id, locationId })}
+              onClick={() =>
+                checkIn.mutate({ customerId: c.id, memberCode: c.memberCode, locationId })
+              }
             >
               <UserCheck /> {checkIn.isPending ? "Checking in…" : "Check in"}
             </Button>
@@ -422,12 +442,164 @@ function Pickup({ locationId }: { locationId: string }) {
                 disabled={redeem.isPending}
                 onClick={() =>
                   redeem.mutate(
-                    { code: p.code, locationId },
+                    { code: p.code, locationId, reward: p.claim.reward.name },
                     { onSettled: () => setConfirm(false) },
                   )
                 }
               >
                 {redeem.isPending ? "Recording…" : "Confirm handover"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+function Coupon({ locationId }: { locationId: string }) {
+  const can = useCanWrite("counter");
+  const lookup = useLookupCoupon();
+  const redeem = useRedeemCoupon();
+  const [code, setCode] = useState("");
+  const [member, setMember] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const c = lookup.data;
+  const run = (v = code) => {
+    redeem.reset();
+    lookup.mutate({ code: v, locationId });
+  };
+  const memberMissing = !!c?.needsMember && member.trim().length < 4;
+
+  return (
+    <div className="max-w-xl space-y-4">
+      <p className="text-sm text-muted-foreground">
+        Enter the coupon code the customer shows or reads out. Single-use codes work once; shared
+        codes need the customer’s member code.
+      </p>
+      <CodeForm
+        id="coupon-code"
+        label="Coupon code"
+        placeholder="CODE or CODE-XXXXXX"
+        maxLength={32}
+        pending={lookup.isPending}
+        value={code}
+        setValue={(v) => {
+          setCode(v);
+          lookup.reset();
+          redeem.reset();
+        }}
+        onSubmit={() => run()}
+      />
+      <DemoCodes
+        kind="coupons"
+        locationId={locationId}
+        onPick={(v) => {
+          setCode(v);
+          run(v);
+        }}
+      />
+      {lookup.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {lookup.error.message}
+        </p>
+      )}
+      {c && (
+        <div
+          className={cn(
+            "space-y-3 rounded-lg border bg-card p-4",
+            redeem.isSuccess && "border-emerald-500/40 bg-emerald-500/5",
+            !redeem.isSuccess && c.problem && "border-amber-500/40 bg-amber-500/5",
+          )}
+        >
+          <div>
+            <p className="text-lg font-semibold">{c.coupon.name}</p>
+            <p className="text-sm text-muted-foreground">
+              {discountText(c.coupon.discount)}
+              {c.coupon.validUntil && ` · until ${formatDate(c.coupon.validUntil)}`}
+              {c.usesLeft !== null && ` · ${c.usesLeft} uses left`}
+            </p>
+            <p className="font-mono text-xs text-muted-foreground">{c.code}</p>
+          </div>
+          {redeem.isSuccess ? (
+            <p className="flex items-center gap-2 text-sm font-medium text-emerald-700 dark:text-emerald-300">
+              <Check className="size-4" /> Accepted. Take the discount off the bill.
+            </p>
+          ) : c.problem ? (
+            <p role="alert" className="text-sm font-medium text-amber-800 dark:text-amber-200">
+              Don’t take this off the bill. {c.problem}
+            </p>
+          ) : (
+            <>
+              {c.coupon.discount.minSpend !== null && (
+                <p className="text-sm">
+                  Check the bill is at least ₹{c.coupon.discount.minSpend} before you accept it.
+                </p>
+              )}
+              {c.needsMember && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="coupon-member">Customer’s member code</Label>
+                  <Input
+                    id="coupon-member"
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={12}
+                    placeholder="M-XXXXXX"
+                    value={member}
+                    onChange={(e) => setMember(e.target.value.toUpperCase())}
+                    className="max-w-48 font-mono tracking-widest"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    From their member card in the app. Each customer can use this code{" "}
+                    {c.coupon.perCustomer === 1 ? "once" : `${c.coupon.perCustomer} times`}.
+                  </p>
+                </div>
+              )}
+              <Button
+                disabled={!can.allowed || redeem.isPending || memberMissing}
+                title={can.reason}
+                onClick={() => setConfirm(true)}
+              >
+                <TicketPercent /> Accept coupon
+              </Button>
+            </>
+          )}
+          {redeem.error && (
+            <p role="alert" className="text-sm text-destructive">
+              {redeem.error.message}
+            </p>
+          )}
+        </div>
+      )}
+      {confirm && c && (
+        <Dialog open onOpenChange={(o) => !o && setConfirm(false)}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Accept {c.coupon.name}?</DialogTitle>
+              <DialogDescription>
+                {c.coupon.kind === "single_use"
+                  ? "The code is used up once you confirm."
+                  : "This counts as one of the customer’s uses."}{" "}
+                It’s recorded under your name at this location and can’t be undone.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+              <Button
+                disabled={redeem.isPending}
+                onClick={() =>
+                  redeem.mutate(
+                    {
+                      code: c.code,
+                      locationId,
+                      memberCode: c.needsMember ? member.trim() : null,
+                      name: c.coupon.name,
+                    },
+                    { onSettled: () => setConfirm(false) },
+                  )
+                }
+              >
+                {redeem.isPending ? "Recording…" : "Confirm"}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -482,7 +654,7 @@ export function CounterPage() {
             Counter {demo && <DemoBadge />}
           </h1>
           <p className="text-sm text-muted-foreground">
-            Confirm visits, check customers in and hand over rewards.
+            Confirm visits, check customers in, hand over rewards and accept coupons.
           </p>
         </div>
         {list.length > 0 && current && (
@@ -540,8 +712,10 @@ export function CounterPage() {
               <Visits key={current.id} locationId={current.id} now={now} />
             ) : tab === "check-in" ? (
               <CheckIn key={current.id} locationId={current.id} />
-            ) : (
+            ) : tab === "pickup" ? (
               <Pickup key={current.id} locationId={current.id} />
+            ) : (
+              <Coupon key={current.id} locationId={current.id} />
             )}
           </div>
           <Activity locationId={current.id} />

@@ -83,6 +83,9 @@ export function useDeliveries(id: string, enabled = true) {
   const { demo, orgKey, orgId } = useMode();
   return useQuery({
     queryKey: ["webhook-deliveries", orgKey, id],
+    // Live deliveries settle in the worker; keep checking while any is still queued.
+    refetchInterval: (q) =>
+      !demo && q.state.data?.some((d) => d.status === "pending") ? 3000 : false,
     enabled,
     queryFn: () =>
       demo

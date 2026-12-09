@@ -20,6 +20,7 @@ import { and, asc, count, desc, eq, ilike, inArray, notInArray, type SQL, sql } 
 import type { AuthUser, RequestMeta, TenantAccess } from "../auth/auth.types.js";
 import { recordChange } from "../common/changes.js";
 import { DATABASE } from "../database/database.tokens.js";
+import { EnginesService } from "./engines.service.js";
 import type {
   CampaignAction,
   CampaignConfig,
@@ -54,6 +55,25 @@ export interface CampaignDetailView extends CampaignView {
   /** The current configuration has changes that aren't live yet. */
   hasUnpublishedChanges: boolean;
   config: CampaignConfig;
+  /** Every saved configuration version, oldest first. */
+  versions: CampaignVersionView[];
+}
+
+export interface CampaignVersionView {
+  version: number;
+  savedAt: string;
+  /** Display name (or email) of the team member who saved it. */
+  savedBy: string;
+  /** Top-level config sections that differ from the previous version. Empty for version 1. */
+  changed: string[];
+}
+
+/** Top-level config sections whose values differ between two versions. */
+export function changedSections(prev: unknown, next: unknown): string[] {
+  const a = (prev ?? {}) as Record<string, unknown>;
+  const b = (next ?? {}) as Record<string, unknown>;
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])];
+  return keys.filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k])).sort();
 }
 
 export interface CheckpointView {
@@ -68,8 +88,15 @@ export interface CheckpointView {
   verifiedVisits: number;
 }
 
-/** Campaign types and verification methods whose engine ships in M4. */
-const PUBLISHABLE_TYPES = new Set<string>(["treasure_hunt", "digital_passport"]);
+/** Campaign types whose engine is live, and the verification methods that are. */
+const PUBLISHABLE_TYPES = new Set<string>([
+  "treasure_hunt",
+  "digital_passport",
+  "loyalty",
+  "coupon",
+  "scan_and_win",
+  "spin_and_win",
+]);
 const LIVE_VERIFICATION = new Set<string>(["rotating_qr", "merchant_confirm"]);
 
 /** What the dashboard calls the status: lifecycle plus the campaign window. */
@@ -85,9 +112,14 @@ const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 @Injectable()
 export class CampaignsService {
-  constructor(@Inject(DATABASE) private readonly database: DatabaseHandle) {}
+  constructor(
+    @Inject(DATABASE) private readonly database: DatabaseHandle,
+    private readonly engines: EnginesService,
+  ) {}
 
   /* ---------- Campaigns ---------- */
 
@@ -123,6 +155,73 @@ export class CampaignsService {
 
   async get(user: AuthUser, tenant: TenantAccess, id: string): Promise<CampaignDetailView> {
     return this.tx(user, tenant, (tx) => this.detail(tx, tenant, id));
+  }
+
+  /**
+   * What depends on this campaign: its QR codes (including its checkpoints' codes) and the
+   * rewards it offers or that require joining it, and coupons tied to it. Hunts are listed once those
+   * modules exist; until then the lists are empty rather than invented.
+   */
+  async links(user: AuthUser, tenant: TenantAccess, id: string) {
+    return this.tx(user, tenant, async (tx) => {
+      const detail = await this.detail(tx, tenant, id);
+      // Scan counts follow the QR list's rule: analytics or QR permissions only.
+      const withScans =
+        tenant.permissions.has("analytics.read") || tenant.permissions.has("qr.manage");
+      const qr = await tx.execute<{
+        id: string;
+        name: string;
+        type: string;
+        status: string;
+        scans: number;
+      }>(sql`
+        select q.id::text, q.label as name, q.type, q.status,
+               (select count(*)::int from public.qr_scans s
+                 where s.organization_id = q.organization_id and s.qr_code_id = q.id) as scans
+        from public.qr_codes q
+        left join public.checkpoints cp
+          on cp.organization_id = q.organization_id and cp.id = q.checkpoint_id
+        where q.organization_id = ${tenant.organizationId}
+          and (q.campaign_id = ${id} or cp.campaign_id = ${id})
+        order by q.created_at desc`);
+      const configured = (detail.config.rewards?.rewardIds ?? []).filter((r) => UUID.test(r));
+      const rewardRows = await tx.execute<{
+        id: string;
+        name: string;
+        status: string;
+        configured: boolean;
+      }>(sql`
+        select r.id::text, r.name, r.status,
+               r.id = any (${`{${configured.join(",")}}`}::uuid[]) as configured
+        from public.rewards r
+        where r.organization_id = ${tenant.organizationId}
+          and (r.id = any (${`{${configured.join(",")}}`}::uuid[])
+            or exists (
+              select 1 from jsonb_array_elements(r.eligibility -> 'rules') rule
+              where rule ->> 'type' = 'campaign_joined' and rule ->> 'refId' = ${id}))
+        order by r.name`);
+      // Row-level security hides coupons from callers who can't read rewards.
+      const coupons = await tx.execute<{
+        id: string;
+        name: string;
+        code: string;
+        status: string;
+      }>(sql`
+        select c.id, c.name, c.code, c.status from public.coupons c
+        where c.organization_id = ${tenant.organizationId}::uuid and c.campaign_id = ${id}::uuid
+        order by c.created_at desc`);
+      return {
+        hunts: [] as { id: string; name: string; status: string }[],
+        qrCodes: qr.rows.map((q) => ({ ...q, scans: withScans ? q.scans : null })),
+        rewards: rewardRows.rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          status: r.status,
+          via: r.configured ? ("config" as const) : ("eligibility" as const),
+        })),
+        coupons: coupons.rows,
+      };
+    });
   }
 
   async create(user: AuthUser, tenant: TenantAccess, meta: RequestMeta, body: CreateCampaignBody) {
@@ -223,6 +322,7 @@ export class CampaignsService {
   ): Promise<CampaignView> {
     return this.tx(user, tenant, async (tx) => {
       if (action === "publish") {
+        await this.startNowIfScheduled(tx, user, tenant, id);
         await this.publish(tx, user, tenant, meta, id);
         return this.summary(tx, tenant, id);
       }
@@ -436,6 +536,50 @@ export class CampaignsService {
 
   /* ---------- Internals ---------- */
 
+  /**
+   * "Start now" on a scheduled campaign: publishing again with nothing new to publish saves a
+   * version whose start date is today (in the first location's time zone), so the publish that
+   * follows makes it live straight away and the history records the change.
+   */
+  private async startNowIfScheduled(
+    tx: Transaction,
+    user: AuthUser,
+    tenant: TenantAccess,
+    id: string,
+  ) {
+    const current = await this.lock(tx, tenant, id);
+    const upToDate =
+      current.publishedVersion !== null && current.currentVersion === current.publishedVersion;
+    const scheduled = current.startsAt !== null && current.startsAt > new Date();
+    if (current.lifecycle !== "published" || !upToDate || !scheduled) return;
+
+    const [v] = await tx
+      .select({ config: campaignVersions.config })
+      .from(campaignVersions)
+      .where(
+        and(
+          eq(campaignVersions.campaignId, id),
+          eq(campaignVersions.version, current.currentVersion),
+        ),
+      );
+    const config = v!.config as CampaignConfig;
+    const today = await tx.execute<{ today: string }>(sql`
+      select (now() at time zone coalesce(
+        (select l.timezone from public.locations l
+          where l.organization_id = ${tenant.organizationId}::uuid
+            and l.id = ${config.locationIds[0] ?? null}::uuid),
+        'UTC'))::date::text as today`);
+    const version = current.currentVersion + 1;
+    await tx.insert(campaignVersions).values({
+      organizationId: tenant.organizationId,
+      campaignId: id,
+      version,
+      config: { ...config, rules: { ...config.rules, startsAt: today.rows[0]!.today } },
+      createdBy: user.id,
+    });
+    await tx.update(campaigns).set({ currentVersion: version }).where(this.where(tenant, id));
+  }
+
   private async publish(
     tx: Transaction,
     user: AuthUser,
@@ -468,10 +612,9 @@ export class CampaignsService {
     const config = v!.config as CampaignConfig;
 
     if (!PUBLISHABLE_TYPES.has(config.type)) {
-      throw new UnprocessableEntityException(
-        "This campaign type can't go live yet. Treasure hunts and digital passports can.",
-        { errorCode: "CAMPAIGN_TYPE_NOT_AVAILABLE" },
-      );
+      throw new UnprocessableEntityException("This campaign type can't go live yet.", {
+        errorCode: "CAMPAIGN_TYPE_NOT_AVAILABLE",
+      });
     }
     if (!LIVE_VERIFICATION.has(config.rules.verification)) {
       throw new UnprocessableEntityException(
@@ -481,6 +624,7 @@ export class CampaignsService {
     }
     await this.assertLocations(tx, tenant, config.locationIds, true);
     await this.assertRewards(tx, tenant, config.rewards.rewardIds);
+    await this.engines.assertReady(tx, tenant, id, config.type);
     const window = await this.window(tx, tenant, config);
     if (window.endsAt <= new Date()) {
       throw new UnprocessableEntityException("The end date has passed. Choose a later end date.", {
@@ -576,6 +720,7 @@ export class CampaignsService {
       createdBy: user.id,
     });
     await this.syncLocations(tx, tenant, row!.id, config.locationIds);
+    await this.engines.copyPrizes(tx, tenant.organizationId, id, row!.id);
     await recordChange(tx, user, meta, {
       organizationId: tenant.organizationId,
       type: "campaign.duplicated",
@@ -733,22 +878,48 @@ export class CampaignsService {
   ): Promise<CampaignDetailView> {
     const view = await this.summary(tx, tenant, id);
     const campaign = await this.find(tx, tenant, id);
-    const [v] = await tx
-      .select({ config: campaignVersions.config })
+    const rows = await tx
+      .select({
+        version: campaignVersions.version,
+        config: campaignVersions.config,
+        createdAt: campaignVersions.createdAt,
+        createdBy: campaignVersions.createdBy,
+      })
       .from(campaignVersions)
       .where(
         and(
+          eq(campaignVersions.organizationId, tenant.organizationId),
           eq(campaignVersions.campaignId, id),
-          eq(campaignVersions.version, campaign.currentVersion),
         ),
-      );
+      )
+      .orderBy(asc(campaignVersions.version));
+    const current = rows.find((r) => r.version === campaign.currentVersion);
+
+    // Names come from the org directory, which returns nothing without members.read.
+    const names = new Map<string, string>();
+    if (rows.some((r) => r.createdBy)) {
+      const dir = await tx.execute<{
+        user_id: string;
+        email: string | null;
+        display_name: string | null;
+      }>(sql`select user_id::text, email, display_name
+             from public.engage_org_member_directory(${tenant.organizationId}::uuid)`);
+      for (const m of dir.rows) names.set(m.user_id, m.display_name ?? m.email ?? "A team member");
+    }
+
     return {
       ...view,
       lifecycle: campaign.lifecycle,
       publishedVersion: campaign.publishedVersion,
       hasUnpublishedChanges:
         campaign.publishedVersion !== null && campaign.currentVersion > campaign.publishedVersion,
-      config: v!.config as CampaignConfig,
+      config: current!.config as CampaignConfig,
+      versions: rows.map((r, i) => ({
+        version: r.version,
+        savedAt: r.createdAt.toISOString(),
+        savedBy: r.createdBy ? (names.get(r.createdBy) ?? "A team member") : "System",
+        changed: i === 0 ? [] : changedSections(rows[i - 1]!.config, r.config),
+      })),
     };
   }
 

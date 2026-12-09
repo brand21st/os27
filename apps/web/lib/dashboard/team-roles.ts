@@ -29,6 +29,9 @@ const ADMIN = [
   "redemptions.verify",
   "analytics.read",
   "audit.read",
+  "sponsors.read",
+  "sponsors.manage",
+  "integrations.manage",
 ] as const;
 
 export const ROLES: Record<TeamRole, RoleInfo> = {
@@ -63,6 +66,8 @@ export const ROLES: Record<TeamRole, RoleInfo> = {
       "rewards.manage",
       "redemptions.verify",
       "analytics.read",
+      "sponsors.read",
+      "sponsors.manage",
     ],
   },
   sponsor: {
@@ -142,6 +147,17 @@ export const PERMISSION_GROUPS: { label: string; items: { id: string; label: str
       { id: "redemptions.verify", label: "Confirm pickups and coupon uses" },
       { id: "contests.judge", label: "Score contest entries" },
     ],
+  },
+  {
+    label: "Sponsors",
+    items: [
+      { id: "sponsors.read", label: "View sponsors, contracts and reports" },
+      { id: "sponsors.manage", label: "Add sponsors and sell packages" },
+    ],
+  },
+  {
+    label: "Integrations",
+    items: [{ id: "integrations.manage", label: "Manage API keys and webhooks" }],
   },
   {
     label: "Results",

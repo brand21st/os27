@@ -40,7 +40,10 @@ function Answer({ a }: { a: AssistantAnswer }) {
         {a.unanswered ? <CircleHelp className="size-4" /> : <Sparkles className="size-4" />}
       </span>
       <div className="min-w-0 flex-1 space-y-3">
-        <p className="text-xs text-muted-foreground">{a.scope}</p>
+        <p className="text-xs text-muted-foreground">
+          {a.scope}
+          {a.wording === "ai" && " · Worded by AI from the figures below"}
+        </p>
         <div className="space-y-2 text-sm leading-relaxed">
           {a.paragraphs.map((p, i) => (
             <p key={i}>{p}</p>

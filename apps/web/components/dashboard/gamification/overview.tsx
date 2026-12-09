@@ -82,7 +82,11 @@ function Games() {
       href: "/dashboard/treasure-hunts",
       icon: Map,
       label: "Treasure hunts",
-      line: data ? `${data.hunts.active} active of ${data.hunts.total}` : null,
+      line: data
+        ? data.hunts
+          ? `${data.hunts.active} active of ${data.hunts.total}`
+          : "Not live yet"
+        : null,
     },
     {
       href: "/dashboard/challenges",
@@ -94,7 +98,11 @@ function Games() {
       href: "/dashboard/contests",
       icon: Trophy,
       label: "Contests",
-      line: data ? `${data.contests.open} open of ${data.contests.total}` : null,
+      line: data
+        ? data.contests
+          ? `${data.contests.open} open of ${data.contests.total}`
+          : "Not live yet"
+        : null,
     },
     {
       href: "/dashboard/leaderboards",
@@ -210,7 +218,9 @@ export function GamificationOverview() {
             [
               "Checkpoints",
               data
-                ? `${data.checkpoints.physical + data.checkpoints.digital} (${data.checkpoints.digital} online)`
+                ? data.checkpoints
+                  ? `${data.checkpoints.physical + data.checkpoints.digital} (${data.checkpoints.digital} online)`
+                  : "—"
                 : null,
             ],
             ["Live leaderboards", data ? String(data.leaderboards.live) : null],
@@ -249,9 +259,12 @@ export function GamificationOverview() {
           </p>
         </Panel>
       </div>
-      <Panel title="Checkpoints across all hunts">
-        <Checkpoints />
-      </Panel>
+      {/* Hunt checkpoints come with treasure hunts; the overview says when they're recorded. */}
+      {data?.checkpoints !== null && (
+        <Panel title="Checkpoints across all hunts">
+          <Checkpoints />
+        </Panel>
+      )}
     </div>
   );
 }

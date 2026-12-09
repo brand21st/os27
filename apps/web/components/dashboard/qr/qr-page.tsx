@@ -9,6 +9,7 @@ import {
   FileCode2,
   Layers,
   MoreHorizontal,
+  Palette,
   Pencil,
   Plus,
   Power,
@@ -16,6 +17,7 @@ import {
   Printer,
   QrCode,
   Search,
+  TextCursorInput,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -60,6 +62,7 @@ import { DemoBadge, EmptyState, PageHeader, QueryErrorState } from "../states";
 import { useWorkspace } from "../workspace-context";
 import { BulkQrSheet } from "./bulk-form";
 import { EditDestinationDialog } from "./destination-dialog";
+import { RenameQrDialog } from "./rename-dialog";
 import { DisableQrDialog } from "./disable-dialog";
 import { GenerateQrSheet } from "./qr-form";
 import {
@@ -149,6 +152,7 @@ export function QrPage() {
   const [generateOpen, setGenerateOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [editing, setEditing] = useState<QrCodeSummary | null>(null);
+  const [renaming, setRenaming] = useState<QrCodeSummary | null>(null);
   const [disabling, setDisabling] = useState<QrCodeSummary | null>(null);
 
   const { data, error, isPending, isPlaceholderData, refetch } = useQrCodes({
@@ -353,7 +357,7 @@ export function QrPage() {
                   <TableCell>
                     <Link
                       href={`/dashboard/qr/${c.id}`}
-                      className="group flex items-center gap-3 outline-none"
+                      className="group flex items-center gap-3 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                     >
                       <QrImage
                         value={c.shortUrl}
@@ -367,8 +371,16 @@ export function QrPage() {
                         title={`QR code for ${c.label}`}
                       />
                       <span className="min-w-0">
-                        <span className="block max-w-48 truncate font-medium group-hover:underline group-focus-visible:underline">
-                          {c.label}
+                        <span className="flex max-w-48 items-center gap-1 font-medium">
+                          <span className="truncate group-hover:underline group-focus-visible:underline">
+                            {c.label}
+                          </span>
+                          {c.design && (
+                            <Palette
+                              className="size-3.5 shrink-0 text-muted-foreground"
+                              aria-label="Has a visual design"
+                            />
+                          )}
                         </span>
                         <span className="block font-mono text-xs text-muted-foreground">
                           {shortLinkText(c.shortUrl)}
@@ -418,15 +430,21 @@ export function QrPage() {
                         <DropdownMenuItem render={<Link href={`/dashboard/qr/${c.id}`} />}>
                           <BarChart3 /> View analytics
                         </DropdownMenuItem>
+                        <DropdownMenuItem disabled={!can.allowed} onClick={() => setRenaming(c)}>
+                          <TextCursorInput /> Rename / short link
+                        </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => setEditing(c)}>
                           <Pencil /> Edit destination
                         </DropdownMenuItem>
+                        <DropdownMenuItem render={<Link href={`/dashboard/qr/${c.id}/design`} />}>
+                          <Palette /> {c.design ? "Edit design" : "Design in studio"}
+                        </DropdownMenuItem>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onClick={() => qrExport.png(c)}>
-                          <Download /> Download PNG
+                          <Download /> {c.design ? "Download plain PNG" : "Download PNG"}
                         </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => qrExport.svg(c)}>
-                          <FileCode2 /> Download SVG
+                          <FileCode2 /> {c.design ? "Download plain SVG" : "Download SVG"}
                         </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => qrExport.print([c])}>
                           <Printer /> Print
@@ -468,6 +486,7 @@ export function QrPage() {
       />
       <BulkQrSheet open={bulkOpen} onOpenChange={setBulkOpen} />
       <EditDestinationDialog qr={editing} onOpenChange={(o) => !o && setEditing(null)} />
+      <RenameQrDialog qr={renaming} onOpenChange={(o) => !o && setRenaming(null)} />
       <DisableQrDialog
         qr={disabling}
         pending={setQrStatus.isPending}

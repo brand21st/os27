@@ -20,11 +20,13 @@ import {
   Download,
   ExternalLink,
   FileCode2,
+  Palette,
   Pencil,
   Power,
   PowerOff,
   Printer,
   QrCode,
+  TextCursorInput,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -43,14 +45,19 @@ import {
   QR_COLORS,
   QR_VERIFIES_VISITS,
   type DateRange,
-  type QrCodeSummary,
+  type QrCodeDetail,
+  slugify,
 } from "@/lib/dashboard/contracts";
+import { designDataUrl, downloadDesignPng, loadImage } from "@/lib/dashboard/qr-design";
+import { printQrCodes } from "@/lib/dashboard/qr-render";
 import { formatDate, formatNumber } from "@/lib/dashboard/format";
 import { useQrAnalytics, useQrCode, useSetQrStatus } from "@/lib/dashboard/qr-queries";
 import { Panel } from "../overview/panels";
 import { DemoBadge, EmptyState, QueryErrorState, StatePanel } from "../states";
 import { useWorkspace } from "../workspace-context";
+import { DesignedQr } from "./designed-qr";
 import { EditDestinationDialog } from "./destination-dialog";
+import { RenameQrDialog } from "./rename-dialog";
 import { DisableQrDialog } from "./disable-dialog";
 import {
   ECC_OPTIONS,
@@ -99,9 +106,46 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-function Details({ qr }: { qr: QrCodeSummary }) {
-  const colour = QR_COLORS.find((c) => c.value === qr.style.color)?.label ?? qr.style.color;
-  const ecc = ECC_OPTIONS.find((o) => o.value === qr.style.ecc)?.label ?? qr.style.ecc;
+/** Studio design inputs for export (the picture is decoded first). */
+async function designedImage(qr: QrCodeDetail) {
+  const image = qr.designImage ? await loadImage(qr.designImage) : null;
+  return { value: qr.shortUrl, ecc: qr.style.ecc, design: qr.design!, image };
+}
+
+/** PNG / print of a studio design; plain codes use the regular export. */
+const designedExport = {
+  async png(qr: QrCodeDetail) {
+    if (!qr.design) return qrExport.png(qr);
+    try {
+      await downloadDesignPng(
+        await designedImage(qr),
+        4,
+        `${slugify(qr.label) || "qr"}-${qr.code}.png`,
+      );
+    } catch (e) {
+      toast.error("Download failed", { description: e instanceof Error ? e.message : undefined });
+    }
+  },
+  async print(qr: QrCodeDetail) {
+    if (!qr.design) return qrExport.print([qr]);
+    try {
+      printQrCodes([qr], { [qr.id]: designDataUrl(await designedImage(qr)) });
+    } catch (e) {
+      toast.error("That didn’t work in this browser", {
+        description: e instanceof Error ? e.message : undefined,
+      });
+    }
+  },
+};
+
+function Details({ qr }: { qr: QrCodeDetail }) {
+  const colour = qr.design
+    ? "Visual design"
+    : (QR_COLORS.find((c) => c.value === qr.style.color)?.label ?? qr.style.color);
+  const ecc =
+    qr.style.ecc === "H"
+      ? "High"
+      : (ECC_OPTIONS.find((o) => o.value === qr.style.ecc)?.label ?? qr.style.ecc);
   return (
     <dl className="divide-y text-sm">
       <Row label="Short link">
@@ -109,6 +153,11 @@ function Details({ qr }: { qr: QrCodeSummary }) {
           <code className="truncate text-xs">{shortLinkText(qr.shortUrl)}</code>
           <CopyLink url={qr.shortUrl} />
         </span>
+        {qr.previousShortUrls.length > 0 && (
+          <span className="mt-0.5 block text-xs text-muted-foreground">
+            Old links still work: {qr.previousShortUrls.map((u) => u.split("/").pop()).join(", ")}
+          </span>
+        )}
       </Row>
       <Row label="Opens">
         {qr.destination.kind === "default" ? (
@@ -165,7 +214,7 @@ function Details({ qr }: { qr: QrCodeSummary }) {
   );
 }
 
-function Analytics({ qr }: { qr: QrCodeSummary }) {
+function Analytics({ qr }: { qr: QrCodeDetail }) {
   const [range, setRange] = useState<DateRange>("30d");
   const { data, error, isPending, isPlaceholderData, refetch } = useQrAnalytics(qr.id, range);
   const verifies = QR_VERIFIES_VISITS[qr.type];
@@ -294,6 +343,10 @@ function Analytics({ qr }: { qr: QrCodeSummary }) {
                   <Legend
                     iconType="plainline"
                     wrapperStyle={{ fontSize: 12, color: "var(--muted-foreground)" }}
+                    // Recharts colours the label with the series colour, which is too faint in dark mode.
+                    formatter={(label) => (
+                      <span style={{ color: "var(--muted-foreground)" }}>{label}</span>
+                    )}
                   />
                   {series.map((s) => (
                     <Line
@@ -327,6 +380,7 @@ export function QrDetail() {
   const setStatus = useSetQrStatus();
   const can = useCanWrite("qr");
   const [editing, setEditing] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const [disabling, setDisabling] = useState(false);
 
   const back = (
@@ -386,16 +440,37 @@ export function QrDetail() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!can.allowed}
+            title={can.allowed ? undefined : can.reason}
+            onClick={() => setRenaming(true)}
+          >
+            <TextCursorInput /> Rename
+          </Button>
           <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
             <Pencil /> Edit destination
           </Button>
-          <Button size="sm" variant="outline" onClick={() => qrExport.png(qr)}>
+          <Button
+            size="sm"
+            nativeButton={false}
+            render={<Link href={`/dashboard/qr/${qr.id}/design`} />}
+          >
+            <Palette /> {qr.design ? "Edit design" : "Design"}
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => void designedExport.png(qr)}>
             <Download /> PNG
           </Button>
-          <Button size="sm" variant="outline" onClick={() => qrExport.svg(qr)}>
-            <FileCode2 /> SVG
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => qrExport.svg(qr)}
+            title={qr.design ? "Plain vector code, without the design" : undefined}
+          >
+            <FileCode2 /> {qr.design ? "Plain SVG" : "SVG"}
           </Button>
-          <Button size="sm" variant="outline" onClick={() => qrExport.print([qr])}>
+          <Button size="sm" variant="outline" onClick={() => void designedExport.print(qr)}>
             <Printer /> Print
           </Button>
           <Button
@@ -423,13 +498,24 @@ export function QrDetail() {
 
       <div className="grid items-start gap-4 lg:grid-cols-[20rem_1fr]">
         <Panel title="Code">
-          <QrImage
-            value={qr.shortUrl}
-            color={qr.style.color}
-            ecc={qr.style.ecc}
-            className="mx-auto w-full max-w-64 border"
-            title={`QR code for ${qr.label}`}
-          />
+          {qr.design ? (
+            <DesignedQr
+              value={qr.shortUrl}
+              ecc={qr.style.ecc}
+              design={qr.design}
+              imageUrl={qr.designImage}
+              className="mx-auto w-full max-w-64"
+              title={`QR code for ${qr.label}`}
+            />
+          ) : (
+            <QrImage
+              value={qr.shortUrl}
+              color={qr.style.color}
+              ecc={qr.style.ecc}
+              className="mx-auto w-full max-w-64 border"
+              title={`QR code for ${qr.label}`}
+            />
+          )}
           {demo && (
             <p className="mt-2 text-center text-xs text-muted-foreground">
               Demo codes point at go.demo.invalid and won’t open anything.
@@ -443,6 +529,7 @@ export function QrDetail() {
       </div>
 
       <EditDestinationDialog qr={editing ? qr : null} onOpenChange={(o) => setEditing(o)} />
+      <RenameQrDialog qr={renaming ? qr : null} onOpenChange={setRenaming} />
       <DisableQrDialog
         qr={disabling ? qr : null}
         pending={setStatus.isPending}

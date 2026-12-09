@@ -47,6 +47,7 @@ import {
   useRevokeApiKey,
   useWebhooks,
 } from "@/lib/dashboard/integration-queries";
+import { API_BASE_URL } from "@/lib/dashboard/api";
 import { cn } from "@/lib/utils";
 import { FieldError } from "../network/shared";
 import { Panel } from "../overview/panels";
@@ -365,7 +366,7 @@ function KeysTab({ now }: { now: number }) {
         <dl className="grid gap-3 text-sm sm:grid-cols-3">
           <div>
             <dt className="text-xs text-muted-foreground">Base URL</dt>
-            <dd className="font-mono text-xs">/api/v1</dd>
+            <dd className="font-mono text-xs break-all">{API_BASE_URL}</dd>
           </div>
           <div>
             <dt className="text-xs text-muted-foreground">Authentication</dt>
@@ -377,8 +378,9 @@ function KeysTab({ now }: { now: number }) {
           </div>
         </dl>
         <p className="mt-3 text-xs text-muted-foreground">
-          A key acts for this organisation only and can’t do more than its permissions allow.
-          Requests are rate limited per key. Each call is logged with the key’s prefix.
+          A key acts for this organisation only, as the person who created it, and only within its
+          permissions. It stops working if that person leaves. Requests are rate limited per key,
+          and each call is logged with the key’s prefix.
         </p>
       </Panel>
 
@@ -531,7 +533,9 @@ function WebhooksTab({ now }: { now: number }) {
         <p className="mt-3 text-xs text-muted-foreground">
           Reply with any 2xx within 10 seconds. Events can arrive more than once or out of order;
           use the event <code className="font-mono">id</code> to skip duplicates. An endpoint that
-          fails 20 times in a row is turned off and the owners are emailed.
+          fails 20 times in a row is turned off and shows as “Turned off after failures” here.
+          Redirects aren’t followed, and failed deliveries retry after 1, 5 and 30 minutes, then 2
+          and 6 hours.
         </p>
       </Panel>
 
@@ -596,8 +600,8 @@ export function ApiPage() {
       </Tabs>
       <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
         <Lock className="mt-0.5 size-3.5 shrink-0" />
-        Needs the proposed integrations.manage permission (owners and admins), checked by the API.
-        Every change here is written to the audit log.
+        Needs the integrations.manage permission (owners and admins), checked by the API. Every
+        change here is written to the audit log.
       </p>
     </div>
   );

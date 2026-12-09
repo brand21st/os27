@@ -18,13 +18,17 @@ import { LogSender, MessageDispatcher } from "./messages.js";
 import { OtpDispatcher } from "./otp.js";
 import { WebPushSender } from "./push.js";
 import { OutboxRelay } from "./relay.js";
-import { httpsTransport, WebhookRunner } from "./webhooks.js";
+import { httpsTransport, WebhookRunner } from "./flow-webhooks.js";
+import { WebhookSender } from "./webhooks.js";
 
 export interface WorkerApp {
   relay: OutboxRelay;
+  webhooks: WebhookSender;
   db: pg.Pool;
   queues: Map<string, Queue>;
   deadLetters: Queue;
+  /** Scheduled jobs: the stats roll-up, point expiry and the webhook delivery purge. */
+  maintenance: Queue;
   /** Resolves once queues, workers, the scheduler and the health server are running. */
   start(): Promise<void>;
   stop(): Promise<void>;
@@ -99,6 +103,18 @@ export function createWorkerApp(
     log.child({ component: "relay" }),
   );
 
+  const webhooks = new WebhookSender(
+    db,
+    {
+      batchSize: env.WEBHOOK_BATCH_SIZE,
+      leaseSeconds: env.WEBHOOK_LEASE_SECONDS,
+      intervalMs: env.WEBHOOK_SENDER_INTERVAL_MS,
+      timeoutMs: env.WEBHOOK_TIMEOUT_MS,
+      maxAttempts: env.WEBHOOK_MAX_ATTEMPTS,
+    },
+    log.child({ component: "webhooks" }),
+  );
+
   const flowEngine = new FlowEngine(db, log.child({ component: "flows" }));
   const messageLog = log.child({ component: "messages" });
   const webPush =
@@ -142,9 +158,14 @@ export function createWorkerApp(
     aiLog,
     { perOrgHour: env.AI_STEP_PER_ORG_HOUR },
   );
-  const webhooks = new WebhookRunner(db, httpsTransport(), log.child({ component: "webhooks" }), {
-    timeoutMs: env.WEBHOOK_TIMEOUT_MS,
-  });
+  const flowWebhooks = new WebhookRunner(
+    db,
+    httpsTransport(),
+    log.child({ component: "flow-webhooks" }),
+    {
+      timeoutMs: env.WEBHOOK_TIMEOUT_MS,
+    },
+  );
   const workers: Worker[] = [];
   let server: Server | null = null;
 
@@ -204,17 +225,42 @@ export function createWorkerApp(
           return { ...(await messages.dispatch(env.MESSAGE_BATCH)), codes };
         }
         if (job.name === "flow-ai-steps") return await aiSteps.run(env.AI_STEP_BATCH);
-        if (job.name === "flow-webhooks") return await webhooks.run(env.WEBHOOK_BATCH);
+        if (job.name === "flow-webhooks") return await flowWebhooks.run(env.WEBHOOK_BATCH);
         if (job.name === "flow-timers") {
           const scheduled = await flowEngine.fireSchedules();
           const moved = await flowEngine.processDue(env.FLOW_TIMER_BATCH);
           return { moved, scheduled };
         }
-        if (job.name !== "refresh-recent-stats") return null;
-        const { rows } = await db.query<{ n: number }>(
-          "select public.engage_refresh_recent_stats() as n",
-        );
-        return { refreshed: rows[0]?.n ?? 0 };
+        if (job.name === "refresh-recent-stats") {
+          const { rows } = await db.query<{ n: number }>(
+            "select public.engage_refresh_recent_stats() as n",
+          );
+          return { refreshed: rows[0]?.n ?? 0 };
+        }
+        if (job.name === "expire-points") {
+          // Empties wallets with no activity for the loyalty programme's expiry period.
+          // Safe to run twice: each expiry has its own idempotency key.
+          const { rows } = await db.query<{ n: number }>(
+            "select public.engage_expire_points() as n",
+          );
+          return { expired: rows[0]?.n ?? 0 };
+        }
+        if (job.name === "run-automations") {
+          // Resumes automation runs whose wait is over and starts runs for customers who've
+          // gone quiet. Each run advances in its own subtransaction, so one failure stays put.
+          const { rows } = await db.query<{ n: number }>(
+            "select public.engage_automation_tick(500) as n",
+          );
+          return { advanced: rows[0]?.n ?? 0 };
+        }
+        if (job.name === "purge-webhook-deliveries") {
+          const { rows } = await db.query<{ n: number }>(
+            "select public.engage_webhook_purge($1) as n",
+            [env.WEBHOOK_RETENTION_DAYS],
+          );
+          return { purged: rows[0]?.n ?? 0 };
+        }
+        return null;
       },
       { connection: blocking(), prefix, concurrency: 1 },
     );
@@ -259,9 +305,11 @@ export function createWorkerApp(
 
   return {
     relay,
+    webhooks,
     db,
     queues,
     deadLetters,
+    maintenance,
     ready,
     async start() {
       if (producer.status !== "ready") {
@@ -281,6 +329,21 @@ export function createWorkerApp(
         "refresh-recent-stats",
         { every: env.STATS_REFRESH_MS },
         { name: "refresh-recent-stats", data: {} },
+      );
+      await maintenance.upsertJobScheduler(
+        "expire-points",
+        { pattern: env.POINTS_EXPIRY_CRON, tz: "UTC" },
+        { name: "expire-points", data: {} },
+      );
+      await maintenance.upsertJobScheduler(
+        "run-automations",
+        { every: 60_000 },
+        { name: "run-automations", data: {} },
+      );
+      await maintenance.upsertJobScheduler(
+        "purge-webhook-deliveries",
+        { pattern: "45 0 * * *", tz: "UTC" },
+        { name: "purge-webhook-deliveries", data: {} },
       );
       await maintenance.upsertJobScheduler(
         "flow-timers",
@@ -307,6 +370,7 @@ export function createWorkerApp(
         await maintenance.removeJobScheduler("flow-messages");
       }
       relay.start();
+      webhooks.start();
       await startHealth();
       log.info(
         {
@@ -322,6 +386,7 @@ export function createWorkerApp(
     },
     async stop() {
       await relay.stop();
+      await webhooks.stop();
       // Lets running jobs finish; unfinished ones are retried by another worker.
       await Promise.all(workers.map((w) => w.close()));
       await Promise.all([...queues.values(), deadLetters, maintenance].map((q) => q.close()));

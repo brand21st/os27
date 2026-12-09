@@ -177,17 +177,44 @@ export class WalletService {
       }>(
         sql`select * from public.engage_lookup_reward_claim(${query.token ?? null}, ${query.code ?? null})`,
       );
+      // A typed staff code is looked up in any state, so staff can be told why it can't be used.
       const row = r.rows[0];
-      if (!row) throw new NotFoundException("No reward matches that code.");
+      const claimId = row?.claim_id ?? null;
+      if (!row && !query.code) throw new NotFoundException("No reward matches that code.");
+      const d = await tx.execute<PickupRow>(
+        sql`select * from public.engage_counter_pickup(${claimId}::uuid, ${claimId ? null : query.code})`,
+      );
+      const p = d.rows[0];
+      if (!p) throw new NotFoundException("No reward matches that code.");
+      const redeemAt = p.redeem_at;
       return {
-        id: row.claim_id,
-        reward: { id: row.reward_id, name: row.reward_name, type: row.reward_type },
-        fulfilment: row.fulfilment,
-        customerLabel: row.customer_label,
-        status: row.status,
-        expiresAt: new Date(row.expires_at).toISOString(),
-        pointsSpent: row.points_spent,
-        redeemAtLocationIds: row.redeem_at,
+        // The counter screen's PickupLookup.
+        code: query.code ?? null,
+        claim: {
+          id: p.claim_id,
+          reward: { id: p.reward_id, name: p.reward_name, type: p.reward_type },
+          customer: { id: p.customer_id, label: p.customer_label },
+          status: p.status,
+          pointsSpent: p.points_spent,
+          claimedAt: iso(p.claimed_at),
+          expiresAt: iso(p.expires_at),
+          redeemedAt: p.redeemed_at ? iso(p.redeemed_at) : null,
+          location: p.location_id ? { id: p.location_id, name: p.location_name! } : null,
+          verifiedBy: p.verified_by,
+          method: p.method,
+          cancelledReason: p.cancelled_reason,
+        },
+        redeemAt,
+        problem: pickupProblem(p, query.locationId ?? null),
+        // Earlier fields, kept for existing clients.
+        id: p.claim_id,
+        reward: { id: p.reward_id, name: p.reward_name, type: p.reward_type },
+        fulfilment: row?.fulfilment ?? null,
+        customerLabel: p.customer_label,
+        status: p.status,
+        expiresAt: iso(p.expires_at),
+        pointsSpent: p.points_spent,
+        redeemAtLocationIds: redeemAt.map((l) => l.id),
       };
     });
   }
@@ -229,4 +256,47 @@ export class WalletService {
       fn,
     );
   }
+}
+
+type PickupRow = {
+  claim_id: string;
+  reward_id: string;
+  reward_name: string;
+  reward_type: string;
+  customer_id: string;
+  customer_label: string;
+  status: string;
+  points_spent: number;
+  claimed_at: string;
+  expires_at: string;
+  redeemed_at: string | null;
+  location_id: string | null;
+  location_name: string | null;
+  verified_by: string | null;
+  method: string | null;
+  cancelled_reason: string | null;
+  redeem_at: { id: string; name: string }[];
+};
+
+const day = (d: string) =>
+  new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
+/** Why a claim can't be handed over here, in words for the counter screen; null when it can. */
+export function pickupProblem(p: PickupRow, locationId: string | null): string | null {
+  switch (p.status) {
+    case "redeemed":
+      return `Already handed over${p.location_name ? ` at ${p.location_name}` : ""}${
+        p.redeemed_at ? ` on ${day(p.redeemed_at)}` : ""
+      }.`;
+    case "cancelled":
+      return `This claim was cancelled${p.cancelled_reason ? `: ${p.cancelled_reason}` : "."}`;
+    case "expired":
+      return `This code expired on ${day(p.expires_at)}.`;
+    case "reserved":
+      return "This reward isn't ready to collect yet.";
+  }
+  if (locationId && p.redeem_at.length > 0 && !p.redeem_at.some((l) => l.id === locationId)) {
+    return `Collect this at ${p.redeem_at.map((l) => l.name).join(" or ")}.`;
+  }
+  return null;
 }

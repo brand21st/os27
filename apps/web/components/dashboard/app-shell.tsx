@@ -100,6 +100,7 @@ function RoleGate({ children }: { children: ReactNode }) {
     <StatePanel
       icon={<Lock />}
       title="You don't have access to this"
+      heading="h1"
       className="py-16"
       actions={
         <Button size="sm" variant="outline" nativeButton={false} render={<Link href={home} />}>

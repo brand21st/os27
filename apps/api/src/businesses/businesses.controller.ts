@@ -98,6 +98,19 @@ export class BusinessesController {
     return this.businesses.transition(user, tenant, meta, id, parsed.data);
   }
 
+  @Get(":id/activity")
+  @ApiOperation({
+    summary: "Rewards, coupons and customers across this business's locations.",
+    description: "Each list shows only what the caller may read; customer names are masked.",
+  })
+  activity(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+  ) {
+    return this.businesses.activity(user, tenant, id);
+  }
+
   @Get(":id/members")
   @ApiOperation({ summary: "People with a role at this business." })
   async members(
@@ -157,6 +170,19 @@ export class LocationsController {
   @Get(":id")
   get(@CurrentUser() user: AuthUser, @Tenant() tenant: TenantAccess, @UuidParam("id") id: string) {
     return this.businesses.getLocation(user, tenant, id);
+  }
+
+  @Get(":id/activity")
+  @ApiOperation({
+    summary: "QR codes, rewards, recent pickups and coupon uses, and customers at a location.",
+    description: "Each list shows only what the caller may read; customer names are masked.",
+  })
+  activity(
+    @CurrentUser() user: AuthUser,
+    @Tenant() tenant: TenantAccess,
+    @UuidParam("id") id: string,
+  ) {
+    return this.businesses.locationActivity(user, tenant, id);
   }
 
   @Post()

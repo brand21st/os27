@@ -76,7 +76,7 @@ function Stat({ label, value, sub }: { label: string; value: string; sub: React.
 const KIND: Record<TimelineKind, { icon: LucideIcon; tone: string }> = {
   points_earned: { icon: BadgeCheck, tone: "text-emerald-600 bg-emerald-500/10" },
   points_spent: { icon: Coins, tone: "text-muted-foreground bg-muted" },
-  points_adjusted: { icon: Wrench, tone: "text-amber-700 bg-amber-500/10" },
+  points_adjusted: { icon: Wrench, tone: "text-amber-700 dark:text-amber-300 bg-amber-500/10" },
   reward_claimed: { icon: Gift, tone: "text-primary bg-primary/10" },
   reward_redeemed: { icon: Gift, tone: "text-emerald-600 bg-emerald-500/10" },
   reward_cancelled: { icon: Ban, tone: "text-muted-foreground bg-muted" },

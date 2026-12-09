@@ -183,7 +183,13 @@ export class VisitsService {
     });
   }
 
-  async decideClaim(user: AuthUser, tenant: TenantAccess, claimId: string, confirm: boolean) {
+  async decideClaim(
+    user: AuthUser,
+    tenant: TenantAccess,
+    claimId: string,
+    confirm: boolean,
+    reason: string | null = null,
+  ) {
     return this.asStaff(user, tenant, async (tx) => {
       const r = await tx.execute<{
         claim_id: string;
@@ -194,9 +200,15 @@ export class VisitsService {
         points: number;
       }>(sql`select * from public.engage_decide_visit_claim(${claimId}::uuid, ${confirm})`);
       const row = r.rows[0]!;
+      if (!confirm && reason) {
+        await tx.execute(
+          sql`select public.engage_set_visit_claim_reason(${claimId}::uuid, ${reason})`,
+        );
+      }
       return {
         id: row.claim_id,
         status: row.status,
+        reason: confirm ? null : reason,
         visitId: row.visit_id,
         campaignId: row.campaign_id,
         checkpointId: row.checkpoint_id,

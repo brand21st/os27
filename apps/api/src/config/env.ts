@@ -49,6 +49,9 @@ export const envSchema = z
      * restart when the API restarts.
      */
     QR_VISITOR_SECRET: z.string().min(32).optional(),
+    /** Requests per minute each API key may make (per API instance). */
+    API_KEY_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(100_000).default(600),
+
     /**
      * OpenRouter key for AI flow design (server-side only). Without it the AI routes answer
      * 503 AI_NOT_CONFIGURED and the editor hides the AI entry points.
@@ -77,6 +80,15 @@ export const envSchema = z
       .string()
       .regex(/^[A-Za-z0-9_-]{80,100}$/)
       .optional(),
+    /**
+     * Which InsForge Razorpay environment bills organisations: "test" while trying it out,
+     * "live" to charge real money. Unset = billing is shown but nothing can be bought.
+     */
+    RAZORPAY_ENVIRONMENT: z
+      .string()
+      .optional()
+      .transform((value) => value?.trim() || undefined)
+      .pipe(z.enum(["test", "live"]).optional()),
     /**
      * Who delivers WhatsApp messages in the worker (phase 13). Flows with a "WhatsApp OTP" step
      * can't be published while this is "none": their codes would never arrive. "log" is for

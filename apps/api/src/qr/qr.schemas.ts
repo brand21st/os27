@@ -1,4 +1,4 @@
-import { qrColors, qrTypes } from "@engage/database";
+import { qrColors, qrEccLevels, qrTypes } from "@engage/database";
 import { z } from "zod";
 
 // Request shapes match the payloads in apps/web/lib/dashboard/qr-queries.ts.
@@ -95,14 +95,68 @@ export const BulkQrBody = z
   });
 export type BulkQrBody = z.infer<typeof BulkQrBody>;
 
+const hex = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/, "Use a #rrggbb colour")
+  .toLowerCase();
+const unit = z.number().min(0).max(1);
+
+/** Visual studio settings. Mirrors `QrDesign` in apps/web/lib/dashboard/contracts.ts. */
+export const QrDesign = z.object({
+  v: z.literal(1),
+  format: z.enum(["card", "stamp"]),
+  dark: hex,
+  light: hex,
+  background: hex,
+  image: z.object({
+    zoom: z.number().min(1).max(4),
+    x: z.number().min(-1).max(1),
+    y: z.number().min(-1).max(1),
+    brightness: z.number().min(0).max(2),
+    contrast: z.number().min(0).max(2),
+    saturation: z.number().min(0).max(2),
+    opacity: unit,
+  }),
+  subject: z.object({
+    shape: z.enum(["ellipse", "rect", "off"]),
+    x: z.number().min(-0.5).max(0.5),
+    y: z.number().min(-0.5).max(0.5),
+    w: z.number().min(0.05).max(1),
+    h: z.number().min(0.05).max(1),
+    soft: unit,
+    onSubject: unit,
+    onBackground: unit,
+  }),
+  protection: unit,
+});
+export type QrDesign = z.infer<typeof QrDesign>;
+
+/** Downscaled picture for a design, as a data URL (kept well under the 1 MB body limit). */
+export const QrDesignImage = z
+  .string()
+  .max(700_000, "The picture is too large. Use a smaller image.")
+  .regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, "Upload a PNG, JPG or WebP");
+
+/** Custom short link: 3–32 letters, digits or hyphens. Stored upper case. */
+export const CUSTOM_CODE = /^[A-Z0-9][A-Z0-9-]{2,31}$/;
+
 export const UpdateQrBody = z
   .object({
-    label: z.string().trim().min(1).max(80).optional(),
+    label: z.string().trim().min(1, "Give the code a name").max(80).optional(),
     status: z.enum(["active", "disabled"]).optional(),
     destination: QrDestination.optional(),
+    code: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(CUSTOM_CODE, "3–32 letters, numbers or hyphens, starting with a letter or number")
+      .optional(),
+    ecc: z.enum(qrEccLevels).optional(),
+    design: QrDesign.nullable().optional(),
+    designImage: QrDesignImage.nullable().optional(),
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), {
-    message: "Change the label, status or destination",
+    message: "Change the label, short link, status, destination or design",
   });
 export type UpdateQrBody = z.infer<typeof UpdateQrBody>;
 
@@ -122,4 +176,5 @@ export type QrAnalyticsQuery = z.infer<typeof QrAnalyticsQuery>;
 
 /** Short code alphabet (as in the dashboard): no 0/O or 1/I, so codes survive being retyped. */
 export const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-export const SHORT_CODE = /^[A-HJ-NP-Z2-9]{6,10}$/;
+/** Anything a short link may be: a random code or a custom one. */
+export const SHORT_CODE = CUSTOM_CODE;

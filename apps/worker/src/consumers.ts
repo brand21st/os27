@@ -2,6 +2,7 @@ import { defaultRegistry } from "@engage/flows";
 import type pg from "pg";
 import { pino } from "pino";
 import { FlowEngine } from "./flow-engine.js";
+import { webhooksConsumer } from "./webhooks.js";
 
 /** What a consumer job carries. The event itself stays in the database. */
 export interface EventJob {
@@ -61,7 +62,11 @@ export function createFlowsConsumer(log = pino({ level: "silent" })): Consumer {
 
 export const flowsConsumer = createFlowsConsumer();
 
-export const defaultConsumers: readonly Consumer[] = [analyticsConsumer, flowsConsumer];
+export const defaultConsumers: readonly Consumer[] = [
+  analyticsConsumer,
+  webhooksConsumer,
+  flowsConsumer,
+];
 
 export const consumerQueue = (consumer: Pick<Consumer, "name">) => `events.${consumer.name}`;
 export const MAINTENANCE_QUEUE = "maintenance";

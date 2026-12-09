@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Building2, FlaskConical, Settings2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
-import { seedBatheryFest, type ApiCall } from "@engage/fixtures";
+import { SAMPLE_FESTIVAL, seedBatheryFest, type ApiCall } from "@engage/fixtures";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -14,7 +14,7 @@ import { ApiError, apiFetch } from "@/lib/dashboard/api";
 import { CardSkeleton, QueryErrorState, StatePanel } from "./states";
 import { useWorkspace } from "./workspace-context";
 
-/** Runs the Bathery Fest seed through the signed-in user's own API session. */
+/** Runs the sample festival seed through the signed-in user's own API session. */
 export const dashboardApiCall: ApiCall = (method, path, options = {}) =>
   apiFetch(path, {
     method,
@@ -41,10 +41,11 @@ function slugify(name: string) {
     .slice(0, 48);
 }
 
-/** Lets a signed-in user with no organization create one, or load the Bathery Fest sample. */
+/** Lets a signed-in user with no organization create one, or load the sample festival. */
 export function CreateOrganization() {
   const qc = useQueryClient();
   const { setOrgId } = useWorkspace();
+  const router = useRouter();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState<"create" | "seed" | null>(null);
   const [step, setStep] = useState<string | null>(null);
@@ -67,6 +68,7 @@ export function CreateOrganization() {
       });
       toast.success(`${name.trim()} created`);
       await done(org.id);
+      router.push("/dashboard/getting-started");
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Couldn't create the organisation");
     } finally {
@@ -79,7 +81,9 @@ export function CreateOrganization() {
     try {
       const result = await seedBatheryFest(dashboardApiCall, { onProgress: setStep });
       toast.success(
-        result.created ? "Bathery Fest sample is ready" : "Bathery Fest sample already exists",
+        result.created
+          ? `${SAMPLE_FESTIVAL.name} sample is ready`
+          : `${SAMPLE_FESTIVAL.name} sample already exists`,
       );
       await done(result.organizationId);
     } catch (err) {
@@ -106,7 +110,7 @@ export function CreateOrganization() {
             id="org-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Wayanad Spice Traders"
+            placeholder="Corner Café"
             maxLength={120}
             required
           />
@@ -123,11 +127,12 @@ export function CreateOrganization() {
       <div className="space-y-2 rounded-lg border border-dashed p-4">
         <p className="text-sm font-medium">Or start from a sample festival</p>
         <p className="text-sm text-muted-foreground">
-          Creates Bathery Fest 2027 with six stalls, a digital passport campaign and three rewards,
-          owned by you. It&apos;s real data in your account, so you can delete it later.
+          Creates {SAMPLE_FESTIVAL.name} with {SAMPLE_FESTIVAL.summary}, owned by you. It&apos;s
+          real data in your account, so you can delete it later.
         </p>
         <Button variant="outline" onClick={seed} disabled={!!busy}>
-          <Sparkles /> {busy === "seed" ? (step ?? "Setting up…") : "Set up Bathery Fest sample"}
+          <Sparkles />{" "}
+          {busy === "seed" ? (step ?? "Setting up…") : `Set up ${SAMPLE_FESTIVAL.name} sample`}
         </Button>
       </div>
     </div>

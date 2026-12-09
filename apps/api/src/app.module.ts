@@ -6,6 +6,20 @@ import { ConfigModule } from "./config/config.module.js";
 import type { Env } from "./config/env.js";
 import { AuthModule } from "./auth/auth.module.js";
 import { BusinessesModule } from "./businesses/businesses.module.js";
+import { CounterModule } from "./counter/counter.module.js";
+import { ContestsModule } from "./contests/contests.module.js";
+import { AutomationsModule } from "./automations/automations.module.js";
+import { BillingModule } from "./billing/billing.module.js";
+import { ExperimentsModule } from "./experiments/experiments.module.js";
+import { IntelligenceModule } from "./intelligence/intelligence.module.js";
+import { GamificationModule } from "./gamification/gamification.module.js";
+import { LoyaltyModule } from "./loyalty/loyalty.module.js";
+import { CouponsModule } from "./coupons/coupons.module.js";
+import { SponsorsModule } from "./sponsors/sponsors.module.js";
+import { ChallengesModule } from "./challenges/challenges.module.js";
+import { IntegrationsModule } from "./integrations/integrations.module.js";
+import { LeaderboardsModule } from "./leaderboards/leaderboards.module.js";
+import { CustomersModule } from "./customers/customers.module.js";
 import { CampaignsModule } from "./campaigns/campaigns.module.js";
 import { DatabaseModule } from "./database/database.module.js";
 import { FlowsModule } from "./flows/flows.module.js";
@@ -50,6 +64,11 @@ export class AppModule {
                   ""
                 ).startsWith("/health/"),
             },
+            // Calls made with an API key are logged with the key's public prefix.
+            customProps: (req: IncomingMessage) => {
+              const prefix = (req as IncomingMessage & { engageApiKey?: string }).engageApiKey;
+              return prefix ? { apiKey: prefix } : {};
+            },
             // Keep request logs compact: identity, route and outcome only.
             serializers: {
               req: (req: { id: string; method: string; url: string; remoteAddress?: string }) => ({
@@ -71,6 +90,20 @@ export class AppModule {
         HealthModule,
         OrganizationsModule,
         BusinessesModule,
+        CounterModule,
+        LoyaltyModule,
+        CouponsModule,
+        SponsorsModule,
+        IntegrationsModule,
+        ChallengesModule,
+        GamificationModule,
+        ContestsModule,
+        ExperimentsModule,
+        AutomationsModule,
+        BillingModule,
+        IntelligenceModule,
+        LeaderboardsModule,
+        CustomersModule,
         CampaignsModule,
         FlowsModule,
         SegmentsModule,

@@ -1,215 +1,280 @@
 import { createHmac } from "node:crypto";
-import { lookup as dnsLookup, type LookupAddress, type LookupAllOptions } from "node:dns";
-import https from "node:https";
-import type { LookupFunction } from "node:net";
-import { isPrivateAddress, webhookUrlProblem } from "@engage/flows";
+import { lookup } from "node:dns/promises";
+import { request } from "node:https";
+import { isIP } from "node:net";
 import type pg from "pg";
 import type { Logger } from "pino";
-
-// Sends "Webhook request" steps' calls (phase 10). Each request is a POST of a small JSON body
-// to the organiser's https address, signed with the campaign's secret. The worker never
-// follows redirects, refuses addresses that resolve to private networks, ignores response
-// bodies, and logs ids and outcomes only (never the address, body or secret).
-
-export const WEBHOOK_USER_AGENT = "EngageOS-Webhooks/1";
-
-/** `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, as receivers check it. */
-export function signWebhook(secret: string, body: string, timestamp: number): string {
-  const v1 = createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex");
-  return `t=${timestamp},v1=${v1}`;
-}
-
-export interface WebhookDelivery {
-  url: string;
-  body: string;
-  headers: Record<string, string>;
-  timeoutMs: number;
-}
-
-export type WebhookOutcome =
-  | { ok: true; status: number }
-  | { ok: false; status: number | null; reason: string; retry: boolean };
-
-/** Sends one request. Swappable in tests. */
-export type WebhookTransport = (delivery: WebhookDelivery) => Promise<WebhookOutcome>;
-
-/** How a response status counts: 2xx delivered; 408, 425, 429 and 5xx retried; others final. */
-export function classifyStatus(status: number): WebhookOutcome {
-  if (status >= 200 && status < 300) return { ok: true, status };
-  if (status >= 300 && status < 400) return { ok: false, status, reason: "redirect", retry: false };
-  if (status === 408 || status === 425 || status === 429 || status >= 500) {
-    return { ok: false, status, reason: "http_error", retry: true };
-  }
-  return { ok: false, status, reason: "rejected", retry: false };
-}
-
-class BlockedAddressError extends Error {
-  readonly code = "EBLOCKED";
-  constructor() {
-    super("The address resolves to a private network.");
-  }
-}
-
-type Resolver = (
-  hostname: string,
-  options: LookupAllOptions,
-  callback: (err: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void,
-) => void;
+import type { Consumer } from "./consumers.js";
 
 /**
- * A DNS lookup for https.request that refuses the connection when any address the host name
- * resolves to is private, so a public name pointing at an internal service is refused too
- * (checked at connect time, which also covers DNS rebinding).
+ * Queues webhook deliveries for domain events that have a webhook counterpart. The mapping and
+ * payloads live in the database (engage_webhook_event_for, engage_webhook_payload).
  */
-export function guardedLookup(
-  resolve: Resolver = dnsLookup as unknown as Resolver,
-): LookupFunction {
-  return ((hostname: string, options: { all?: boolean; family?: number }, callback: unknown) => {
-    const cb = callback as (
-      err: NodeJS.ErrnoException | null,
-      address: string | LookupAddress[],
-      family?: number,
-    ) => void;
-    resolve(hostname, { ...options, all: true } as LookupAllOptions, (err, addresses) => {
-      if (err) return cb(err, "", 0);
-      if (!addresses.length || addresses.some((a) => isPrivateAddress(a.address))) {
-        return cb(new BlockedAddressError(), "", 0);
-      }
-      if (options.all) return cb(null, addresses);
-      return cb(null, addresses[0]!.address, addresses[0]!.family);
-    });
-  }) as LookupFunction;
+export const webhooksConsumer: Consumer = {
+  name: "webhooks",
+  topics: new Set([
+    "campaign.published",
+    "consent.withdrawn",
+    "visit.verified",
+    "reward.claimed",
+    "reward.redeemed",
+    "coupon.redeemed",
+  ]),
+  async handle(db, job) {
+    const { rows } = await db.query<{ applied: boolean }>(
+      "select public.engage_consume_webhooks($1::uuid) as applied",
+      [job.eventId],
+    );
+    return { applied: rows[0]?.applied ?? false };
+  },
+};
+
+/** `Engage-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<body>")>` */
+export function signature(secret: string, body: string, unixSeconds: number): string {
+  const v1 = createHmac("sha256", secret).update(`${unixSeconds}.${body}`, "utf8").digest("hex");
+  return `t=${unixSeconds},v1=${v1}`;
 }
 
-/** The real transport: https only, no redirects, no keep-alive, a hard time limit. */
-export function httpsTransport(resolve?: Resolver): WebhookTransport {
-  const lookup = guardedLookup(resolve);
-  return (d) =>
-    new Promise<WebhookOutcome>((done) => {
-      if (webhookUrlProblem(d.url)) {
-        done({ ok: false, status: null, reason: "blocked_address", retry: false });
-        return;
-      }
-      let settled = false;
-      const finish = (outcome: WebhookOutcome) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        done(outcome);
-      };
-      const req = https.request(
-        d.url,
-        {
-          method: "POST",
-          agent: false,
-          lookup,
-          headers: { ...d.headers, "content-length": String(Buffer.byteLength(d.body)) },
-        },
-        (res) => {
-          // The body is never read or stored.
-          res.resume();
-          finish(classifyStatus(res.statusCode ?? 0));
-          res.destroy();
-        },
-      );
-      const timer = setTimeout(() => {
-        req.destroy();
-        finish({ ok: false, status: null, reason: "timeout", retry: true });
-      }, d.timeoutMs);
-      req.on("error", (err: NodeJS.ErrnoException) => {
-        finish(
-          err.code === "EBLOCKED"
-            ? { ok: false, status: null, reason: "blocked_address", retry: false }
-            : { ok: false, status: null, reason: "network", retry: true },
-        );
-      });
-      req.end(d.body);
-    });
+/** True for addresses that aren't on the public internet. */
+export function isPrivateAddress(address: string): boolean {
+  const version = isIP(address);
+  if (version === 4) {
+    const [a = 0, b = 0] = address.split(".").map(Number);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 192 && b === 0) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      a >= 224
+    );
+  }
+  if (version === 6) {
+    const v6 = address.toLowerCase();
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v6);
+    if (mapped) return isPrivateAddress(mapped[1]!);
+    return (
+      v6 === "::" ||
+      v6 === "::1" ||
+      v6.startsWith("fc") ||
+      v6.startsWith("fd") ||
+      /^fe[89ab]/.test(v6) ||
+      v6.startsWith("ff") ||
+      v6.startsWith("64:ff9b:") ||
+      v6.startsWith("2001:db8")
+    );
+  }
+  return true;
 }
 
-interface ClaimedRequest {
+export interface Target {
+  url: URL;
+  /** The vetted address to connect to, so DNS can't change between check and connect. */
+  address: string;
+  family: 4 | 6;
+}
+
+/** Resolves a webhook URL to one public address, or explains why it can't be used. */
+export async function resolveTarget(raw: string): Promise<Target | { error: string }> {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return { error: "The endpoint URL is not valid." };
+  }
+  if (url.protocol !== "https:") return { error: "The endpoint must use https." };
+  if (url.username || url.password) return { error: "The endpoint URL contains credentials." };
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  let addresses: { address: string; family: number }[];
+  try {
+    addresses = isIP(host)
+      ? [{ address: host, family: isIP(host) }]
+      : await lookup(host, { all: true, verbatim: true });
+  } catch {
+    return { error: `Couldn't resolve ${host}.` };
+  }
+  if (addresses.length === 0) return { error: `Couldn't resolve ${host}.` };
+  // Every address must be public: a mixed answer is how rebinding attacks start.
+  if (addresses.some((a) => isPrivateAddress(a.address))) {
+    return { error: `${host} points to a private network address; webhooks need a public one.` };
+  }
+  const first = addresses[0]!;
+  return { url, address: first.address, family: first.family === 6 ? 6 : 4 };
+}
+
+export interface PostResult {
+  status: number;
+}
+
+/** Sends one POST. Rejects on network errors and timeouts. Never follows redirects. */
+export type Post = (
+  target: Target,
+  headers: Record<string, string>,
+  body: string,
+  timeoutMs: number,
+) => Promise<PostResult>;
+
+export const httpsPost: Post = (target, headers, body, timeoutMs) =>
+  new Promise((resolve, reject) => {
+    const req = request(
+      {
+        protocol: "https:",
+        hostname: target.url.hostname.replace(/^\[|\]$/g, ""),
+        port: target.url.port || 443,
+        path: `${target.url.pathname}${target.url.search}`,
+        method: "POST",
+        headers: { ...headers, "content-length": Buffer.byteLength(body) },
+        servername: isIP(target.url.hostname) ? undefined : target.url.hostname,
+        lookup: (_host, _opts, cb) => cb(null, target.address, target.family),
+        timeout: timeoutMs,
+      },
+      (res) => {
+        // The body isn't used; read at most a little of it so the socket can close.
+        let read = 0;
+        res.on("data", (chunk: Buffer) => {
+          read += chunk.length;
+          if (read > 65_536) res.destroy();
+        });
+        res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
+        res.on("close", () => resolve({ status: res.statusCode ?? 0 }));
+        res.on("error", () => resolve({ status: res.statusCode ?? 0 }));
+      },
+    );
+    req.on("timeout", () => req.destroy(new Error(`No response within ${timeoutMs / 1000}s.`)));
+    req.on("error", reject);
+    req.end(body);
+  });
+
+interface ClaimedDelivery {
   id: string;
-  organization_id: string;
+  endpoint_id: string;
   url: string;
-  event: string;
   secret: string;
-  payload: unknown;
-  attempts: number;
+  event: string;
+  payload: string;
+  attempt: number;
 }
 
-export interface WebhookRunResult {
-  delivered: number;
-  failed: number;
-  retry: number;
-  stale: number;
+export interface SenderOptions {
+  batchSize: number;
+  leaseSeconds: number;
+  intervalMs: number;
+  timeoutMs: number;
+  maxAttempts: number;
 }
 
-export class WebhookRunner {
+/**
+ * Sends queued webhook deliveries. Deliveries are leased with SKIP LOCKED
+ * (engage_webhook_claim), so several workers can send at once; each result is recorded with
+ * engage_webhook_record, which schedules retries and disables endpoints that keep failing.
+ * Any 2xx counts as delivered.
+ */
+export class WebhookSender {
+  private timer: NodeJS.Timeout | null = null;
+  private running: Promise<void> | null = null;
+  private stopped = true;
+
   constructor(
     private readonly db: pg.Pool,
-    private readonly transport: WebhookTransport,
+    private readonly options: SenderOptions,
     private readonly log: Logger,
-    private readonly options: { timeoutMs: number; leaseSeconds?: number },
-    private readonly now: () => Date = () => new Date(),
+    private readonly post: Post = httpsPost,
+    private readonly resolve: (url: string) => Promise<Target | { error: string }> = resolveTarget,
+    private readonly now: () => number = Date.now,
   ) {}
 
-  async run(limit = 20): Promise<WebhookRunResult> {
-    const { rows } = await this.db.query<ClaimedRequest>(
-      "select * from public.engage_flow_claim_webhooks($1, $2)",
-      [limit, this.options.leaseSeconds ?? Math.ceil(this.options.timeoutMs / 1000) + 50],
-    );
-    const result: WebhookRunResult = { delivered: 0, failed: 0, retry: 0, stale: 0 };
-    // Requests go out side by side; each has its own time limit, well inside the lease.
-    const outcomes = await Promise.all(rows.map((row) => this.deliver(row)));
-    for (const o of outcomes) {
-      if (o === "delivered" || o === "failed" || o === "retry") result[o] += 1;
-      else result.stale += 1;
-    }
-    return result;
+  start() {
+    this.stopped = false;
+    this.schedule(0);
   }
 
-  private async deliver(row: ClaimedRequest): Promise<string> {
-    const body = JSON.stringify(row.payload);
-    const timestamp = Math.floor(this.now().getTime() / 1000);
-    let outcome: WebhookOutcome;
-    try {
-      outcome = await this.transport({
-        url: row.url,
-        body,
-        timeoutMs: this.options.timeoutMs,
-        headers: {
-          "content-type": "application/json",
-          "user-agent": WEBHOOK_USER_AGENT,
-          "engage-event": row.event,
-          "engage-delivery": row.id,
-          "engage-signature": signWebhook(row.secret, body, timestamp),
-        },
-      });
-    } catch {
-      outcome = { ok: false, status: null, reason: "network", retry: true };
+  async stop() {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    await this.running;
+  }
+
+  /** One pass. Returns how many deliveries were leased. */
+  async tick(): Promise<number> {
+    const { rows } = await this.db.query<ClaimedDelivery>(
+      `select id::text, endpoint_id::text, url, secret, event, payload, attempt
+       from public.engage_webhook_claim($1, $2)`,
+      [this.options.batchSize, this.options.leaseSeconds],
+    );
+    await Promise.all(rows.map((d) => this.deliver(d)));
+    return rows.length;
+  }
+
+  private async deliver(d: ClaimedDelivery) {
+    const started = this.now();
+    let ok = false;
+    let code: number | null = null;
+    let error: string | null = null;
+    let sent = false;
+    const target = await this.resolve(d.url);
+    if ("error" in target) {
+      error = target.error;
+    } else {
+      sent = true;
+      try {
+        const res = await this.post(
+          target,
+          {
+            "content-type": "application/json",
+            "user-agent": "Engage-Webhooks/1.0",
+            "engage-event": d.event,
+            "engage-delivery": d.id,
+            "engage-signature": signature(d.secret, d.payload, Math.floor(this.now() / 1000)),
+          },
+          d.payload,
+          this.options.timeoutMs,
+        );
+        code = res.status >= 100 && res.status <= 599 ? res.status : null;
+        ok = res.status >= 200 && res.status < 300;
+        if (!ok) {
+          error =
+            res.status >= 300 && res.status < 400
+              ? `Redirected (HTTP ${res.status}); webhooks don't follow redirects.`
+              : `The endpoint answered HTTP ${res.status}.`;
+        }
+      } catch (err) {
+        error = err instanceof Error ? err.message : String(err);
+      }
     }
-    const { rows } = await this.db.query<{ r: string }>(
-      "select public.engage_flow_webhook_result($1::uuid, $2, $3, $4, $5) as r",
-      [
-        row.id,
-        outcome.ok,
-        outcome.status,
-        outcome.ok ? null : outcome.reason,
-        outcome.ok ? false : outcome.retry,
-      ],
+    const duration = sent ? this.now() - started : null;
+    const { rows } = await this.db.query<{ s: string }>(
+      "select public.engage_webhook_record($1::uuid, $2, $3, $4, $5, $6, $7) as s",
+      [d.id, d.attempt, ok, code, duration, error, this.options.maxAttempts],
     );
-    const r = rows[0]?.r ?? "stale";
-    this.log.debug(
+    const outcome = rows[0]?.s;
+    const level = outcome === "failed" ? "warn" : "debug";
+    this.log[level](
       {
-        requestId: row.id,
-        organizationId: row.organization_id,
-        attempt: row.attempts,
-        status: outcome.status,
-        reason: outcome.ok ? null : outcome.reason,
-        result: r,
+        deliveryId: d.id,
+        endpointId: d.endpoint_id,
+        attempt: d.attempt,
+        outcome,
+        code,
+        err: error,
       },
-      "webhook request sent",
+      "webhook delivery",
     );
-    return r;
+  }
+
+  private schedule(delay: number) {
+    if (this.stopped) return;
+    this.timer = setTimeout(() => {
+      this.running = this.tick()
+        .then((n) => this.schedule(n >= this.options.batchSize ? 0 : this.options.intervalMs))
+        .catch((error: unknown) => {
+          this.log.error({ err: error }, "webhook pass failed");
+          this.schedule(this.options.intervalMs * 5);
+        });
+    }, delay);
   }
 }

@@ -42,7 +42,8 @@ const STATUS_ITEMS = [
   { value: "all", label: "All deliveries" },
   { value: "failed", label: "Failed" },
   { value: "succeeded", label: "Delivered" },
-  { value: "not_sent", label: "Not sent (demo)" },
+  { value: "pending", label: "Queued" },
+  { value: "not_sent", label: "Not sent" },
 ];
 
 function EditDialog({

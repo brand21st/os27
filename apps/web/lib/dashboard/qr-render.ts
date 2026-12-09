@@ -101,14 +101,14 @@ function contextLine(qr: QrCodeSummary) {
  * the printout and no pop-up window is needed. A single code prints large; many print as a
  * 3-column sheet of cut-out cards.
  */
-export function printQrCodes(codes: QrCodeSummary[]) {
+export function printQrCodes(codes: QrCodeSummary[], images: Record<string, string> = {}) {
   if (codes.length === 0) return;
   const single = codes.length === 1;
   const cards = codes
     .map(
       (qr) => `
       <figure class="card">
-        ${qrSvgString(qr.shortUrl, qr.style)}
+        ${images[qr.id] ? `<img src="${escapeAttr(images[qr.id]!)}" alt="">` : qrSvgString(qr.shortUrl, qr.style)}
         <figcaption>
           <strong>${escapeHtml(qr.label)}</strong>
           ${contextLine(qr) ? `<span>${escapeHtml(contextLine(qr))}</span>` : ""}
@@ -126,7 +126,7 @@ export function printQrCodes(codes: QrCodeSummary[]) {
       .grid { display: grid; grid-template-columns: repeat(${single ? 1 : 3}, 1fr); gap: 8mm; }
       .card { margin: 0; padding: 6mm; border: 1px dashed #bbb; border-radius: 3mm;
               text-align: center; break-inside: avoid; ${single ? "max-width: 120mm; margin: 20mm auto;" : ""} }
-      .card svg { width: 100%; height: auto; display: block; }
+      .card svg, .card img { width: 100%; height: auto; display: block; }
       figcaption { display: grid; gap: 1mm; margin-top: 3mm; font-size: ${single ? "14pt" : "9pt"}; }
       figcaption span { color: #555; }
       code { font-size: ${single ? "11pt" : "8pt"}; color: #555; }

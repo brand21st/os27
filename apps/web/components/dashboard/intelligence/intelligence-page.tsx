@@ -65,6 +65,14 @@ export function IntelligencePage() {
           Customers.
         </p>
       )}
+      {!demo && (
+        <p className="flex gap-2 rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
+          <Info className="mt-px size-3.5 shrink-0" />
+          Answers and recommendations come from your organisation’s counts for the last 30 days,
+          never from individual customers. When AI is set up it words the answers; anything that
+          cites a figure it wasn’t given is replaced by the standard wording.
+        </p>
+      )}
       <nav
         aria-label="AI Intelligence"
         className="-mb-px flex gap-1 overflow-x-auto border-b [scrollbar-width:none]"

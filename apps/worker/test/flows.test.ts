@@ -26,7 +26,7 @@ import { FlowEngine } from "../src/flow-engine.js";
 import { type MessageSender, MessageDispatcher, SendError } from "../src/messages.js";
 import { WebPushSender } from "../src/push.js";
 import { OtpDispatcher } from "../src/otp.js";
-import { type WebhookDelivery, type WebhookOutcome, WebhookRunner } from "../src/webhooks.js";
+import { type WebhookDelivery, type WebhookOutcome, WebhookRunner } from "../src/flow-webhooks.js";
 import type { RenderedMessage } from "@engage/flows";
 
 // Campaign flows end to end on the real migrations: journeys start on join, move on verified

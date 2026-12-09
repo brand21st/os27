@@ -335,7 +335,8 @@ export type QrType = z.infer<typeof QrType>;
 export const QrStatus = z.enum(["active", "disabled"]);
 export type QrStatus = z.infer<typeof QrStatus>;
 
-export const QrEcc = z.enum(["M", "Q"]);
+/** H is used by visual (studio) designs only; the create form offers M and Q. */
+export const QrEcc = z.enum(["M", "Q", "H"]);
 export type QrEcc = z.infer<typeof QrEcc>;
 
 /** Dark, high-contrast colours only, so every printed code stays scannable. */
@@ -348,6 +349,42 @@ export const QR_COLORS = [
 ] as const;
 
 const ref = z.object({ id: z.string(), name: z.string() });
+
+/** Visual studio settings for a code. Mirrors `QrDesign` in apps/api/src/qr/qr.schemas.ts. */
+export const QrDesign = z.object({
+  v: z.literal(1),
+  format: z.enum(["card", "stamp"]),
+  /** Dark and light modules. */
+  dark: z.string(),
+  light: z.string(),
+  /** Card behind the code. */
+  background: z.string(),
+  image: z.object({
+    zoom: z.number(),
+    /** Offset of the picture, -1…1 of the free space. */
+    x: z.number(),
+    y: z.number(),
+    brightness: z.number(),
+    contrast: z.number(),
+    saturation: z.number(),
+    opacity: z.number(),
+  }),
+  subject: z.object({
+    shape: z.enum(["ellipse", "rect", "off"]),
+    /** Centre offset from the middle, -0.5…0.5 of the code. */
+    x: z.number(),
+    y: z.number(),
+    w: z.number(),
+    h: z.number(),
+    soft: z.number(),
+    /** Dot strength on the subject and on the background, 0…1. */
+    onSubject: z.number(),
+    onBackground: z.number(),
+  }),
+  /** 0…1. Bigger, stronger dots: easier to scan, less picture. */
+  protection: z.number(),
+});
+export type QrDesign = z.infer<typeof QrDesign>;
 
 export const QrCodeSummary = z.object({
   id: z.string(),
@@ -371,6 +408,9 @@ export const QrCodeSummary = z.object({
     url: z.string(),
   }),
   style: z.object({ color: z.string(), ecc: QrEcc }),
+  /** Visual studio design, or null for a plain code. */
+  design: QrDesign.nullable(),
+  hasDesignImage: z.boolean(),
   stats: z.object({
     /** Last 30 days. Scans count every scan; unique visitors are distinct people. */
     scans30d: z.number().int().nullable(),
@@ -380,6 +420,27 @@ export const QrCodeSummary = z.object({
   }),
 });
 export type QrCodeSummary = z.infer<typeof QrCodeSummary>;
+
+/** GET /qr-codes/:id also returns the design picture and the code's old short links. */
+export const QrCodeDetail = QrCodeSummary.extend({
+  designImage: z.string().nullable(),
+  /** Earlier short links that still open this code. */
+  previousShortUrls: z.array(z.string()),
+});
+export type QrCodeDetail = z.infer<typeof QrCodeDetail>;
+
+/** Custom short link: 3–32 letters, digits or hyphens (stored upper case). */
+export const QR_CUSTOM_CODE = /^[A-Z0-9][A-Z0-9-]{2,31}$/;
+
+export const QrRenameInput = z.object({
+  label: z.string().trim().min(1, "Give the code a name").max(80, "Keep it under 80 characters"),
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(QR_CUSTOM_CODE, "3–32 letters, numbers or hyphens, starting with a letter or number"),
+});
+export type QrRenameInput = z.infer<typeof QrRenameInput>;
 
 export const QrAnalytics = z.object({
   range: z.enum(["7d", "30d", "90d"]),
@@ -892,6 +953,10 @@ export const LedgerReason = z.enum([
   "points_reward",
   "adjustment",
   "expiry",
+  "loyalty_rule",
+  "tier_bonus",
+  "challenge",
+  "automation",
 ]);
 export type LedgerReason = z.infer<typeof LedgerReason>;
 
@@ -1019,6 +1084,8 @@ export interface LoyaltyProgram {
   expiry: { enabled: boolean; months: number };
   tiers: LoyaltyTier[];
   rules: EarningRule[];
+  /** Live mode: the earning rules the server pays out today. Others can't be switched on. */
+  availableEvents?: EarningEvent[];
   stats: {
     members: number | null;
     pointsIssued30d: number | null;
@@ -1087,8 +1154,9 @@ export type LoyaltyInput = z.input<typeof LoyaltyInput>;
 export type LoyaltyInputParsed = z.output<typeof LoyaltyInput>;
 
 /* ---------------- Coupons (M5) ----------------
- * Proposed. Codes are generated and validated by the API; a code is redeemed by inserting a
+ * Served. Codes are generated and validated by the API; a code is redeemed by inserting a
  * unique redemption row in the same transaction, so a single-use code can't be used twice.
+ * Staff accept codes on the Counter page (POST /counter/coupon-redemptions).
  */
 
 export const CouponKind = z.enum(["single_use", "shared"]);
@@ -1223,8 +1291,14 @@ export interface CustomerSummary {
   lastActiveAt: string;
   /** new = first seen in the last 7 days; lapsed = nothing in the last 21 days. */
   activity: CustomerActivity;
-  /** null when the customer has never earned or spent points. */
-  loyalty: { tierId: LoyaltyTierId; tierName: string; balance: number; earned: number } | null;
+  /** null when the customer has never earned or spent points. Tier fields stay null until the
+   * organisation runs a loyalty programme. */
+  loyalty: {
+    tierId: LoyaltyTierId | null;
+    tierName: string | null;
+    balance: number;
+    earned: number;
+  } | null;
   counts: { verifiedActions: number; rewardsClaimed: number; couponsRedeemed: number };
   /** Current marketing consent per channel. */
   consent: Record<ConsentChannel, boolean>;
@@ -1273,7 +1347,7 @@ export const PointsAdjustmentInput = z.object({
     .int("Whole points only")
     .min(1, "At least 1 point")
     .max(10_000, "10,000 points at most per adjustment"),
-  reason: z.string().trim().min(8, "Say why, in a few words").max(200),
+  reason: z.string().trim().min(8, "Say why, in a few words").max(150, "150 characters at most"),
 });
 export type PointsAdjustmentInput = z.input<typeof PointsAdjustmentInput>;
 export type PointsAdjustmentParsed = z.output<typeof PointsAdjustmentInput>;
@@ -1314,7 +1388,8 @@ export interface LocationActivity {
     items: {
       coupon: { id: string; name: string };
       code: string;
-      customer: { id: string; label: string };
+      /** null when a single-use code was taken without a member code. */
+      customer: { id: string; label: string } | null;
       redeemedAt: string;
     }[];
   };
@@ -1524,11 +1599,12 @@ export interface AuditEntry {
   requestId: string | null;
 }
 
-/* ---------- Billing (Later, proposed) ---------- */
+/* ---------- Billing (M6) ---------- */
 /*
- * The API owns the subscription; the payment provider's webhooks update it. Card details never
- * reach Engage OS: the payment method and invoice PDFs live on the provider's hosted pages,
- * which the API opens with a short-lived session link.
+ * Razorpay subscriptions through InsForge's managed payments integration. The API owns the
+ * subscription; Razorpay webhooks (verified by InsForge) keep it current. Card details never
+ * reach Engage OS: Razorpay Checkout collects them in the browser, and invoices open on
+ * Razorpay's own page.
  */
 
 export const PlanId = z.enum(["starter", "growth", "scale"]);
@@ -1542,8 +1618,8 @@ export interface Plan {
   id: PlanId;
   name: string;
   summary: string;
-  /** Price per interval in whole currency units, before tax. */
-  price: Record<BillingInterval, number>;
+  /** Per interval in whole currency units, exactly as Razorpay charges it. null = not on sale. */
+  price: Record<BillingInterval, number | null>;
   currency: string;
   /** null = unlimited. */
   limits: Record<UsageMetric, number | null>;
@@ -1554,14 +1630,16 @@ export interface Invoice {
   id: string;
   number: string;
   issuedAt: string;
-  periodStart: string;
-  periodEnd: string;
+  periodStart: string | null;
+  periodEnd: string | null;
   description: string;
   subtotal: number;
   tax: number;
   total: number;
   currency: string;
   status: "paid" | "open" | "void";
+  /** Razorpay's page for the invoice. */
+  url: string | null;
 }
 
 export interface BillingDetails {
@@ -1572,21 +1650,48 @@ export interface BillingDetails {
   address: string;
 }
 
+/**
+ * none: never subscribed. activating: Checkout done, waiting for the first charge.
+ * past_due: Razorpay couldn't charge and is retrying. cancelled: ended.
+ */
+export type SubscriptionStatus =
+  "none" | "activating" | "active" | "past_due" | "paused" | "cancelled";
+
 export interface BillingOverview {
-  plan: PlanId;
-  interval: BillingInterval;
-  status: "active" | "past_due" | "cancelled";
-  currentPeriodStart: string;
-  currentPeriodEnd: string;
-  /** Cancels at the end of the current period; can be undone until then. */
+  /** false until Razorpay is connected and a plan is on sale; nothing can be bought. */
+  ready: boolean;
+  setupNote: string | null;
+  environment: "test" | "live" | null;
+  plan: PlanId | null;
+  interval: BillingInterval | null;
+  status: SubscriptionStatus;
+  currentPeriodStart: string | null;
+  currentPeriodEnd: string | null;
+  /** Ends with the current period. Razorpay can't undo this; keeping going starts a new one. */
   cancelAtPeriodEnd: boolean;
-  /** A downgrade or interval change waiting for the end of the period. */
+  /** A switch that starts when the current period ends. */
   scheduledChange: { plan: PlanId; interval: BillingInterval; at: string } | null;
-  /** Display only, from the provider. */
-  paymentMethod: { brand: string; last4: string; expMonth: number; expYear: number } | null;
-  details: BillingDetails;
+  /** From the last charge, e.g. "Visa •••• 4242" or "UPI". */
+  paymentMethod: { label: string } | null;
+  details: BillingDetails | null;
   usage: Record<UsageMetric, number>;
   invoices: Invoice[];
+}
+
+/** Passed to Razorpay Checkout.js. Holds only the public key id. */
+export interface RazorpayCheckoutOptions {
+  key: string;
+  subscription_id: string;
+  name?: string | null;
+  description?: string | null;
+  prefill: { name?: string | null; email?: string | null; contact?: string | null };
+  callback_url?: string | null;
+}
+
+export interface BillingChangeResult {
+  billing: BillingOverview;
+  /** Set when the customer has to authorise a subscription in Razorpay Checkout. */
+  checkout: RazorpayCheckoutOptions | null;
 }
 
 /** GSTIN: 2-digit state code, PAN, entity number, Z, checksum. */
@@ -1608,11 +1713,12 @@ export const BillingDetailsInput = z.object({
 export type BillingDetailsInput = z.input<typeof BillingDetailsInput>;
 export type BillingDetailsParsed = z.output<typeof BillingDetailsInput>;
 
-/* ---------- API keys and webhooks (Later, proposed) ---------- */
+/* ---------- API keys and webhooks ---------- */
 /*
  * Keys are shown once at creation. The API stores only a hash plus the public prefix, so a lost
- * key is replaced, never recovered. Webhook bodies are signed with HMAC-SHA256 over
- * `${timestamp}.${body}`; receivers reject signatures older than five minutes.
+ * key is replaced, never recovered. A key acts as the person who created it, limited to its
+ * scopes. Webhook bodies are signed with HMAC-SHA256 over `${timestamp}.${body}`; receivers
+ * reject signatures older than five minutes.
  */
 
 export const ApiScope = z.enum([
@@ -1664,7 +1770,14 @@ export const WebhookEvent = z.enum([
 ]);
 export type WebhookEvent = z.infer<typeof WebhookEvent>;
 
-export type DeliveryStatus = "succeeded" | "failed" | "not_sent";
+/** Events nothing sends yet. The live API refuses them (`EVENT_NOT_AVAILABLE`). */
+export const UNSENT_WEBHOOK_EVENTS: ReadonlySet<WebhookEvent> = new Set([
+  "campaign.ended",
+  "customer.created",
+]);
+
+/** `pending` while the worker is sending or waiting to retry. */
+export type DeliveryStatus = "pending" | "succeeded" | "failed" | "not_sent";
 
 export interface WebhookDelivery {
   id: string;
@@ -1856,7 +1969,7 @@ export const FraudReviewInput = z.object({
 });
 export type FraudReviewInput = z.infer<typeof FraudReviewInput>;
 
-/* ---------- Contests (Later, proposed) ---------- */
+/* ---------- Contests (M6) ---------- */
 
 export type ContestStatus = "draft" | "scheduled" | "open" | "judging" | "published";
 export type ContestKind = "photo" | "creative";
@@ -2015,7 +2128,12 @@ export const ScoreInput = z.object({
 export type ScoreInput = z.input<typeof ScoreInput>;
 export type ScoreInputParsed = z.output<typeof ScoreInput>;
 
-/* ---------- Challenges (Later, proposed) ---------- */
+/* ---------- Challenges ---------- */
+/*
+ * Players never receive quiz answers or secret codes: the API checks them. A completion awards
+ * the points and issues the reward in the same transaction, once per person per repeat period.
+ * Live challenges show as "scheduled" before their start date and "ended" after their end date.
+ */
 
 export type ChallengeStatus = "draft" | "scheduled" | "active" | "paused" | "ended";
 export type ChallengeKind = "quiz" | "visits" | "secret_code";
@@ -2260,6 +2378,8 @@ export const XP_SOURCES = [
   "contest_entry",
 ] as const;
 export type XpSource = (typeof XP_SOURCES)[number];
+/** Not recorded by the API yet (treasure hunts): their XP stays 0 in live mode. */
+export const UNAVAILABLE_XP_SOURCES: readonly XpSource[] = ["checkpoint", "hunt_completed"];
 
 export interface GameLevel {
   id: string;
@@ -2275,7 +2395,8 @@ export interface GameSettings {
   xp: Record<XpSource, number>;
   /** Most XP one person can earn in a day; null = no cap. */
   dailyCap: number | null;
-  updatedAt: string;
+  /** null until the levels are first saved; nobody earns XP before that. */
+  updatedAt: string | null;
 }
 
 export interface GameOverview {
@@ -2283,11 +2404,12 @@ export interface GameOverview {
   players: number;
   levels: { id: string; name: string; xp: number; players: number }[];
   achievementsEarned: number;
-  hunts: { active: number; total: number };
-  checkpoints: { physical: number; digital: number };
+  /** null while the module doesn't record play yet (live mode). */
+  hunts: { active: number; total: number } | null;
+  checkpoints: { physical: number; digital: number } | null;
   challenges: { live: number; total: number };
   leaderboards: { live: number; total: number };
-  contests: { open: number; total: number };
+  contests: { open: number; total: number } | null;
 }
 
 export const ACHIEVEMENT_ICONS = [
@@ -2311,6 +2433,11 @@ export const ACHIEVEMENT_CRITERIA = [
   "streak_days",
 ] as const;
 export type AchievementCriterion = (typeof ACHIEVEMENT_CRITERIA)[number];
+/** Not counted by the API until treasure hunts ship. */
+export const UNAVAILABLE_CRITERIA: readonly AchievementCriterion[] = [
+  "checkpoints",
+  "hunts_completed",
+];
 
 export interface Achievement {
   id: string;
@@ -2762,11 +2889,12 @@ export interface AnalyticsData {
   sponsors: SponsorAnalytics;
 }
 
-/* ---------- AI Intelligence (Later, proposed) ---------- */
+/* ---------- AI Intelligence (M6) ---------- */
 /*
  * Answers and recommendations are built server-side from aggregates the caller is allowed to
  * see (analytics.read). They never include customer-level details. Nothing the assistant
- * suggests runs until someone with campaigns.publish approves it and publishes a campaign.
+ * suggests runs until someone with campaigns.manage approves it and publishes a campaign.
+ * Live answers cover the whole organisation for the last 30 days.
  */
 
 export interface MetricReference {
@@ -2799,6 +2927,11 @@ export interface AssistantAnswer {
   alreadyOpen?: boolean;
   /** true when the question couldn't be answered from the data available. */
   unanswered: boolean;
+  /**
+   * Live only. "ai" when a model worded the answer from the cited figures; "rules" when the
+   * fixed wording was used (AI not set up, unavailable, or it cited a figure it wasn't given).
+   */
+  wording?: "ai" | "rules";
 }
 
 export interface PerformanceSummary {
@@ -3107,6 +3240,25 @@ export interface CounterCustomer {
   checkedInToday: boolean;
 }
 
+/** A coupon code typed at the counter (GET /counter/coupons/:code?locationId). */
+export interface CouponLookup {
+  code: string;
+  coupon: {
+    id: string;
+    name: string;
+    kind: CouponKind;
+    discount: CouponSummary["discount"];
+    validUntil: string | null;
+    perCustomer: number;
+  };
+  /** Shared codes with a total limit: uses left. */
+  usesLeft: number | null;
+  /** Shared codes need the customer's member code, so the per-customer limit holds. */
+  needsMember: boolean;
+  /** Why it can't be accepted here, or null. */
+  problem: string | null;
+}
+
 export interface PickupLookup {
   code: string;
   claim: RewardClaim;
@@ -3119,7 +3271,7 @@ export interface PickupLookup {
 export interface CounterEvent {
   id: string;
   at: string;
-  kind: "visit_confirmed" | "visit_rejected" | "check_in" | "redeemed";
+  kind: "visit_confirmed" | "visit_rejected" | "check_in" | "redeemed" | "coupon_redeemed";
   summary: string;
   by: string;
   location: { id: string; name: string };

@@ -28,7 +28,8 @@ import {
 import { cn } from "@/lib/utils";
 import { Panel } from "../analytics/shared";
 import { EmptyState, QueryErrorState } from "../states";
-import { ANALYTICS_HREF, ApprovalBadge, KIND_LABEL, PRIORITY, RefChip } from "./shared";
+import { useWorkspace } from "../workspace-context";
+import { ApprovalBadge, evidenceHref, KIND_LABEL, PRIORITY, RefChip } from "./shared";
 
 const Loading = () => (
   <div className="space-y-3">
@@ -46,6 +47,7 @@ const TONE = {
 };
 
 export function PerformanceView() {
+  const { demo } = useWorkspace();
   const { data, error, isPending, refetch } = usePerformanceSummary();
   if (isPending) return <Loading />;
   if (error)
@@ -94,10 +96,10 @@ export function PerformanceView() {
           title="Campaign optimisation"
           action={
             <Link
-              href={ANALYTICS_HREF("campaigns")}
+              href={evidenceHref("campaigns", demo)}
               className="text-xs font-medium text-primary hover:underline"
             >
-              Campaign analytics
+              {demo ? "Campaign analytics" : "Campaigns"}
             </Link>
           }
         >
@@ -174,7 +176,12 @@ function RecommendationCard({
   r: Recommendation;
   onDecide: (d: "approved" | "dismissed") => void;
 }) {
-  const can = useCanWrite("recommendations");
+  const { demo, permissions } = useWorkspace();
+  const writable = useCanWrite("recommendations");
+  const can =
+    writable.allowed && !demo && !permissions.has("campaigns.manage")
+      ? { allowed: false, reason: "Only people who can manage campaigns can decide on this." }
+      : writable;
   const p = PRIORITY[r.priority];
   return (
     <li className="flex flex-col gap-3 rounded-lg border bg-card p-4">
@@ -215,10 +222,10 @@ function RecommendationCard({
         Figures from {formatDate(r.analysisPeriod.from)} – {formatDate(r.analysisPeriod.to)}.{" "}
         {r.section && (
           <Link
-            href={ANALYTICS_HREF(r.section)}
+            href={evidenceHref(r.section, demo)}
             className="font-medium text-primary hover:underline"
           >
-            Check them in Analytics
+            {demo ? "Check them in Analytics" : "See where they come from"}
           </Link>
         )}
       </p>

@@ -6,6 +6,7 @@ import {
   StaffClaimsController,
 } from "./campaigns.controller.js";
 import { CampaignsService } from "./campaigns.service.js";
+import { EnginesService } from "./engines.service.js";
 import { VisitsService } from "./visits.service.js";
 
 @Module({
@@ -17,7 +18,7 @@ import { VisitsService } from "./visits.service.js";
     CheckpointsController,
     StaffClaimsController,
   ],
-  providers: [CampaignsService, VisitsService],
+  providers: [CampaignsService, VisitsService, EnginesService],
   exports: [CampaignsService],
 })
 export class CampaignsModule {}

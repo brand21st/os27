@@ -1,5 +1,6 @@
 "use client";
 
+import { useId, useLayoutEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { ExternalLink } from "lucide-react";
 import type { BusinessStatus, LocationStatus, LocationSummary } from "@/lib/dashboard/contracts";
@@ -59,10 +60,43 @@ export function BusinessMark({ name, className }: { name: string; className?: st
   );
 }
 
+/**
+ * The invalid control this error belongs to: the nearest one before it among its siblings, so it
+ * never reaches into another field. Errors for a group without one (a checkbox list) stay unlinked.
+ */
+function invalidControlBefore(el: HTMLElement): HTMLElement | null {
+  for (let s = el.previousElementSibling; s; s = s.previousElementSibling) {
+    if (s.getAttribute("aria-invalid") === "true") return s as HTMLElement;
+    const inner = s.querySelectorAll<HTMLElement>('[aria-invalid="true"]');
+    if (inner.length) return inner[inner.length - 1]!;
+  }
+  return null;
+}
+
+/**
+ * Announces the error when it appears, and links it to its invalid control with aria-describedby
+ * so a screen reader repeats it whenever the user returns to the field.
+ */
 export function FieldError({ message }: { message?: string }) {
+  const id = `${useId()}-error`;
+  const ref = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const control = el && invalidControlBefore(el);
+    if (!control) return;
+    const ids = (control.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
+    if (!ids.includes(id)) control.setAttribute("aria-describedby", [...ids, id].join(" "));
+    return () => {
+      const rest = (control.getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .filter((t) => t && t !== id);
+      if (rest.length) control.setAttribute("aria-describedby", rest.join(" "));
+      else control.removeAttribute("aria-describedby");
+    };
+  }, [id, message]);
   if (!message) return null;
   return (
-    <p role="alert" className="text-xs text-destructive">
+    <p ref={ref} id={id} role="alert" className="text-xs text-destructive">
       {message}
     </p>
   );

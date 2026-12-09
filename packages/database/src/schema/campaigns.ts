@@ -148,6 +148,7 @@ export const checkpoints = pgTable(
 export const qrTypes = ["campaign", "business", "location", "checkpoint", "coupon"] as const;
 export type QrType = (typeof qrTypes)[number];
 export const qrColors = ["#000000", "#1e1b4b", "#4c1d95", "#14532d", "#7f1d1d"] as const;
+export const qrEccLevels = ["M", "Q", "H"] as const;
 
 export const qrCodes = pgTable(
   "qr_codes",
@@ -169,9 +170,11 @@ export const qrCodes = pgTable(
     couponCode: text("coupon_code"),
     customUrl: text("custom_url"),
     color: text("color", { enum: qrColors }).notNull().default("#000000"),
-    ecc: text("ecc", { enum: ["M", "Q"] })
-      .notNull()
-      .default("M"),
+    ecc: text("ecc", { enum: qrEccLevels }).notNull().default("M"),
+    /** Visual studio settings (see apps/api/src/qr/qr.schemas.ts QrDesign). No image. */
+    design: jsonb("design").$type<Record<string, unknown>>(),
+    /** Downscaled studio picture as a data URL. Read only on the detail endpoint. */
+    designImage: text("design_image"),
     createdBy: uuid("created_by"),
     ...timestamps,
   },
@@ -199,6 +202,28 @@ export const qrCodes = pgTable(
       foreignColumns: [checkpoints.organizationId, checkpoints.id],
     }).onDelete("cascade"),
     index("qr_codes_org_created_idx").on(t.organizationId, t.createdAt.desc()),
+  ],
+);
+
+/** Old short links of a code, kept so printed copies keep working after a rename. */
+export const qrCodeAliases = pgTable(
+  "qr_code_aliases",
+  {
+    code: text("code").primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    qrCodeId: uuid("qr_code_id").notNull(),
+    createdBy: uuid("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "qr_code_aliases_qr_fk",
+      columns: [t.organizationId, t.qrCodeId],
+      foreignColumns: [qrCodes.organizationId, qrCodes.id],
+    }).onDelete("cascade"),
+    index("qr_code_aliases_qr_idx").on(t.organizationId, t.qrCodeId),
   ],
 );
 
@@ -291,6 +316,8 @@ export const visitClaims = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     decidedBy: uuid("decided_by"),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
+    /** Why staff turned the request down, shown to the customer. */
+    decisionReason: text("decision_reason"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

@@ -7,8 +7,8 @@ import { apiFetch } from "./api";
 import type {
   CounterCustomer,
   CounterEvent,
+  CouponLookup,
   PickupLookup,
-  RewardClaim,
   VisitRequest,
 } from "./contracts";
 import {
@@ -16,17 +16,20 @@ import {
   decideDemoVisit,
   demoCounterActivity,
   demoVisitQueue,
+  lookupDemoCoupon,
   lookupDemoMember,
   lookupDemoPickup,
+  redeemDemoCoupon,
   redeemDemoPickup,
 } from "./demo-counter";
 
 /*
- * Proposed API (M5). All need redemptions.verify at the location's business; the API checks the
- * staff member belongs there and records who did what.
- *   GET  /counter/visits?locationId           POST /counter/visits/:id/decision { decision, reason }
- *   GET  /counter/members/:code?locationId    POST /counter/check-ins { customerId, locationId }
- *   GET  /counter/pickups/:code?locationId    POST /counter/pickups/:code/redeem { locationId }
+ * API. All need redemptions.verify at the location's business; the API checks the staff member
+ * works there and records who did what.
+ *   GET  /counter/visits?locationId           POST /visit-claims/:id/(confirm|reject) { reason }
+ *   GET  /counter/members/:code?locationId    POST /counter/check-ins { code, locationId }
+ *   GET  /redemptions/lookup?code&locationId  POST /redemptions { staffCode, locationId }
+ *   GET  /counter/coupons/:code?locationId    POST /counter/coupon-redemptions { code, locationId, memberCode }
  *   GET  /counter/activity?locationId
  * Redeeming is atomic and idempotent per claim, so a code can't be accepted twice.
  */
@@ -81,17 +84,23 @@ export function useDecideVisit() {
   const { demo, orgId } = useMode();
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: (v: { id: string; decision: "confirmed" | "rejected"; reason: string | null }) =>
+    mutationFn: (v: {
+      id: string;
+      customer: string;
+      decision: "confirmed" | "rejected";
+      reason: string | null;
+    }) =>
       demo
         ? demoCall(() => decideDemoVisit(orgId, v.id, v.decision, v.reason))
-        : apiFetch<VisitRequest>(`/counter/visits/${enc(v.id)}/decision`, {
-            method: "POST",
-            body: JSON.stringify({ decision: v.decision, reason: v.reason }),
-          }),
-    onSuccess: (r) => {
+        : apiFetch<unknown>(
+            `/visit-claims/${enc(v.id)}/${v.decision === "confirmed" ? "confirm" : "reject"}`,
+            // The API doesn't take a reason yet; it's sent so the player can be told why.
+            { method: "POST", body: JSON.stringify({ reason: v.reason }) },
+          ),
+    onSuccess: (_r, v) => {
       invalidate("customers", "customer");
       toast.success(
-        r.status === "confirmed" ? `Visit confirmed for ${r.customer.label}` : "Visit rejected",
+        v.decision === "confirmed" ? `Visit confirmed for ${v.customer}` : "Visit rejected",
         demo ? DEMO_NOTE : undefined,
       );
     },
@@ -116,12 +125,14 @@ export function useCheckIn() {
   const { demo, orgId } = useMode();
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: (v: { customerId: string; locationId: string }) =>
+    mutationFn: (v: { customerId: string; memberCode: string; locationId: string }) =>
       demo
         ? demoCall(() => checkInDemo(orgId, v.customerId, v.locationId))
         : apiFetch<{ label: string }>("/counter/check-ins", {
             method: "POST",
-            body: JSON.stringify(v),
+            // The API checks the member code again, so staff can only check in who they looked up.
+            body: JSON.stringify({ code: v.memberCode, locationId: v.locationId }),
+            headers: { "Idempotency-Key": crypto.randomUUID() },
           }),
     onSuccess: (r) => {
       invalidate("customers", "customer");
@@ -137,8 +148,8 @@ export function useLookupPickup() {
     mutationFn: (v: { code: string; locationId: string }) =>
       demo
         ? demoCall(() => lookupDemoPickup(orgId, v.code, v.locationId), 200)
-        : apiFetch<PickupLookup>(`/counter/pickups/${enc(v.code)}`, {
-            query: { locationId: v.locationId },
+        : apiFetch<PickupLookup>("/redemptions/lookup", {
+            query: { code: v.code, locationId: v.locationId },
           }),
   });
 }
@@ -147,17 +158,59 @@ export function useRedeemPickup() {
   const { demo, orgId } = useMode();
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: (v: { code: string; locationId: string }) =>
+    mutationFn: (v: { code: string; locationId: string; reward: string }) =>
       demo
         ? demoCall(() => redeemDemoPickup(orgId, v.code, v.locationId))
-        : apiFetch<RewardClaim>(`/counter/pickups/${enc(v.code)}/redeem`, {
+        : apiFetch<unknown>("/redemptions", {
             method: "POST",
-            body: JSON.stringify({ locationId: v.locationId }),
+            body: JSON.stringify({ staffCode: v.code, locationId: v.locationId }),
+            headers: { "Idempotency-Key": crypto.randomUUID() },
           }),
-    onSuccess: (c) => {
+    onSuccess: (_r, v) => {
       invalidate("reward-claims", "reward-redemptions", "rewards", "reward");
-      toast.success(`${c.reward.name} handed over`, demo ? DEMO_NOTE : undefined);
+      toast.success(`${v.reward} handed over`, demo ? DEMO_NOTE : undefined);
     },
     onError: (e) => toast.error("Couldn’t redeem it", { description: e.message }),
+  });
+}
+
+export function useLookupCoupon() {
+  const { demo, orgId } = useMode();
+  return useMutation({
+    mutationFn: (v: { code: string; locationId: string }) =>
+      demo
+        ? demoCall(() => lookupDemoCoupon(orgId, v.code, v.locationId), 200)
+        : apiFetch<CouponLookup>(`/counter/coupons/${enc(v.code)}`, {
+            query: { locationId: v.locationId },
+          }),
+  });
+}
+
+export function useRedeemCoupon() {
+  const { demo, orgId } = useMode();
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (v: {
+      code: string;
+      locationId: string;
+      memberCode: string | null;
+      name: string;
+    }) =>
+      demo
+        ? demoCall(() => redeemDemoCoupon(orgId, v.code, v.locationId, v.memberCode))
+        : apiFetch<unknown>("/counter/coupon-redemptions", {
+            method: "POST",
+            body: JSON.stringify({
+              code: v.code,
+              locationId: v.locationId,
+              memberCode: v.memberCode,
+            }),
+            headers: { "Idempotency-Key": crypto.randomUUID() },
+          }),
+    onSuccess: (_r, v) => {
+      invalidate("coupons", "coupon", "coupon-codes", "coupon-analytics", "customers", "customer");
+      toast.success(`${v.name} accepted`, demo ? DEMO_NOTE : undefined);
+    },
+    onError: (e) => toast.error("Couldn’t accept the coupon", { description: e.message }),
   });
 }
