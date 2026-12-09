@@ -38,7 +38,7 @@ export const CAMPAIGN_TYPES: CampaignTypeInfo[] = [
     description:
       "Customers visit checkpoints across participating businesses, verify each visit and earn points towards rewards.",
     requires: ["Checkpoints", "Verification method", "Points per checkpoint", "Rewards"],
-    engineLive: false,
+    engineLive: true,
     milestone: "M4",
   },
   {
@@ -59,7 +59,7 @@ export const CAMPAIGN_TYPES: CampaignTypeInfo[] = [
     description:
       "Collect a stamp at each verified visit and unlock a reward when the passport is full.",
     requires: ["Locations", "Stamps to complete", "Completion reward"],
-    engineLive: false,
+    engineLive: true,
     milestone: "M4",
   },
   {

@@ -10,7 +10,6 @@ import {
   ArrowRight,
   Check,
   Construction,
-  Gift,
   MapPin,
   Rocket,
   Save,
@@ -61,7 +60,7 @@ const STEPS: { title: string; fields: Field[] }[] = [
 const VERIFICATION = [
   { value: "merchant_confirm", label: "Merchant confirms on their device" },
   { value: "rotating_qr", label: "Rotating checkpoint code (60–120 s)" },
-  { value: "purchase_receipt", label: "Purchase receipt" },
+  { value: "purchase_receipt", label: "Purchase receipt", demoOnly: true },
 ] as const;
 
 const AUDIENCE = [
@@ -502,8 +501,13 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
                         </SelectTrigger>
                         <SelectContent>
                           {VERIFICATION.map((v) => (
-                            <SelectItem key={v.value} value={v.value}>
+                            <SelectItem
+                              key={v.value}
+                              value={v.value}
+                              disabled={!demo && "demoOnly" in v}
+                            >
                               {v.label}
+                              {!demo && "demoOnly" in v && " (coming later)"}
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -518,7 +522,9 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
             )}
 
             {step === 4 &&
-              (demo ? (
+              (options.loading ? (
+                <p className="text-sm text-muted-foreground">Loading locations…</p>
+              ) : options.locations.length > 0 ? (
                 <Controller
                   control={control}
                   name="locationIds"
@@ -562,8 +568,11 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
                 />
               ) : (
                 <StatePanel icon={<MapPin />} title="No locations to choose from">
-                  Locations come from the businesses module (M3). Add your first location there once
-                  it ships.
+                  Campaigns run at your locations.{" "}
+                  <Link href="/dashboard/locations" className="text-primary hover:underline">
+                    Add a location
+                  </Link>{" "}
+                  first, then come back. Your progress here isn’t saved.
                 </StatePanel>
               ))}
 
@@ -594,10 +603,8 @@ export function CampaignWizard({ campaign }: { campaign?: CampaignDetail }) {
                         <legend className="mb-2 text-sm font-medium">
                           Rewards offered in this campaign
                         </legend>
-                        {!demo ? (
-                          <StatePanel icon={<Gift />} title="No rewards to choose from">
-                            Rewards come from the rewards API (M5).
-                          </StatePanel>
+                        {rewards.isPending ? (
+                          <p className="text-sm text-muted-foreground">Loading rewards…</p>
                         ) : list.length === 0 ? (
                           <p className="text-sm text-muted-foreground">
                             No active rewards.{" "}

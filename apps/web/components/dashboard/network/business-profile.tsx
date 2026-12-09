@@ -156,7 +156,7 @@ export function BusinessProfile() {
   }
 
   if (error || !b) {
-    const notFound = demo && error instanceof ApiError && error.status === 404;
+    const notFound = error instanceof ApiError && error.status === 404;
     return (
       <div className="space-y-5">
         {back}

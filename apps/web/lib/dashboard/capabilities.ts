@@ -8,14 +8,14 @@ import { useWorkspace } from "@/components/dashboard/workspace-context";
  * the milestone it is waiting for — never as a button that pretends to work.
  */
 export const LIVE_WRITES = {
-  campaigns: { live: false, milestone: "M4" },
+  campaigns: { live: true, milestone: "M4" },
   flows: { live: true, milestone: "Flows" },
   recommendations: { live: false, milestone: "Later" },
-  businesses: { live: false, milestone: "M3" },
-  locations: { live: false, milestone: "M3" },
-  qr: { live: false, milestone: "M4" },
+  businesses: { live: true, milestone: "M3" },
+  locations: { live: true, milestone: "M3" },
+  qr: { live: true, milestone: "M4" },
   hunts: { live: false, milestone: "M4" },
-  rewards: { live: false, milestone: "M5" },
+  rewards: { live: true, milestone: "M5" },
   loyalty: { live: false, milestone: "M5" },
   coupons: { live: false, milestone: "M5" },
   customers: { live: false, milestone: "M3" },
