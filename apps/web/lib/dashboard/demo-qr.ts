@@ -77,6 +77,8 @@ function build(s: Seed): QrCodeSummary {
           }),
         },
     style: { color: "#000000", ecc: s.type === "checkpoint" ? "Q" : "M" },
+    design: null,
+    hasDesignImage: false,
     stats: { scans30d: scans, uniqueVisitors30d: unique, verifiedVisits30d: verified },
   };
 }

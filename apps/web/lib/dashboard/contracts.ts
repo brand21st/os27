@@ -335,7 +335,8 @@ export type QrType = z.infer<typeof QrType>;
 export const QrStatus = z.enum(["active", "disabled"]);
 export type QrStatus = z.infer<typeof QrStatus>;
 
-export const QrEcc = z.enum(["M", "Q"]);
+/** H is used by visual (studio) designs only; the create form offers M and Q. */
+export const QrEcc = z.enum(["M", "Q", "H"]);
 export type QrEcc = z.infer<typeof QrEcc>;
 
 /** Dark, high-contrast colours only, so every printed code stays scannable. */
@@ -348,6 +349,42 @@ export const QR_COLORS = [
 ] as const;
 
 const ref = z.object({ id: z.string(), name: z.string() });
+
+/** Visual studio settings for a code. Mirrors `QrDesign` in apps/api/src/qr/qr.schemas.ts. */
+export const QrDesign = z.object({
+  v: z.literal(1),
+  format: z.enum(["card", "stamp"]),
+  /** Dark and light modules. */
+  dark: z.string(),
+  light: z.string(),
+  /** Card behind the code. */
+  background: z.string(),
+  image: z.object({
+    zoom: z.number(),
+    /** Offset of the picture, -1…1 of the free space. */
+    x: z.number(),
+    y: z.number(),
+    brightness: z.number(),
+    contrast: z.number(),
+    saturation: z.number(),
+    opacity: z.number(),
+  }),
+  subject: z.object({
+    shape: z.enum(["ellipse", "rect", "off"]),
+    /** Centre offset from the middle, -0.5…0.5 of the code. */
+    x: z.number(),
+    y: z.number(),
+    w: z.number(),
+    h: z.number(),
+    soft: z.number(),
+    /** Dot strength on the subject and on the background, 0…1. */
+    onSubject: z.number(),
+    onBackground: z.number(),
+  }),
+  /** 0…1. Bigger, stronger dots: easier to scan, less picture. */
+  protection: z.number(),
+});
+export type QrDesign = z.infer<typeof QrDesign>;
 
 export const QrCodeSummary = z.object({
   id: z.string(),
@@ -371,6 +408,9 @@ export const QrCodeSummary = z.object({
     url: z.string(),
   }),
   style: z.object({ color: z.string(), ecc: QrEcc }),
+  /** Visual studio design, or null for a plain code. */
+  design: QrDesign.nullable(),
+  hasDesignImage: z.boolean(),
   stats: z.object({
     /** Last 30 days. Scans count every scan; unique visitors are distinct people. */
     scans30d: z.number().int().nullable(),
@@ -380,6 +420,27 @@ export const QrCodeSummary = z.object({
   }),
 });
 export type QrCodeSummary = z.infer<typeof QrCodeSummary>;
+
+/** GET /qr-codes/:id also returns the design picture and the code's old short links. */
+export const QrCodeDetail = QrCodeSummary.extend({
+  designImage: z.string().nullable(),
+  /** Earlier short links that still open this code. */
+  previousShortUrls: z.array(z.string()),
+});
+export type QrCodeDetail = z.infer<typeof QrCodeDetail>;
+
+/** Custom short link: 3–32 letters, digits or hyphens (stored upper case). */
+export const QR_CUSTOM_CODE = /^[A-Z0-9][A-Z0-9-]{2,31}$/;
+
+export const QrRenameInput = z.object({
+  label: z.string().trim().min(1, "Give the code a name").max(80, "Keep it under 80 characters"),
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(QR_CUSTOM_CODE, "3–32 letters, numbers or hyphens, starting with a letter or number"),
+});
+export type QrRenameInput = z.infer<typeof QrRenameInput>;
 
 export const QrAnalytics = z.object({
   range: z.enum(["7d", "30d", "90d"]),

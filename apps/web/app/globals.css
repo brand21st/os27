@@ -41,6 +41,16 @@
   --color-turmeric-deep: #b97c06;
   --font-display: var(--font-bricolage);
 
+  /* QR studio surface (components/dashboard/qr/studio) */
+  --color-studio-page: var(--studio-page);
+  --color-studio-panel: var(--studio-panel);
+  --color-studio-side: var(--studio-side);
+  --color-studio-track: var(--studio-track);
+  --color-studio-fill: var(--studio-fill);
+  --color-studio-line: var(--studio-line);
+  --color-studio-ink: var(--studio-ink);
+  --color-studio-muted: var(--studio-muted);
+
   --color-chart-5: var(--chart-5);
   --color-chart-4: var(--chart-4);
   --color-chart-3: var(--chart-3);
@@ -96,6 +106,14 @@
   --chart-4: #9a9aa0;
   --chart-5: #e3e3df;
   --radius: 0.75rem;
+  --studio-page: #e0ddeb;
+  --studio-panel: #f6f5f9;
+  --studio-side: #e9e7ef;
+  --studio-track: #dcd8e5;
+  --studio-fill: #c6c0d4;
+  --studio-line: #d6d2df;
+  --studio-ink: #111111;
+  --studio-muted: #625e6a;
 }
 
 .dark {
@@ -122,6 +140,14 @@
   --chart-3: #f5f5f3;
   --chart-4: #5c5c64;
   --chart-5: #232329;
+  --studio-page: #0d0c12;
+  --studio-panel: #16151c;
+  --studio-side: #1d1b25;
+  --studio-track: #25232f;
+  --studio-fill: #3a3649;
+  --studio-line: #2a2734;
+  --studio-ink: #f3f1f8;
+  --studio-muted: #9a95a6;
 }
 
 @layer base {

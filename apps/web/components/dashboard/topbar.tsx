@@ -59,6 +59,7 @@ const SUB_PAGES: Record<string, string> = {
   templates: "Templates",
   new: "New",
   edit: "Edit",
+  design: "Studio",
   roles: "Roles",
   "audit-log": "Audit log",
   plans: "Plans",

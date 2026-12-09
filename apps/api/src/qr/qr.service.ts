@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomInt } from "node:crypto";
 import {
+  ConflictException,
   Inject,
   Injectable,
   Logger,
@@ -12,12 +13,13 @@ import {
   checkpoints,
   type DatabaseHandle,
   locations,
+  qrCodeAliases,
   qrCodes,
   type Transaction,
   withTenant,
 } from "@engage/database";
 import { alias } from "drizzle-orm/pg-core";
-import { and, desc, eq, ilike, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, ilike, or, type SQL, sql } from "drizzle-orm";
 import type { AuthUser, RequestMeta, TenantAccess } from "../auth/auth.types.js";
 import { CampaignsService } from "../campaigns/campaigns.service.js";
 import { recordChange } from "../common/changes.js";
@@ -29,6 +31,7 @@ import {
   type CreateQrBody,
   type ListQrQuery,
   type QrAnalyticsQuery,
+  type QrDesign,
   SHORT_CODE,
   type UpdateQrBody,
 } from "./qr.schemas.js";
@@ -50,7 +53,10 @@ export interface QrView {
   checkpointName: string | null;
   couponCode: string | null;
   destination: { kind: "default" | "custom"; url: string };
-  style: { color: string; ecc: "M" | "Q" };
+  style: { color: string; ecc: "M" | "Q" | "H" };
+  /** Visual studio settings, or null for a plain code. */
+  design: QrDesign | null;
+  hasDesignImage: boolean;
   stats: {
     scans30d: number | null;
     uniqueVisitors30d: number | null;
@@ -64,6 +70,9 @@ const VERIFIES_VISITS = new Set(["location", "checkpoint"]);
 
 // Location of the business QR codes, distinct from the code's own location.
 const qrLocation = alias(locations, "qr_location");
+
+// Every column except the (large) design picture, which only the detail endpoint reads.
+const { designImage: _designImage, ...qrListColumns } = getTableColumns(qrCodes);
 
 @Injectable()
 export class QrService {
@@ -105,8 +114,30 @@ export class QrService {
     });
   }
 
+  /** The detail view also carries the design picture and the code's old short links. */
   async get(user: AuthUser, tenant: TenantAccess, id: string) {
-    return this.tx(user, tenant, (tx) => this.one(tx, tenant, id));
+    return this.tx(user, tenant, async (tx) => {
+      const qr = await this.one(tx, tenant, id);
+      const [extra] = await tx
+        .select({ designImage: qrCodes.designImage })
+        .from(qrCodes)
+        .where(this.where(tenant, id));
+      const aliases = await tx
+        .select({ code: qrCodeAliases.code })
+        .from(qrCodeAliases)
+        .where(
+          and(
+            eq(qrCodeAliases.organizationId, tenant.organizationId),
+            eq(qrCodeAliases.qrCodeId, id),
+          ),
+        )
+        .orderBy(asc(qrCodeAliases.createdAt));
+      return {
+        ...qr,
+        designImage: extra?.designImage ?? null,
+        previousShortUrls: aliases.map((a) => `${this.env.SHORT_LINK_BASE_URL}/${a.code}`),
+      };
+    });
   }
 
   async create(user: AuthUser, tenant: TenantAccess, meta: RequestMeta, body: CreateQrBody) {
@@ -232,7 +263,7 @@ export class QrService {
   ) {
     return this.tx(user, tenant, async (tx) => {
       const [current] = await tx
-        .select({ type: qrCodes.type })
+        .select({ type: qrCodes.type, code: qrCodes.code })
         .from(qrCodes)
         .where(this.where(tenant, id));
       if (!current) throw new NotFoundException("QR code not found.");
@@ -248,6 +279,14 @@ export class QrService {
       if (body.destination !== undefined) {
         changes.customUrl = body.destination.kind === "custom" ? body.destination.url : null;
       }
+      if (body.ecc !== undefined) changes.ecc = body.ecc;
+      if (body.design !== undefined) changes.design = body.design;
+      if (body.designImage !== undefined) changes.designImage = body.designImage;
+      if (body.code !== undefined && body.code !== current.code) {
+        await this.changeCode(tx, user, tenant, id, current.code, body.code);
+        changes.code = body.code;
+      }
+      changes.updatedAt = new Date();
       await tx.update(qrCodes).set(changes).where(this.where(tenant, id));
       await recordChange(tx, user, meta, {
         organizationId: tenant.organizationId,
@@ -257,7 +296,12 @@ export class QrService {
             : "qr_code.updated",
         targetType: "qr_code",
         targetId: id,
-        eventMetadata: { fields: Object.keys(body) },
+        eventMetadata: {
+          fields: Object.keys(body),
+          ...(body.code !== undefined && body.code !== current.code
+            ? { from: current.code, to: body.code }
+            : {}),
+        },
       });
       return this.one(tx, tenant, id);
     });
@@ -388,6 +432,46 @@ export class QrService {
 
   /* ---------- Internals ---------- */
 
+  /**
+   * Moves a code to a new short link. The old link becomes an alias so printed copies keep
+   * working; taking back one of the code's own old links simply drops that alias.
+   */
+  private async changeCode(
+    tx: Transaction,
+    user: AuthUser,
+    tenant: TenantAccess,
+    id: string,
+    from: string,
+    to: string,
+  ) {
+    const taken = await tx.execute<{ taken: boolean }>(
+      sql`select public.engage_qr_code_taken(${to}, ${id}::uuid) as taken`,
+    );
+    if (taken.rows[0]?.taken) {
+      throw new ConflictException(`The short link ${to} is already taken. Try another one.`, {
+        errorCode: "SHORT_LINK_TAKEN",
+      });
+    }
+    await tx
+      .delete(qrCodeAliases)
+      .where(
+        and(
+          eq(qrCodeAliases.organizationId, tenant.organizationId),
+          eq(qrCodeAliases.qrCodeId, id),
+          eq(qrCodeAliases.code, to),
+        ),
+      );
+    await tx
+      .insert(qrCodeAliases)
+      .values({
+        code: from,
+        organizationId: tenant.organizationId,
+        qrCodeId: id,
+        createdBy: user.id,
+      })
+      .onConflictDoNothing({ target: qrCodeAliases.code });
+  }
+
   /** Inserts codes with fresh random short codes, retrying the rare collision. */
   private async insertCodes(tx: Transaction, values: Omit<typeof qrCodes.$inferInsert, "code">[]) {
     const inserted: { id: string; code: string }[] = [];
@@ -456,7 +540,8 @@ export class QrService {
     )`;
     const rows = await tx
       .select({
-        qr: qrCodes,
+        qr: qrListColumns,
+        hasDesignImage: sql<boolean>`${qrCodes.designImage} is not null`,
         campaignName: campaigns.name,
         businessName: businesses.name,
         locationName: qrLocation.name,
@@ -518,6 +603,8 @@ export class QrService {
           ? { kind: "custom", url: q.customUrl }
           : { kind: "default", url: this.defaultUrl(q) },
         style: { color: q.color, ecc: q.ecc },
+        design: (q.design as QrDesign | null) ?? null,
+        hasDesignImage: r.hasDesignImage,
         stats: {
           scans30d: r.scanStats?.scans ?? null,
           uniqueVisitors30d: r.scanStats?.unique ?? null,
