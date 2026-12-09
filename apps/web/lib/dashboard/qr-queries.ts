@@ -8,7 +8,9 @@ import type {
   DateRange,
   QrAnalytics,
   QrBulkInput,
+  QrCodeDetail,
   QrCodeSummary,
+  QrDesign,
   QrDestinationInput,
   QrInput,
   QrStatus,
@@ -29,6 +31,17 @@ const DEMO_NOTE = { description: "Demo mode — nothing was saved." };
 
 /* Per demo organisation, for this browser session only. */
 const demoQr: Record<string, QrCodeSummary[]> = structuredClone(DEMO_QR_CODES);
+/* Demo-only extras of the detail view, keyed by code id. */
+const demoImages: Record<string, string | null> = {};
+const demoAliases: Record<string, string[]> = {};
+
+function demoDetail(c: QrCodeSummary): QrCodeDetail {
+  return {
+    ...c,
+    designImage: demoImages[c.id] ?? null,
+    previousShortUrls: (demoAliases[c.id] ?? []).map((code) => DEMO_SHORT_BASE + code),
+  };
+}
 
 function useMode() {
   const { demo, org } = useWorkspace();
@@ -80,10 +93,10 @@ export function useQrCode(id: string) {
   return useQuery({
     queryKey: ["qr-code", orgKey, id],
     queryFn: () => {
-      if (!demo) return apiFetch<QrCodeSummary>(`/qr-codes/${encodeURIComponent(id)}`);
+      if (!demo) return apiFetch<QrCodeDetail>(`/qr-codes/${encodeURIComponent(id)}`);
       const c = demoQr[orgId]?.find((x) => x.id === id);
       if (!c) throw new ApiError("not-implemented", "QR code not found", 404, "NOT_FOUND");
-      return delay({ ...c });
+      return delay(demoDetail(c));
     },
   });
 }
@@ -159,6 +172,8 @@ function demoBuild(
           }),
         },
     style: { color: input.color, ecc: input.ecc },
+    design: null,
+    hasDesignImage: false,
     // A new code has no history yet: zero is a measured fact here, not a placeholder.
     stats: {
       scans30d: 0,
@@ -330,6 +345,67 @@ export function useSetQrStatus() {
       );
     },
     onError: (e) => toast.error("Couldn’t update the QR code", { description: e.message }),
+  });
+}
+
+export interface QrUpdate {
+  label?: string;
+  /** New short link (custom code). The old one keeps working. */
+  code?: string;
+  ecc?: QrCodeSummary["style"]["ecc"];
+  design?: QrDesign | null;
+  designImage?: string | null;
+}
+
+/** Rename, change the short link, or save a studio design. */
+export function useUpdateQr(options: { successMessage?: (c: QrCodeSummary) => string } = {}) {
+  const { demo, orgId } = useMode();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, update }: { id: string; update: QrUpdate }) => {
+      if (!demo) {
+        return apiFetch<QrCodeSummary>(`/qr-codes/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          body: JSON.stringify(update),
+        });
+      }
+      const all = Object.values(demoQr).flat();
+      const c = demoQr[orgId]?.find((x) => x.id === id);
+      if (!c) throw new Error("QR code not found");
+      if (update.code !== undefined && update.code !== c.code) {
+        const taken =
+          all.some((x) => x.id !== id && x.code === update.code) ||
+          Object.entries(demoAliases).some(([k, v]) => k !== id && v.includes(update.code!));
+        if (taken)
+          throw new ApiError(
+            "not-implemented",
+            `The short link ${update.code} is already taken. Try another one.`,
+            409,
+            "SHORT_LINK_TAKEN",
+          );
+        const aliases = (demoAliases[id] ??= []).filter((a) => a !== update.code);
+        if (!aliases.includes(c.code)) aliases.push(c.code);
+        demoAliases[id] = aliases;
+        c.code = update.code;
+        c.shortUrl = DEMO_SHORT_BASE + update.code;
+      }
+      if (update.label !== undefined) c.label = update.label;
+      if (update.ecc !== undefined) c.style = { ...c.style, ecc: update.ecc };
+      if (update.design !== undefined) c.design = update.design;
+      if (update.designImage !== undefined) {
+        demoImages[id] = update.designImage;
+        c.hasDesignImage = update.designImage !== null;
+      }
+      return delay({ ...c });
+    },
+    onSuccess: (c) => {
+      invalidate(qc);
+      toast.success(
+        options.successMessage?.(c) ?? `${c.label} saved`,
+        demo ? DEMO_NOTE : undefined,
+      );
+    },
+    onError: (e) => toast.error("Couldn’t save the QR code", { description: e.message }),
   });
 }
 

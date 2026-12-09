@@ -537,6 +537,107 @@ describe("smart QR codes and short links", () => {
     expect(after.json.stats.scans30d).toBe(3); // disabled scans aren't counted
   });
 
+  it("renames, moves to a custom short link and keeps the old link working", async () => {
+    await call("PATCH", `/qr-codes/${qrId}`, { as: "organizer", org, body: { status: "active" } });
+    const renamed = await call("PATCH", `/qr-codes/${qrId}`, {
+      as: "organizer",
+      org,
+      body: { label: "Main gate poster", code: "diwali-24" },
+    });
+    expect(renamed.status, JSON.stringify(renamed.json)).toBe(200);
+    expect(renamed.json).toMatchObject({
+      label: "Main gate poster",
+      code: "DIWALI-24",
+      shortUrl: "https://go.engage.test/q/DIWALI-24",
+    });
+    // New link, its lower-case form, and the printed old link all open the same code.
+    expect((await scan("DIWALI-24")).headers.location).toBe("https://example.org/menu");
+    expect((await scan("diwali-24")).headers.location).toBe("https://example.org/menu");
+    expect((await scan(code)).headers.location).toBe("https://example.org/menu");
+
+    const got = await call("GET", `/qr-codes/${qrId}`, { as: "organizer", org });
+    expect(got.json.previousShortUrls).toEqual([`https://go.engage.test/q/${code}`]);
+    expect(got.json.stats.scans30d).toBe(6);
+
+    // Taking back its own old link drops the alias instead of colliding with it.
+    const back = await call("PATCH", `/qr-codes/${qrId}`, { as: "organizer", org, body: { code } });
+    expect(back.status, JSON.stringify(back.json)).toBe(200);
+    const again = await call("GET", `/qr-codes/${qrId}`, { as: "organizer", org });
+    expect(again.json.previousShortUrls).toEqual(["https://go.engage.test/q/DIWALI-24"]);
+
+    const other = await call("POST", "/qr-codes", {
+      as: "organizer",
+      org,
+      body: {
+        type: "campaign",
+        label: "Flyer",
+        campaignId,
+        destination: { kind: "default" },
+        style: { color: "#000000", ecc: "M" },
+      },
+    });
+    const taken = await call("PATCH", `/qr-codes/${other.json.id}`, {
+      as: "organizer",
+      org,
+      body: { code: "DIWALI-24" },
+    });
+    expect(taken.status).toBe(409);
+    expect(taken.json.error.code).toBe("SHORT_LINK_TAKEN");
+    const bad = await call("PATCH", `/qr-codes/${other.json.id}`, {
+      as: "organizer",
+      org,
+      body: { code: "no spaces!" },
+    });
+    expect(bad.status).toBe(400);
+  });
+
+  it("saves a visual design and returns its picture only on the detail view", async () => {
+    const design = {
+      v: 1,
+      format: "stamp",
+      dark: "#111111",
+      light: "#FFFFFF",
+      background: "#ffffff",
+      image: { zoom: 1.2, x: 0, y: 0.1, brightness: 1, contrast: 1.1, saturation: 1, opacity: 1 },
+      subject: {
+        shape: "ellipse",
+        x: 0,
+        y: 0.08,
+        w: 0.58,
+        h: 0.8,
+        soft: 0.35,
+        onSubject: 0.4,
+        onBackground: 1,
+      },
+      protection: 0.5,
+    };
+    const png = "data:image/png;base64,iVBORw0KGgo=";
+    const saved = await call("PATCH", `/qr-codes/${qrId}`, {
+      as: "organizer",
+      org,
+      body: { design, designImage: png, ecc: "H" },
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    expect(saved.json).toMatchObject({
+      design: { ...design, light: "#ffffff" },
+      hasDesignImage: true,
+      style: { ecc: "H" },
+    });
+    const detail = await call("GET", `/qr-codes/${qrId}`, { as: "organizer", org });
+    expect(detail.json.designImage).toBe(png);
+    const list = await call("GET", "/qr-codes", { as: "organizer", org });
+    const row = list.json.items.find((i: { id: string }) => i.id === qrId);
+    expect(row.hasDesignImage).toBe(true);
+    expect(row).not.toHaveProperty("designImage");
+
+    const cleared = await call("PATCH", `/qr-codes/${qrId}`, {
+      as: "organizer",
+      org,
+      body: { design: null, designImage: null, ecc: "Q" },
+    });
+    expect(cleared.json).toMatchObject({ design: null, hasDesignImage: false });
+  });
+
   it("refuses coupon codes until coupons are live", async () => {
     const res = await call("POST", "/qr-codes", {
       as: "organizer",
