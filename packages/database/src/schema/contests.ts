@@ -1,4 +1,4 @@
-// Drizzle definitions for contests (insforge/migrations/20261209020000_contests.sql).
+// Drizzle definitions for contests (insforge/migrations/20261222020000_contests.sql).
 // The SQL is the source of truth; the schema-drift test compares both.
 //
 // The API role creates and edits contests, judges and prizes (while a draft or scheduled) and

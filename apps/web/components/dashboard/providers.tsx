@@ -17,7 +17,8 @@ function subscribeSystemTheme(cb: () => void) {
   return () => mq.removeEventListener("change", cb);
 }
 
-function useResolvedTheme(): "light" | "dark" {
+/** The dashboard's theme after resolving "system" (for widgets that style themselves). */
+export function useResolvedTheme(): "light" | "dark" {
   const [pref] = usePreference<ThemePreference>(PREF.theme, "light");
   const systemDark = useSyncExternalStore(
     subscribeSystemTheme,

@@ -24,6 +24,7 @@ import {
 } from "./api-keys.js";
 import type { TenantAccess } from "./auth.types.js";
 import { IS_PUBLIC, ORG_SCOPED, REQUIRED_PERMISSIONS } from "./decorators.js";
+import { SESSION_HEADER, SessionsService } from "./sessions.service.js";
 import { TokenVerifier } from "./token-verifier.js";
 
 export const ORGANIZATION_HEADER = "x-organization-id";
@@ -47,6 +48,7 @@ export class AuthGuard implements CanActivate {
     private readonly tokens: TokenVerifier,
     private readonly access: AccessService,
     private readonly apiKeys: ApiKeyAuthenticator,
+    private readonly sessions: SessionsService,
     @Inject(ENV) env: Env,
   ) {
     this.limiter = new ApiKeyRateLimiter(env.API_KEY_RATE_LIMIT_PER_MINUTE);
@@ -69,6 +71,11 @@ export class AuthGuard implements CanActivate {
     }
 
     request.user = await this.tokens.verify(token);
+    const sessionHeader = request.headers[SESSION_HEADER];
+    request.sessionId = await this.sessions.check(
+      request.user,
+      Array.isArray(sessionHeader) ? sessionHeader[0] : sessionHeader,
+    );
     if (!orgScoped) return true;
 
     const header = request.headers[ORGANIZATION_HEADER];

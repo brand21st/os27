@@ -233,6 +233,10 @@ describe("worker app", () => {
     const schedulers = await app.maintenance.getJobSchedulers();
     expect(schedulers.map((s) => s.key).sort()).toEqual([
       "expire-points",
+      "flow-ai-steps",
+      "flow-messages",
+      "flow-timers",
+      "flow-webhooks",
       "purge-webhook-deliveries",
       "refresh-recent-stats",
       "run-automations",

@@ -1,4 +1,4 @@
-// Drizzle definitions for campaign engines (insforge/migrations/20261209080000_campaign-engines.sql).
+// Drizzle definitions for campaign engines (insforge/migrations/20261222080000_campaign-engines.sql).
 // The SQL is the source of truth; the schema-drift test compares both.
 import { integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 

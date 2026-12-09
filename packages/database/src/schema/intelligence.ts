@@ -1,4 +1,4 @@
-// Drizzle definitions for AI Intelligence (insforge/migrations/20261209060000_intelligence.sql).
+// Drizzle definitions for AI Intelligence (insforge/migrations/20261222060000_intelligence.sql).
 // The SQL is the source of truth; the schema-drift test compares both.
 import { boolean, date, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { organizations } from "./tenancy.js";

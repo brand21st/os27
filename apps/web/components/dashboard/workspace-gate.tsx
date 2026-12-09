@@ -1,10 +1,9 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-import Link from "next/link";
+import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { Building2, FlaskConical, KeyRound, Settings2, Sparkles } from "lucide-react";
+import { Building2, FlaskConical, Settings2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { SAMPLE_FESTIVAL, seedBatheryFest, type ApiCall } from "@engage/fixtures";
 import { Button } from "@/components/ui/button";
@@ -173,29 +172,7 @@ export function WorkspaceGate({ children }: { children: ReactNode }) {
       </div>
     );
   }
-  if (auth.status === "signed-out") {
-    return (
-      <StatePanel
-        icon={<KeyRound />}
-        title="Sign in to your organisation"
-        className="py-16"
-        actions={
-          <>
-            <Button
-              size="sm"
-              nativeButton={false}
-              render={<Link href="/login?next=/dashboard" />}
-            >
-              Sign in
-            </Button>
-            <DemoButton />
-          </>
-        }
-      >
-        The dashboard shows live data for the organisations you belong to.
-      </StatePanel>
-    );
-  }
+  if (auth.status === "signed-out") return <ToLogin />;
   if (!ws.org) return <OrgListFallback />;
   return <>{children}</>;
 }
@@ -215,4 +192,22 @@ function OrgListFallback() {
     );
   }
   return <CreateOrganization />;
+}
+
+/** Signed-out visitors go to /login and come back to the page they asked for. */
+function ToLogin() {
+  const router = useRouter();
+  useEffect(() => {
+    // Read the address here rather than with useSearchParams, which would need a Suspense
+    // boundary around every dashboard page.
+    const next = `${window.location.pathname}${window.location.search}`;
+    router.replace(`/login?next=${encodeURIComponent(next)}`);
+  }, [router]);
+  return (
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-busy="true">
+      {Array.from({ length: 4 }, (_, i) => (
+        <CardSkeleton key={i} />
+      ))}
+    </div>
+  );
 }

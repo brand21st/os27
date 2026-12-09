@@ -1,4 +1,4 @@
-// Drizzle definitions for leaderboards (insforge/migrations/20261208180000_leaderboards.sql).
+// Drizzle definitions for leaderboards (insforge/migrations/20261221180000_leaderboards.sql).
 // The SQL is the source of truth; the schema-drift test compares both.
 import {
   date,

@@ -18,6 +18,8 @@ const COPY: Record<string, string> = {
   REWARD_NOT_AVAILABLE: "This reward isn't available right now.",
   CAMPAIGN_NOT_FOUND: "We couldn't find that passport.",
   CHECKPOINT_NOT_FOUND: "We couldn't find that stall's code.",
+  UNSUBSCRIBE_LINK_INVALID:
+    "This unsubscribe link isn't valid. Use the link from the latest message you received.",
 };
 
 export function festError(error: unknown): string {

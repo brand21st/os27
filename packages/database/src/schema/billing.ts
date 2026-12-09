@@ -1,4 +1,4 @@
-// Drizzle definitions for billing (insforge/migrations/20261209050000_billing.sql).
+// Drizzle definitions for billing (insforge/migrations/20261222050000_billing.sql).
 // The SQL is the source of truth; the schema-drift test compares both.
 //
 // Razorpay itself is reached through InsForge's managed payments integration. These tables

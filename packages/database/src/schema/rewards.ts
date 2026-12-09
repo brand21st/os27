@@ -221,7 +221,7 @@ export const rewardClaims = pgTable(
   ],
 );
 
-/* ---------- Loyalty programme (insforge/migrations/20261208120000_loyalty.sql) ---------- */
+/* ---------- Loyalty programme (insforge/migrations/20261221120000_loyalty.sql) ---------- */
 
 export const loyaltyTierIds = ["bronze", "silver", "gold"] as const;
 export const loyaltyEvents = [

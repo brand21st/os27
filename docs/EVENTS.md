@@ -27,8 +27,43 @@ relay sends the row again. Consumers make that safe.
 
 A consumer's database function inserts `(consumer, event_id)` into `processed_events` in the
 same transaction as its work. If the row already exists it does nothing and returns `false`.
-The only consumer today is `analytics` (`engage_consume_analytics`), for `participation.created`,
-`visit.verified`, `reward.claimed`, `reward.redeemed` and `reward_claim.cancelled`.
+There are two consumers:
+
+- `analytics` (`engage_consume_analytics`), for `participation.created`, `visit.verified`,
+  `reward.claimed`, `reward.redeemed` and `reward_claim.cancelled`.
+- `flows` (the campaign journey engine, [CAMPAIGN_FLOWS.md](CAMPAIGN_FLOWS.md)), for the event
+  types the live flow nodes listen to or start on (`defaultRegistry.eventTypes()`:
+  `participation.created`, `visit.verified`, `flow.ai_decided`, and since phase 8
+  `flow.manual_start`, `flow.scheduled_start`, `flow.webhook` and `purchase.recorded`, and
+  since phase 9 `reward.redeemed`, routed to the journey that issued the claim, and since
+  phase 10 `flow.webhook_done` and `flow_run.completed`, which also moves the customer's
+  journeys in other campaigns that wait at a "Campaign completed" step, and since phase 11
+  `flow.form_answered`, `flow.form_submitted` and `flow.link_clicked`, and since phase 12
+  `flow.game_played` and `flow.location_checked`, and since phase 13 `flow.otp_checked`,
+  `flow.contest_entered`, `flow.contest_result` and `flow.referral_joined`). A
+  journey starts only when the live trigger accepts the event, and only for a participant
+  without one. The TypeScript interpreter decides each step;
+  `engage_flow_apply` writes it atomically, deduplicated per run by `flow_run_events` and per
+  consumer by `processed_events`. Flows emit `flow.conversion`, `flow.goal_reached`, `flow.revenue`,
+  `flow.engagement` (phase 10, keyed per run and step), `flow_run.completed` and
+  `flow_run.failed` through the outbox. `flow.webhook_done` (`{nodeId, ok, status, reason}`) is
+  emitted by `engage_flow_webhook_result` when an outgoing webhook call has a final outcome.
+  `flow.form_answered` (`{nodeId, port, score, total}`) and `flow.form_submitted` are emitted once
+  per participation and step by `engage_flow_submit_form`, and `flow.link_clicked` by
+  `engage_flow_link_click` (phase 11). `flow.game_played` (`{nodeId, port}`, the prize id or
+  `lost`) is emitted once per participation and step by `engage_flow_play_game`, and
+  `flow.location_checked` (`{nodeId, port}`: `near` or `far`, never a position) by
+  `engage_flow_check_location` (phase 12). Phase 13: `flow.otp_checked` (`{nodeId, port}`:
+  `verified` or `failed`) by `engage_flow_otp_verify`; `flow.contest_entered` (`{nodeId}`) by
+  `engage_flow_contest_enter`; `flow.contest_result` (`{nodeId, port}`: a placing or `not_placed`)
+  for every entry by `engage_flow_contest_announce`; and `flow.referral_joined` (`{nodeId, count}`,
+  for the referrer) by `engage_flow_referral_credit`. None carries a phone number, code or entry text.
+
+Journey timers (delays, check-in deadlines) don't need an event: the maintenance queue runs a
+`flow-timers` job every `FLOW_TIMER_MS` (default 15 s) that leases up to `FLOW_TIMER_BATCH` due
+runs (`engage_flow_claim_due`, `SKIP LOCKED`) and advances them. Runs of paused or ended
+campaigns are left waiting. The same job first fires scheduled journey starts that are due
+(`engage_flow_fire_schedules`), which emit `flow.scheduled_start` events for the `flows` consumer.
 
 Adding a consumer: write a `SECURITY DEFINER` function that follows the same pattern, grant it to
 `engage_worker` in a migration, and add a `Consumer` to `defaultConsumers` in

@@ -1,4 +1,4 @@
-// Drizzle definitions for automations (insforge/migrations/20261209040000_automations.sql).
+// Drizzle definitions for automations (insforge/migrations/20261222040000_automations.sql).
 // The SQL is the source of truth; the schema-drift test compares both.
 //
 // The API role creates and edits workflows and switches them on and off. Runs, their step log

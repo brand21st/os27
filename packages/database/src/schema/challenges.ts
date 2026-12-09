@@ -1,4 +1,4 @@
-// Drizzle definitions for challenges (insforge/migrations/20261208220000_challenges.sql).
+// Drizzle definitions for challenges (insforge/migrations/20261221220000_challenges.sql).
 // The SQL is the source of truth; the schema-drift test compares both.
 //
 // Players never read these tables: they go through engage_my_challenges and the attempt

@@ -22,11 +22,15 @@ import { LeaderboardsModule } from "./leaderboards/leaderboards.module.js";
 import { CustomersModule } from "./customers/customers.module.js";
 import { CampaignsModule } from "./campaigns/campaigns.module.js";
 import { DatabaseModule } from "./database/database.module.js";
+import { FlowsModule } from "./flows/flows.module.js";
 import { HealthModule } from "./health/health.module.js";
 import { OrganizationsModule } from "./organizations/organizations.module.js";
 import { QrModule } from "./qr/qr.module.js";
 import { AnalyticsModule } from "./analytics/analytics.module.js";
 import { RewardsModule } from "./rewards/rewards.module.js";
+import { PushModule } from "./push/push.module.js";
+import { SegmentsModule } from "./segments/segments.module.js";
+import { SessionsModule } from "./sessions/sessions.module.js";
 import { TreasureHuntsModule } from "./treasure-hunts/treasure-hunts.module.js";
 
 @Module({})
@@ -82,6 +86,7 @@ export class AppModule {
         }),
         DatabaseModule,
         AuthModule,
+        SessionsModule,
         HealthModule,
         OrganizationsModule,
         BusinessesModule,
@@ -100,6 +105,9 @@ export class AppModule {
         LeaderboardsModule,
         CustomersModule,
         CampaignsModule,
+        FlowsModule,
+        SegmentsModule,
+        PushModule,
         QrModule,
         RewardsModule,
         AnalyticsModule,

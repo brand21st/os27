@@ -53,6 +53,7 @@ export class TokenVerifier {
     return {
       id: payload.sub.toLowerCase(),
       email: typeof payload.email === "string" ? payload.email.toLowerCase() : null,
+      ...(typeof payload.iat === "number" ? { issuedAt: payload.iat } : {}),
     };
   }
 }

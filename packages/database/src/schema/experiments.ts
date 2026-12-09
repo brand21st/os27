@@ -1,4 +1,4 @@
-// Drizzle definitions for A/B experiments (insforge/migrations/20261209030000_experiments.sql).
+// Drizzle definitions for A/B experiments (insforge/migrations/20261222030000_experiments.sql).
 // The SQL is the source of truth; the schema-drift test compares both.
 //
 // The API role creates and edits drafts, starts and stops experiments, and reads assignments.

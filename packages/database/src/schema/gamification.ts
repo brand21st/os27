@@ -1,4 +1,4 @@
-// Drizzle definitions for gamification (insforge/migrations/20261209000000_gamification.sql).
+// Drizzle definitions for gamification (insforge/migrations/20261222000000_gamification.sql).
 // The SQL is the source of truth; the schema-drift test compares both.
 //
 // The API role reads settings, levels and achievements, and writes achievements. Levels and XP
