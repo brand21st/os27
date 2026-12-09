@@ -227,6 +227,38 @@ describe("campaign lifecycle", () => {
     expect(res.json.error.code).toBe("CAMPAIGN_TYPE_NOT_AVAILABLE");
   });
 
+  it("schedules a future campaign and starts it now when published again", async () => {
+    const later = config({ name: "Starts next week", locationIds: [location] });
+    later.rules.startsAt = inDays(3);
+    later.rules.endsAt = inDays(10);
+    const created = await call("POST", "/campaigns", {
+      as: "organizer",
+      org,
+      body: { config: later, publish: true },
+    });
+    expect(created.json).toMatchObject({ status: "scheduled", configVersion: 1 });
+
+    const started = await call("POST", `/campaigns/${created.json.id}/publish`, {
+      as: "organizer",
+      org,
+    });
+    expect(started.status).toBe(200);
+    expect(started.json).toMatchObject({ status: "active", configVersion: 2 });
+
+    const detail = await call("GET", `/campaigns/${created.json.id}`, { as: "organizer", org });
+    expect(detail.json).toMatchObject({ publishedVersion: 2, hasUnpublishedChanges: false });
+    expect(detail.json.config.rules.startsAt).toBe(today());
+    expect(detail.json.versions[1].changed).toEqual(["rules"]);
+
+    // Already live with nothing new: publishing again is still refused.
+    const again = await call("POST", `/campaigns/${created.json.id}/publish`, {
+      as: "organizer",
+      org,
+    });
+    expect(again.status).toBe(409);
+    await call("POST", `/campaigns/${created.json.id}/archive`, { as: "organizer", org });
+  });
+
   it("versions edits, publishes, republishes edits, pauses, resumes, duplicates and archives", async () => {
     const edit = await call("PUT", `/campaigns/${draftId}/config`, {
       as: "organizer",

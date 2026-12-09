@@ -322,6 +322,7 @@ export class CampaignsService {
   ): Promise<CampaignView> {
     return this.tx(user, tenant, async (tx) => {
       if (action === "publish") {
+        await this.startNowIfScheduled(tx, user, tenant, id);
         await this.publish(tx, user, tenant, meta, id);
         return this.summary(tx, tenant, id);
       }
@@ -534,6 +535,50 @@ export class CampaignsService {
   }
 
   /* ---------- Internals ---------- */
+
+  /**
+   * "Start now" on a scheduled campaign: publishing again with nothing new to publish saves a
+   * version whose start date is today (in the first location's time zone), so the publish that
+   * follows makes it live straight away and the history records the change.
+   */
+  private async startNowIfScheduled(
+    tx: Transaction,
+    user: AuthUser,
+    tenant: TenantAccess,
+    id: string,
+  ) {
+    const current = await this.lock(tx, tenant, id);
+    const upToDate =
+      current.publishedVersion !== null && current.currentVersion === current.publishedVersion;
+    const scheduled = current.startsAt !== null && current.startsAt > new Date();
+    if (current.lifecycle !== "published" || !upToDate || !scheduled) return;
+
+    const [v] = await tx
+      .select({ config: campaignVersions.config })
+      .from(campaignVersions)
+      .where(
+        and(
+          eq(campaignVersions.campaignId, id),
+          eq(campaignVersions.version, current.currentVersion),
+        ),
+      );
+    const config = v!.config as CampaignConfig;
+    const today = await tx.execute<{ today: string }>(sql`
+      select (now() at time zone coalesce(
+        (select l.timezone from public.locations l
+          where l.organization_id = ${tenant.organizationId}::uuid
+            and l.id = ${config.locationIds[0] ?? null}::uuid),
+        'UTC'))::date::text as today`);
+    const version = current.currentVersion + 1;
+    await tx.insert(campaignVersions).values({
+      organizationId: tenant.organizationId,
+      campaignId: id,
+      version,
+      config: { ...config, rules: { ...config.rules, startsAt: today.rows[0]!.today } },
+      createdBy: user.id,
+    });
+    await tx.update(campaigns).set({ currentVersion: version }).where(this.where(tenant, id));
+  }
 
   private async publish(
     tx: Transaction,
