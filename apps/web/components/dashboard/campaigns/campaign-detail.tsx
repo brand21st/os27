@@ -405,7 +405,7 @@ function LinkedTab({ id }: { id: string }) {
 /* ---------- History ---------- */
 
 function History({ campaign }: { campaign: Campaign }) {
-  const versions = [...campaign.versions].reverse();
+  const versions = [...(campaign.versions ?? [])].reverse();
   return (
     <Panel title={`Configuration versions · ${versions.length}`}>
       <ol className="-my-2 divide-y">
@@ -709,7 +709,7 @@ export function CampaignDetail() {
             {linkCount !== null && <span className="text-muted-foreground"> {linkCount}</span>}
           </TabsTrigger>
           <TabsTrigger value="history">
-            History <span className="text-muted-foreground"> {c.versions.length}</span>
+            History <span className="text-muted-foreground"> {c.versions?.length ?? 0}</span>
           </TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="mt-4 space-y-4">

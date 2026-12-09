@@ -55,6 +55,25 @@ export interface CampaignDetailView extends CampaignView {
   /** The current configuration has changes that aren't live yet. */
   hasUnpublishedChanges: boolean;
   config: CampaignConfig;
+  /** Every saved configuration version, oldest first. */
+  versions: CampaignVersionView[];
+}
+
+export interface CampaignVersionView {
+  version: number;
+  savedAt: string;
+  /** Display name (or email) of the team member who saved it. */
+  savedBy: string;
+  /** Top-level config sections that differ from the previous version. Empty for version 1. */
+  changed: string[];
+}
+
+/** Top-level config sections whose values differ between two versions. */
+export function changedSections(prev: unknown, next: unknown): string[] {
+  const a = (prev ?? {}) as Record<string, unknown>;
+  const b = (next ?? {}) as Record<string, unknown>;
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])];
+  return keys.filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k])).sort();
 }
 
 export interface CheckpointView {
@@ -814,22 +833,48 @@ export class CampaignsService {
   ): Promise<CampaignDetailView> {
     const view = await this.summary(tx, tenant, id);
     const campaign = await this.find(tx, tenant, id);
-    const [v] = await tx
-      .select({ config: campaignVersions.config })
+    const rows = await tx
+      .select({
+        version: campaignVersions.version,
+        config: campaignVersions.config,
+        createdAt: campaignVersions.createdAt,
+        createdBy: campaignVersions.createdBy,
+      })
       .from(campaignVersions)
       .where(
         and(
+          eq(campaignVersions.organizationId, tenant.organizationId),
           eq(campaignVersions.campaignId, id),
-          eq(campaignVersions.version, campaign.currentVersion),
         ),
-      );
+      )
+      .orderBy(asc(campaignVersions.version));
+    const current = rows.find((r) => r.version === campaign.currentVersion);
+
+    // Names come from the org directory, which returns nothing without members.read.
+    const names = new Map<string, string>();
+    if (rows.some((r) => r.createdBy)) {
+      const dir = await tx.execute<{
+        user_id: string;
+        email: string | null;
+        display_name: string | null;
+      }>(sql`select user_id::text, email, display_name
+             from public.engage_org_member_directory(${tenant.organizationId}::uuid)`);
+      for (const m of dir.rows) names.set(m.user_id, m.display_name ?? m.email ?? "A team member");
+    }
+
     return {
       ...view,
       lifecycle: campaign.lifecycle,
       publishedVersion: campaign.publishedVersion,
       hasUnpublishedChanges:
         campaign.publishedVersion !== null && campaign.currentVersion > campaign.publishedVersion,
-      config: v!.config as CampaignConfig,
+      config: current!.config as CampaignConfig,
+      versions: rows.map((r, i) => ({
+        version: r.version,
+        savedAt: r.createdAt.toISOString(),
+        savedBy: r.createdBy ? (names.get(r.createdBy) ?? "A team member") : "System",
+        changed: i === 0 ? [] : changedSections(rows[i - 1]!.config, r.config),
+      })),
     };
   }
 

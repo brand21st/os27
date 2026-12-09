@@ -258,6 +258,13 @@ describe("campaign lifecycle", () => {
       configVersion: 3,
       hasUnpublishedChanges: true,
     });
+    // The dashboard's detail page reads the version history from this response.
+    expect(detail.json.versions).toEqual([
+      expect.objectContaining({ version: 1, changed: [], savedBy: expect.any(String) }),
+      expect.objectContaining({ version: 2, changed: expect.arrayContaining(["name"]) }),
+      expect.objectContaining({ version: 3, changed: expect.arrayContaining(["name", "rules"]) }),
+    ]);
+    expect(typeof detail.json.versions[0].savedAt).toBe("string");
     const typeChange = await call("PUT", `/campaigns/${draftId}/config`, {
       as: "organizer",
       org,
